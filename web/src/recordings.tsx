@@ -9,17 +9,25 @@ import {
   PinOff,
   ArrowRight,
 } from "lucide-react";
-import { api, type Cam } from "./live";
-type Clip = {
-  id: string;
-  camera: string;
-  start: number;
-  end: number;
-  state: "local" | "both" | "archive";
-  pinned: number;
-  bytes: number;
-  fault: string | null;
-};
+import { api } from "./live";
+import { Timeline } from "./timeline";
+import {
+  ExportEditor,
+  Incidents,
+  download,
+  matchCamera,
+  type HistoryCam,
+  type Clip,
+  type Incident,
+} from "./review";
+import {
+  CalendarClock,
+  Check,
+  FileCheck,
+  FolderPlus,
+  Trash2,
+  X,
+} from "lucide-react";
 const clock = (n: number) =>
   new Date(n * 1000).toLocaleTimeString([], {
     hour: "2-digit",
@@ -32,7 +40,223 @@ const date = (n: number) =>
     day: "numeric",
     year: "numeric",
   });
-export function LibraryView({ cams }: { cams: Cam[] }) {
+type Page = "Clips" | "Timeline" | "Incidents";
+export function LibraryView({
+  cams,
+  admin = true,
+  advanced = true,
+  anchor,
+  onClose,
+}: {
+  cams: HistoryCam[];
+  admin?: boolean;
+  advanced?: boolean;
+  anchor?: Clip;
+  onClose?: () => void;
+}) {
+  const [page, go] = useState<Page>(anchor ? "Timeline" : "Clips");
+  const [chosen, set] = useState<Clip[]>([]);
+  const [incident, pick] = useState<Incident>();
+  const [current, show] = useState<Clip | undefined>(anchor);
+  const [exports, prepare] = useState<Clip[]>();
+  const [version, reload] = useState(0);
+  const refresh = () => reload((i) => i + 1);
+  const select = (clip: Clip) =>
+    set((old) =>
+      old.some((c) => c.id === clip.id)
+        ? old.filter((c) => c.id !== clip.id)
+        : [...old, clip],
+    );
+  const [error, fail] = useState("");
+  const [redirect, open] = useState<Clip>();
+  const reset = () => {
+    pick(undefined);
+    set([]);
+    show(undefined);
+    open(undefined);
+    refresh();
+  };
+  async function incidentExport() {
+    if (!incident) return;
+    fail("");
+    try {
+      const r = await api("recordings", {
+        op: "timeline",
+        incident: incident.id,
+        limit: 256,
+      });
+      if (r.clips.length) prepare(r.clips);
+    } catch {
+      fail("Could not load the incident.");
+    }
+  }
+  return (
+    <>
+      {advanced && (
+        <div className="review-tabs">
+          <div className="plugactions">
+            {(["Clips", "Timeline", "Incidents"] as Page[])
+              .filter((v) => v !== "Incidents" || admin)
+              .map((v) => (
+                <button
+                  className={page === v ? "active" : ""}
+                  key={v}
+                  onClick={() => {
+                    go(v);
+                    fail("");
+                    open(undefined);
+                  }}
+                >
+                  {v}
+                </button>
+              ))}
+          </div>
+          {onClose && (
+            <button title="Return to live" onClick={onClose}>
+              <X />
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {incident && page === "Clips" && (
+        <div className="filters">
+          <b>{incident.title}</b>
+          <button onClick={incidentExport}>
+            <FileCheck />
+            Export incident
+          </button>
+          <button onClick={reset}>Show all clips</button>
+        </div>
+      )}
+      {chosen.length > 0 && (
+        <div className="filters">
+          <small>{chosen.length} selected</small>
+          {admin && (
+            <button onClick={() => go("Incidents")}>
+              <FolderPlus />
+              Group incident
+            </button>
+          )}
+          {(admin ||
+            chosen.every(
+              (c) => cams.find((v) => matchCamera(v, c))?.export,
+            )) && (
+            <button onClick={() => prepare(chosen)}>
+              <Download />
+              Export selection
+            </button>
+          )}
+          <button onClick={() => set([])}>Clear selection</button>
+        </div>
+      )}
+      {page === "Timeline" ? (
+        <Timeline
+          cams={cams}
+          anchor={current}
+          admin={admin}
+          selected={chosen}
+          select={select}
+          openClip={(c) => {
+            open(c);
+            pick(undefined);
+            go("Clips");
+          }}
+        />
+      ) : page === "Incidents" ? (
+        <Incidents
+          pick={(v) => {
+            pick(v);
+            go("Clips");
+            open(undefined);
+          }}
+          selected={chosen}
+          clear={() => set([])}
+          refresh={() => {
+            pick(undefined);
+            refresh();
+          }}
+        />
+      ) : (
+        <Clips
+          key={version}
+          cams={cams}
+          admin={admin}
+          advanced={advanced}
+          incident={incident}
+          redirect={redirect}
+          select={select}
+          selected={chosen}
+          report={show}
+          prepare={(c) => prepare([c])}
+          timeline={(c) => {
+            show(c);
+            go("Timeline");
+          }}
+        />
+      )}
+      {exports && (
+        <ExportEditor
+          clips={exports}
+          close={() => prepare(undefined)}
+          save={() => {}}
+          note={incident?.note}
+        />
+      )}
+    </>
+  );
+}
+export function History({
+  cams,
+  close,
+}: {
+  cams: HistoryCam[];
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      className="plugins wide"
+      aria-label="Recordings"
+      ref={ref}
+      onCancel={close}
+    >
+      <section className="plugbody">
+        <LibraryView cams={cams} admin={false} onClose={close} />
+      </section>
+    </dialog>
+  );
+}
+function Clips({
+  cams,
+  admin,
+  advanced,
+  incident,
+  redirect,
+  select: toggle,
+  selected,
+  report,
+  prepare,
+  timeline,
+}: {
+  cams: HistoryCam[];
+  admin: boolean;
+  advanced: boolean;
+  incident?: Incident;
+  redirect?: Clip;
+  select: (c: Clip) => void;
+  selected: Clip[];
+  report: (c: Clip) => void;
+  prepare: (c: Clip) => void;
+  timeline: (c: Clip) => void;
+}) {
+  const [focus, limit] = useState(redirect);
+  const [busy, work] = useState(false);
   const [cam, filter] = useState(""),
     [day, onDay] = useState(""),
     [pinned, onlyPins] = useState(false);
@@ -67,7 +291,9 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
           op: "list",
           camera: cam,
           pinned,
+          incident: incident?.id,
           offset,
+          ...(focus ? { since: focus.start, until: focus.end } : {}),
           ...range,
         });
         if (alive) {
@@ -76,7 +302,9 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
           select((current) =>
             r.clips.some((c: Clip) => c.id === current)
               ? current
-              : r.clips[0]?.id || "",
+              : focus && r.clips.some((c: Clip) => c.id === focus.id)
+                ? focus.id
+                : r.clips[0]?.id || "",
           );
         }
       } catch {
@@ -95,11 +323,42 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
       alive = false;
       clearInterval(timer);
     };
-  }, [cam, day, pinned, offset, refresh]);
+  }, [cam, day, pinned, offset, refresh, focus, incident]);
   const index = clips.findIndex((c) => c.id === pick);
   const clip = clips[index];
+  const camera = cams.find((c) => clip && matchCamera(c, clip));
+  const canExport = admin || !!camera?.export;
+  const canDelete = admin || !!camera?.delete;
+  const marked = selected.some((c) => c.id === pick);
+  useEffect(() => {
+    if (clip) report(clip);
+  }, [clip]);
+  async function direct() {
+    work(true);
+    try {
+      await download([clip.id]);
+    } catch {
+      fail("Could not export this clip. Check your access or try again.");
+    } finally {
+      work(false);
+    }
+  }
+  async function remove() {
+    if (!confirm("Permanently delete this unprotected local clip?")) return;
+    try {
+      await api("recordings", { op: "delete", id: pick, confirm: true });
+      if (marked) toggle(clip);
+      reset();
+      update();
+    } catch {
+      fail(
+        "The clip could not be deleted. Check access, protection and archive status.",
+      );
+    }
+  }
   const url = file?.id === pick ? file.url : undefined;
   useEffect(() => {
+    setFile(undefined);
     if (!pick) return;
     let link: string | undefined;
     const controller = new AbortController();
@@ -115,6 +374,7 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
         const blob = await r.blob();
         if (!controller.signal.aborted && n === seq.current) {
           link = URL.createObjectURL(blob);
+          fail("");
           setFile({ id: pick, url: link });
         }
       })
@@ -142,6 +402,7 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
     }
   }
   function reset() {
+    limit(undefined);
     page(0);
     advance(false);
     select("");
@@ -200,7 +461,7 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
           <Pin />
           Protected
         </button>
-        {(day || cam || pinned) && (
+        {(day || cam || pinned || focus) && (
           <button
             onClick={() => {
               reset();
@@ -233,6 +494,7 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
                 <video
                   key={url}
                   controls
+                  controlsList={canExport ? "" : "nodownload"}
                   playsInline
                   ref={video}
                   src={url}
@@ -293,39 +555,69 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
               >
                 <ChevronRight />
               </button>
-              <button disabled={clip.state === "archive"} onClick={pin}>
-                {clip.pinned ? (
-                  <>
-                    <PinOff />
-                    Unprotect
-                  </>
-                ) : (
-                  <>
-                    <Pin />
-                    Protect
-                  </>
-                )}
-              </button>
-              {url && (
-                <a
-                  className="export"
-                  href={url}
-                  download={
-                    "KamiruCho-" +
-                    clip.start +
-                    "-" +
-                    clip.id.slice(0, 8) +
-                    ".mp4"
+              {admin && (
+                <button disabled={clip.state === "archive"} onClick={pin}>
+                  {clip.pinned ? (
+                    <>
+                      <PinOff />
+                      Unprotect
+                    </>
+                  ) : (
+                    <>
+                      <Pin />
+                      Protect
+                    </>
+                  )}
+                </button>
+              )}
+              {advanced && (
+                <button onClick={() => timeline(clip)}>
+                  <CalendarClock />
+                  View on timeline
+                </button>
+              )}
+              {advanced && (admin || canExport) && (
+                <button aria-pressed={marked} onClick={() => toggle(clip)}>
+                  {marked ? (
+                    <>
+                      <Check />
+                      Selected
+                    </>
+                  ) : (
+                    "Select clip"
+                  )}
+                </button>
+              )}
+              {url && canExport && (
+                <>
+                  <button className="primary" disabled={busy} onClick={direct}>
+                    <Download />
+                    Export MP4
+                  </button>
+                  {advanced && (
+                    <button disabled={busy} onClick={() => prepare(clip)}>
+                      <FileCheck />
+                      Evidence & redaction
+                    </button>
+                  )}
+                </>
+              )}
+              {advanced && canDelete && (
+                <button
+                  title="Delete local clip"
+                  disabled={
+                    !!clip.held || !!clip.pinned || clip.state !== "local"
                   }
+                  onClick={remove}
                 >
-                  <Download />
-                  Export MP4
-                </a>
+                  <Trash2 />
+                </button>
               )}
             </div>
             {newer && newer.start > clip.end + 2 && (
               <small>There is a gap before the next clip.</small>
             )}
+            {clip.held ? <small>Protected by an incident.</small> : null}
             {clip.fault && (
               <p role="alert">
                 Archive verification needs attention. Local footage has been
@@ -356,7 +648,13 @@ export function LibraryView({ cams }: { cams: Cam[] }) {
                       {c.fault ? " · Check archive" : ""}
                     </small>
                   </div>
-                  {c.pinned ? <Pin /> : <ArrowRight />}
+                  {selected.some((s) => s.id === c.id) ? (
+                    <Check />
+                  ) : c.pinned || c.held ? (
+                    <Pin />
+                  ) : (
+                    <ArrowRight />
+                  )}
                 </button>
               ))}
             </div>

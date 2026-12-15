@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0-dev.7 · Development preview
+## 0.1.0-dev.8 · Development preview
+
+- Add archive management for local folders and mounted network shares. Validate the mount and exercise a verified write before saving.
+- Add scheduled and triggered recording, per-camera limits, storage estimates, incident holds, index repair and synchronized review with Recording 0.1.0-dev.3.
+- Separate history, listening, export and deletion. Add audio removal, area redaction and dual-signed evidence downloads.
+- Reinstall an older system service through the launcher to apply the archive grants.
+
+## 0.1.0-dev.7
 
 - Install and supervise the optional Recording plugin with dual signatures and an isolated worker.
 - Assign cameras and manage retention, verified archive copies and plugin versions from the administrator interface.

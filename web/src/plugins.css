@@ -335,3 +335,360 @@
     margin-left: 0;
   }
 }
+.archive-editor {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.archive-editor .plugline {
+  flex-wrap: wrap;
+}
+.archive-editor .foldername {
+  flex: 1;
+  min-width: 122px;
+}
+.archive-editor .foldername small {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.location-form {
+  display: grid;
+  gap: 11px;
+  padding: 10px 0 0;
+  font-size: 14px;
+}
+.location-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.location-form label input,
+.location-form select {
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+.location-form small {
+  line-height: 1.5;
+}
+.cam-config + .cam-config,
+.cam-config + .plugline {
+  border-top: 1px solid var(--line);
+}
+.cam-rule {
+  font-size: 13px;
+  padding: 8px 0;
+}
+.cam-rule summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 550;
+  list-style-position: inside;
+}
+.cam-rule summary svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+}
+.cam-rule small {
+  display: block;
+  line-height: 1.5;
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.cam-rule[open] {
+  padding: 12px;
+  background: var(--surface);
+  border-radius: 10px;
+  margin: 6px 0;
+}
+.week {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.week button {
+  flex: 1;
+  padding: 4px;
+  min-width: 36px;
+  font-size: 12px;
+}
+.week .active {
+  background: var(--accent);
+  color: #0d2826;
+}
+.hours {
+  margin: 9px 0;
+}
+.hours label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hours input {
+  margin: 0;
+  color-scheme: dark;
+  width: auto;
+}
+.light .hours input {
+  color-scheme: light;
+}
+.storage-row {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+}
+.review-tabs,
+.review-controls,
+.transport,
+.transport label,
+.scale-row,
+.review-controls button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.review-tabs,
+.scale-row {
+  justify-content: space-between;
+}
+.review-tabs {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.review-grid.count-1 {
+  grid-template-columns: minmax(0, 680px);
+  justify-content: center;
+}
+.review-grid.count-2,
+.review-grid.count-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.review-slot {
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.review-screen {
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  background: #05070a;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+}
+.review-screen video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+  max-height: 100%;
+  pointer-events: none;
+}
+.review-screen small {
+  padding: 16px;
+  text-align: center;
+  color: #adb8c7;
+}
+.review-controls {
+  padding: 4px 8px;
+  gap: 3px;
+}
+.review-controls b,
+.cam-pick button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review-controls b {
+  margin-right: auto;
+  font-size: 13px;
+}
+.review-controls button,
+.transport button {
+  padding: 7px;
+}
+.transport {
+  flex-wrap: wrap;
+  margin: 14px 0;
+  font-size: 13px;
+}
+.transport span,
+.scale-row {
+  font-variant-numeric: tabular-nums;
+}
+.transport span {
+  font-weight: 600;
+  margin-right: auto;
+  min-width: 195px;
+}
+.transport label {
+  cursor: pointer;
+}
+.time-axis {
+  position: relative;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 6px 0 10px;
+  isolation: isolate;
+}
+.time-lane {
+  position: relative;
+  background: var(--base);
+  overflow: hidden;
+  height: 22px;
+}
+.time-lane + .time-lane {
+  border-top: 1px solid var(--line);
+}
+.time-lane i {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 2px;
+  background: #2baf8d;
+  min-width: 1px;
+  pointer-events: none;
+}
+.time-lane i.protected {
+  background: #e8b758;
+}
+.time-lane i.fault {
+  background: #ea8875;
+}
+.playhead {
+  position: absolute;
+  z-index: 2;
+  top: -4px;
+  bottom: -4px;
+  background: #e3f4fa;
+  box-shadow: 0 0 0 1px #172738;
+  width: 2px;
+  pointer-events: none;
+}
+.playhead::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e3f4fa;
+  box-shadow: 0 0 0 1px #172738;
+}
+.timeline .filters input {
+  min-width: 0;
+}
+.cam-pick button {
+  max-width: 192px;
+  display: block;
+}
+.export-editor {
+  max-width: 570px;
+}
+.mask-preview {
+  position: relative;
+  isolation: isolate;
+  margin: 10px 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.mask-preview video {
+  pointer-events: none;
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.mask-preview div {
+  position: absolute;
+  background: #030405;
+  border: 1px dashed #eee;
+  pointer-events: none;
+}
+.export-note,
+.case-grid label {
+  display: block;
+  margin: 12px 0;
+}
+.plugins textarea {
+  color: inherit;
+  font: inherit;
+  line-height: 1.4;
+  border-radius: 8px;
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  padding: 9px;
+  margin-top: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.case-grid {
+  display: grid;
+  gap: 28px;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  font-size: 14px;
+}
+.case-grid h3 {
+  margin: 12px 0;
+}
+.case-entry {
+  padding: 14px;
+  background: var(--base);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  margin-bottom: 9px;
+  border: 1px solid var(--line);
+}
+.case-entry p {
+  white-space: pre-wrap;
+  max-height: 132px;
+  overflow: auto;
+}
+.case-entry small {
+  display: block;
+  margin-top: 4px;
+}
+@media (max-width: 900px) {
+  .review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 620px) {
+  .review-grid,
+  .review-grid.count-2,
+  .review-grid.count-4,
+  .case-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-grid {
+    max-height: 45dvh;
+    overflow: auto;
+  }
+  .transport {
+    gap: 5px;
+  }
+  .transport span {
+    width: 100%;
+  }
+  .timeline .filters input {
+    font-size: 13px;
+    max-width: calc(100% - 90px);
+  }
+  .review-tabs button {
+    padding: 7px;
+  }
+}

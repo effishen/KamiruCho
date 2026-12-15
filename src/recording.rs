@@ -19,6 +19,8 @@ pub struct Policy {
     hours: u16,
     archive: bool,
     rolling: bool,
+    #[serde(default)]
+    rules: BTreeMap<String, schedule::Rule>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -29,6 +31,7 @@ impl Default for Policy {
             hours: 48,
             archive: false,
             rolling: true,
+            rules: BTreeMap::new(),
         }
     }
 }
@@ -48,13 +51,14 @@ struct StateData {
     previous: Option<Package>,
     policy: Policy,
     jobs: BTreeMap<String, Task>,
+    triggered: BTreeMap<String, Instant>,
     status: BTreeMap<String, String>,
     fault: String,
 }
 pub struct Manager {
     media: PathBuf,
     updates: Option<PathBuf>,
-    archive: Option<PathBuf>,
+    archive: archive::Destinations,
     state: Mutex<StateData>,
     operations: tokio::sync::Mutex<()>,
     maintenance: tokio::sync::Mutex<()>,
@@ -81,7 +85,7 @@ impl Manager {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| root.join("recordings")),
             updates: std::env::var_os("KAMIRU_UPDATES").map(PathBuf::from),
-            archive: std::env::var_os("KAMIRU_ARCHIVE").map(PathBuf::from),
+            archive: archive::Destinations::load(db),
             state: Mutex::new(state),
             operations: Default::default(),
             maintenance: Default::default(),
@@ -114,8 +118,12 @@ impl Manager {
             .reads
             .try_acquire()
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-        let arch = if grant { self.archive.as_deref() } else { None };
-        pkg.call(&self.media, arch, param)
+        let arch = if grant {
+            Some(self.archive.current().ok_or(UNAVAILABLE)?)
+        } else {
+            None
+        };
+        pkg.call(&self.media, arch.as_ref(), param)
             .await
             .map_err(|_| UNAVAILABLE)
     }
@@ -158,6 +166,75 @@ impl Manager {
     }
 }
 
+fn desired(policy: &Policy, events: &BTreeMap<String, Instant>) -> Vec<String> {
+    if !policy.enabled {
+        return vec![];
+    }
+    let now = schedule::local();
+    policy
+        .cameras
+        .iter()
+        .filter(|id| {
+            policy.rules.get(*id).is_none_or(|rule| {
+                rule.active(now, events.get(*id).is_some_and(|t| *t > Instant::now()))
+            })
+        })
+        .cloned()
+        .collect()
+}
+async fn scheduler(a: std::sync::Weak<App>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Some(a) = a.upgrade() else { break };
+        let m = &a.recording;
+        if m.closing.load(Ordering::SeqCst) {
+            break;
+        }
+        let Ok(_guard) = m.operations.try_lock() else {
+            continue;
+        };
+        let keep = {
+            let mut s = m.state.lock().unwrap();
+            if !s.policy.enabled || s.current.is_none() {
+                continue;
+            }
+            s.triggered.retain(|_, expiry| *expiry > Instant::now());
+            s.jobs.retain(|_, t| !t.done.is_finished());
+            let ids = desired(&s.policy, &s.triggered);
+            if s.jobs.len() == ids.len() && ids.iter().all(|id| s.jobs.contains_key(id)) {
+                continue;
+            }
+            ids
+        };
+        m.drain(&keep).await;
+        start(&a);
+    }
+}
+pub async fn trigger(a: &Shared, camera: &str) -> Reply {
+    let m = &a.recording;
+    let _guard = m.operations.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let seconds = {
+        let mut s = m.state.lock().unwrap();
+        if !s.policy.enabled || !s.policy.cameras.iter().any(|id| id == camera) {
+            return Err(BAD);
+        }
+        let rule = s
+            .policy
+            .rules
+            .get(camera)
+            .filter(|r| r.mode == schedule::Mode::Event)
+            .ok_or(BAD)?;
+        let seconds = rule.seconds;
+        s.triggered.insert(
+            camera.into(),
+            Instant::now() + Duration::from_secs(seconds.into()),
+        );
+        seconds
+    };
+    start(a);
+    log("recording.event", camera);
+    Ok(Json(json!({"seconds":seconds})))
+}
 fn start(a: &Shared) {
     let m = &a.recording;
     if m.closing.load(Ordering::SeqCst) {
@@ -169,8 +246,9 @@ fn start(a: &Shared) {
     if !s.policy.enabled {
         return;
     }
+    let ids = desired(&s.policy, &s.triggered);
     for c in cameras {
-        if !s.policy.cameras.contains(&c.id) || s.jobs.contains_key(&c.id) {
+        if !ids.contains(&c.id) || s.jobs.contains_key(&c.id) {
             continue;
         }
         let (stop, rx) = watch::channel(false);
@@ -181,6 +259,7 @@ fn start(a: &Shared) {
 }
 pub fn boot(a: &Shared) {
     start(a);
+    tokio::spawn(scheduler(Arc::downgrade(a)));
     let weak = Arc::downgrade(a);
     tokio::spawn(async move {
         loop {
@@ -318,8 +397,8 @@ fn snapshot(m: &Manager) -> Json<Value> {
     let s = m.state.lock().unwrap();
     Json(
         json!({"installed":s.current.as_ref().map(Package::info),"previous":s.previous.as_ref().map(Package::info),
-    "policy":s.policy,"streams":s.status,"fault":s.fault,"available":candidates,
-    "destination":m.archive.is_some()}),
+    "policy":s.policy,"serverClock":schedule::local(),"streams":s.status,"fault":s.fault,"available":candidates,
+    "destination":m.archive.current().is_some(), "archive":m.archive.info()}),
     )
 }
 pub async fn status(State(a): State<Shared>, h: HeaderMap) -> Reply {
@@ -417,16 +496,22 @@ async fn change(a: Shared, req: Change) -> Reply {
             let cams = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
             if !(1..=168).contains(&next.hours)
                 || next.cameras.len() > cams.len()
+                || next.rules.len() > 128
+                || next
+                    .rules
+                    .iter()
+                    .any(|(id, rule)| !rule.valid() || !cams.iter().any(|c| c.id == *id))
+                || (!next.rules.is_empty() && !pkg.as_ref().is_some_and(|p| p.library))
                 || next.cameras.iter().enumerate().any(|(i, id)| {
                     next.cameras[..i].contains(id) || !cams.iter().any(|c| c.id == *id)
                 })
-                || (next.enabled && next.archive && m.archive.is_none())
+                || (next.enabled && next.archive && m.archive.current().is_none())
                 || (next.rolling && next.archive)
             {
                 return Err(BAD);
             }
             if next.enabled && policy.audio == next.audio {
-                keep = next.cameras.clone();
+                keep = desired(&next, &m.state.lock().unwrap().triggered);
             }
             restart = false;
             policy = next;
@@ -447,11 +532,21 @@ async fn change(a: Shared, req: Change) -> Reply {
         if policy.rolling && reply["paired"] == true {
             return Err(StatusCode::CONFLICT);
         }
-        if policy.archive && policy.enabled && reply["paired"] != true {
+        if policy.archive
+            && policy.enabled
+            && (reply["paired"] != true || {
+                let s = m.state.lock().unwrap();
+                !s.policy.archive || !s.policy.enabled
+            })
+        {
             m.rpc(p, json!({"op":"pair"}), true).await?;
         }
-        m.rpc(p, json!({"op":"configure","hours":policy.hours}), false)
-            .await?;
+        m.rpc(
+            p,
+            json!({"op":"configure","hours":policy.hours,"limits":policy.rules}),
+            false,
+        )
+        .await?;
     }
     let saved = Saved {
         current: pkg.as_ref().map(|p| p.raw.clone()),
@@ -468,6 +563,14 @@ async fn change(a: Shared, req: Change) -> Reply {
         let mut s = m.state.lock().unwrap();
         s.current = pkg;
         s.previous = prev;
+        s.triggered.retain(|cam, _| {
+            !restart
+                && keep.contains(cam)
+                && policy
+                    .rules
+                    .get(cam)
+                    .is_some_and(|r| r.mode == schedule::Mode::Event)
+        });
         s.policy = policy;
         s.fault.clear();
     }
@@ -477,10 +580,86 @@ async fn change(a: Shared, req: Change) -> Reply {
 }
 
 pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<Value>) -> Reply {
-    session(&a, &h)?.require_admin()?;
+    let caller = session(&a, &h)?;
     let m = &a.recording;
+    if !caller.admin() {
+        if !caller.grants.values().any(|g| g.history) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let pkg = m.current()?;
+        if !pkg.library {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        match req["op"].as_str() {
+            Some("list" | "timeline") if req.get("incident").is_none() => {
+                req["allowed"] = json!(
+                    caller
+                        .grants
+                        .iter()
+                        .filter_map(|(id, g)| g.history.then_some(id))
+                        .collect::<Vec<_>>()
+                );
+            }
+            Some("delete") => {
+                let grant = owner(m, &pkg, &caller, req["id"].as_str().ok_or(BAD)?).await?;
+                if !grant.delete {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+            }
+            _ => return Err(StatusCode::FORBIDDEN),
+        }
+    }
     let pkg = m.current()?;
     match req["op"].as_str() {
+        Some("probe" | "locate" | "forget") => {
+            let _lock = m.maintenance.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+            if !pkg.library {
+                return Err(StatusCode::UPGRADE_REQUIRED);
+            }
+            let save = req["op"] == "locate";
+            let forget = req["op"] == "forget";
+            if save || forget {
+                let s = m.state.lock().unwrap();
+                if s.policy.enabled && s.policy.archive {
+                    return Err(StatusCode::CONFLICT);
+                }
+            }
+            if forget {
+                if m.rpc(&pkg, json!({"op":"status"}), false).await?["paired"] == true {
+                    return Err(StatusCode::CONFLICT);
+                }
+                m.archive
+                    .save(&a.db.lock().unwrap(), None)
+                    .map_err(|_| ERROR)?;
+                log("archive.detached", "admin");
+                return Ok(Json(json!({"removed":true})));
+            }
+            let loc: archive::Location =
+                serde_json::from_value(req["location"].take()).map_err(|_| BAD)?;
+            let grant = m.archive.resolve(&loc).ok_or(BAD)?;
+            let _slot = m
+                .archive
+                .slot
+                .try_acquire()
+                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+            log("archive.check", "started");
+            let result = pkg
+                .call(&m.media, Some(&grant), json!({"op":"probe"}))
+                .await
+                .map_err(|_| {
+                    log("archive.check", "failed");
+                    StatusCode::UNPROCESSABLE_ENTITY
+                })?;
+            log("archive.check", "verified");
+            if save {
+                m.archive
+                    .save(&a.db.lock().unwrap(), Some(loc))
+                    .map_err(|_| ERROR)?;
+                log("archive.saved", "admin");
+            }
+            return Ok(Json(result));
+        }
+        Some("trigger") => return trigger(&a, req["camera"].as_str().ok_or(BAD)?).await,
         Some("sweep") => {
             let _lock = m.maintenance.try_lock().map_err(|_| StatusCode::CONFLICT)?;
             let policy = m.state.lock().unwrap().policy.clone();
@@ -495,60 +674,146 @@ pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<
         Some("list") => {
             req["limit"] = json!(30);
         }
-        Some("status") => {}
+        Some("status" | "timeline" | "incidents" | "incident" | "release" | "delete") => {}
+        Some("rebuild") => {
+            let grant = req["archive"] == true;
+            log("recording.rebuild", "admin");
+            return Ok(Json(m.rpc(&pkg, req, grant).await?));
+        }
         _ => return Err(BAD),
     }
-    Ok(Json(m.rpc(&pkg, req, false).await?))
+    let action = req["op"].as_str().ok_or(BAD)?.to_owned();
+    let data = m.rpc(&pkg, req, false).await?;
+    if !caller.alive.load(Ordering::Relaxed) || caller.until <= Instant::now() {
+        return Err(DENIED);
+    }
+    log(&format!("recording.{action}"), &caller.name);
+    Ok(Json(data))
 }
 
+fn permission(s: &Session, cam: &Value) -> access::Grant {
+    let id = cam
+        .as_str()
+        .and_then(|v| uuid::Uuid::parse_str(v).ok())
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    s.permissions(&id)
+}
+async fn owner(
+    m: &Manager,
+    pkg: &Package,
+    s: &Session,
+    id: &str,
+) -> std::result::Result<access::Grant, StatusCode> {
+    let row = m
+        .rpc(pkg, json!({"op":"owner","id":id}), false)
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    let grant = permission(s, &row["camera"]);
+    if !grant.history {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(grant)
+}
 pub async fn file(
     State(a): State<Shared>,
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> std::result::Result<Response, StatusCode> {
     let s = session(&a, &h)?;
-    s.require_admin()?;
+    let (_, bytes, grant) = read(&a, &s, &id, false).await?;
+    let data = if grant.listen {
+        bytes
+    } else {
+        exports::filter(bytes, true, None).await?
+    };
+    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
+        return Err(DENIED);
+    }
+    log("recording.play", &format!("{} actor={}", id, s.name));
+    Ok(([(header::CONTENT_TYPE, "video/mp4")], data).into_response())
+}
+pub async fn read(
+    a: &App,
+    s: &Session,
+    id: &str,
+    export: bool,
+) -> std::result::Result<(Value, Vec<u8>, access::Grant), StatusCode> {
+    if !s.admin()
+        && !s
+            .grants
+            .values()
+            .any(|g| g.history && (!export || g.export))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(BAD);
     }
     let m = &a.recording;
     let pkg = m.current()?;
+    if !s.admin() && (!pkg.library || !owner(m, &pkg, s, id).await?.export && export) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let _slot = m
         .reads
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let query = json!({"op":"open","id":id});
+    let archive = m.archive.current();
     let meta = match pkg.call(&m.media, None, query.clone()).await {
         Ok(local) => local,
-        Err(_) if m.archive.is_some() => pkg
-            .call(&m.media, m.archive.as_deref(), query)
+        Err(_) if archive.is_some() => pkg
+            .call(&m.media, archive.as_ref(), query)
             .await
             .map_err(|_| UNAVAILABLE)?,
         _ => return Err(UNAVAILABLE),
     };
-    let root = if meta["remote"] == true {
-        m.archive.as_ref().ok_or(UNAVAILABLE)?
+    let grant = permission(s, &meta["camera"]);
+    if !grant.history || export && !grant.export {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let size = meta["bytes"].as_u64().ok_or(UNAVAILABLE)?;
+    let expected = meta["digest"].clone();
+    if size == 0 || size > 96 * 1024 * 1024 {
+        return Err(UNAVAILABLE);
+    }
+    let bytes = if meta["remote"] == true {
+        let _permit = m
+            .archive
+            .slot
+            .try_acquire()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        archive
+            .ok_or(UNAVAILABLE)?
+            .read(id, size)
+            .await
+            .map_err(|_| UNAVAILABLE)?
     } else {
-        &m.media
+        let path = m.media.join(format!("{id}.mp4"));
+        tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+            use std::{io::Read, os::unix::fs::OpenOptionsExt};
+            let f = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)?;
+            if !f.metadata()?.is_file() || size > 96 * 1024 * 1024 || size != f.metadata()?.len() {
+                return err("size");
+            }
+            let mut bytes = Vec::with_capacity(size as usize);
+            f.take(size).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|_| ERROR)?
+        .map_err(|_| UNAVAILABLE)?
     };
-    let path = root.join(format!("{id}.mp4"));
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-        use std::{io::Read, os::unix::fs::OpenOptionsExt};
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)?;
-        let size = meta["bytes"].as_u64().ok_or("size")?;
-        if !f.metadata()?.is_file() || size > 96 * 1024 * 1024 || size != f.metadata()?.len() {
-            return err("size");
-        }
-        let mut bytes = Vec::with_capacity(size as usize);
-        f.take(size).read_to_end(&mut bytes)?;
         let digest: String = openssl::sha::sha256(&bytes)
             .iter()
             .map(|v| format!("{v:02x}"))
             .collect();
-        if digest != meta["digest"] {
+        if digest != expected {
             return err("integrity");
         }
         Ok(bytes)
@@ -559,8 +824,8 @@ pub async fn file(
     if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
         return Err(DENIED);
     }
-    log("recording.access", &id);
-    Ok(([(header::CONTENT_TYPE, "video/mp4")], bytes).into_response())
+    log("recording.access", &format!("{} actor={}", id, s.name));
+    Ok((meta, bytes, grant))
 }
 
 pub fn summary(path: &FsPath) -> Result<()> {

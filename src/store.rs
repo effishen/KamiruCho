@@ -4,7 +4,7 @@ use openssl::{
     rand::rand_bytes,
     symm::{Cipher, decrypt_aead, encrypt_aead},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::{fs, io::Write, path::Path};
 
 pub struct Store {
@@ -14,7 +14,7 @@ pub struct Store {
 impl Store {
     pub fn open(root: &Path, conf: &Path) -> Result<Self> {
         let db = Connection::open(root.join("core.sqlite"))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS vault(k TEXT PRIMARY KEY, sealed BLOB NOT NULL);")?;
         let path = conf.join("vault.key");
         if !path.exists()
             && db.query_row("SELECT count(*) FROM cameras", [], |r| r.get::<_, i64>(0))? == 0
@@ -27,6 +27,45 @@ impl Store {
         }
         let key = fs::read(path)?.try_into().map_err(|_| "invalid key")?;
         Ok(Self { db, key })
+    }
+    pub fn seal(&self, name: &str, value: &[u8]) -> Result<()> {
+        let mut nonce = [0; 12];
+        let mut tag = [0; 16];
+        rand_bytes(&mut nonce)?;
+        let data = encrypt_aead(
+            Cipher::aes_256_gcm(),
+            &self.key,
+            Some(&nonce),
+            name.as_bytes(),
+            value,
+            &mut tag,
+        )?;
+        let blob = [&nonce[..], &tag[..], &data].concat();
+        self.db.execute(
+            "INSERT OR REPLACE INTO vault(k,sealed) VALUES(?1,?2)",
+            params![name, blob],
+        )?;
+        Ok(())
+    }
+    pub fn unseal(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        let row = self
+            .db
+            .query_row("SELECT sealed FROM vault WHERE k=?1", [name], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()?;
+        let Some(blob) = row else { return Ok(None) };
+        if blob.len() < 28 {
+            return err("invalid sealed record");
+        }
+        Ok(Some(decrypt_aead(
+            Cipher::aes_256_gcm(),
+            &self.key,
+            Some(&blob[..12]),
+            name.as_bytes(),
+            &blob[28..],
+            &blob[12..28],
+        )?))
     }
     pub fn cameras(&self) -> Result<Vec<Camera>> {
         let mut stmt = self

@@ -27,6 +27,7 @@ pub struct Package {
     pub raw: String,
     pub version: String,
     pub digest: String,
+    pub library: bool,
     sources: Vec<u8>,
 }
 
@@ -63,7 +64,8 @@ impl Package {
             }
         }
         let files: std::collections::BTreeMap<String, String> = serde_json::from_slice(&data)?;
-        if files.len() != 4
+        let library = files.contains_key("library.py");
+        if files.len() != 4 + usize::from(library)
             || !["worker.py", "storage.py", "capture.py", "kamirucho.json"]
                 .iter()
                 .all(|s| files.contains_key(*s))
@@ -82,18 +84,19 @@ impl Package {
             version,
             digest,
             sources,
+            library,
         })
     }
     pub fn info(&self) -> Value {
-        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording"})
+        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library})
     }
     pub async fn launch(
         &self,
         media: &Path,
-        archive: Option<&Path>,
+        archive: Option<&crate::archive::Grant>,
         stream: Option<(&str, bool)>,
     ) -> Result<Child> {
-        let mut cmd = Command::new("/usr/bin/bwrap");
+        let mut cmd = archive.map_or_else(|| Command::new("/usr/bin/bwrap"), |dest| dest.command());
         cmd.env_clear()
             .args([
                 "--unshare-all",
@@ -131,9 +134,7 @@ impl Package {
             ])
             .arg(media)
             .arg("/media");
-        if let Some(path) = archive {
-            cmd.arg("--bind").arg(path).arg("/archive");
-        }
+
         cmd.args([
             "--chdir",
             "/package",
@@ -162,8 +163,16 @@ impl Package {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
+        if let Some(grant) = archive {
+            child
+                .stdin
+                .as_mut()
+                .ok_or("stdin")?
+                .write_all(&grant.line()?)
+                .await?;
+        }
         timeout(
-            Duration::from_secs(6),
+            Duration::from_secs(8),
             child
                 .stdin
                 .as_mut()
@@ -176,7 +185,7 @@ impl Package {
     pub async fn call(
         &self,
         media: &Path,
-        archive: Option<&Path>,
+        archive: Option<&crate::archive::Grant>,
         mut request: Value,
     ) -> Result<Value> {
         request["api"] = json!(1);
@@ -185,7 +194,7 @@ impl Package {
         stdin.write_all(&serde_json::to_vec(&request)?).await?;
         drop(stdin);
         let result = timeout(
-            Duration::from_secs(if archive.is_some() { 45 } else { 10 }),
+            Duration::from_secs(if archive.is_some() { 24 } else { 10 }),
             child.wait_with_output(),
         )
         .await??;

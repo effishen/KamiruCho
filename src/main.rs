@@ -1,10 +1,13 @@
 mod access;
+mod archive;
+mod exports;
 mod extensions;
 mod health;
 mod media;
 mod onvif;
 mod package;
 mod recording;
+mod schedule;
 mod store;
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -221,6 +224,10 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
             Some(item)
         })
         .collect::<Vec<_>>();
+    let historical=cameras.iter().filter_map(|cam|{
+        let g=user.permissions(&cam.id);
+        g.history.then(||json!({"id":cam.id,"name":cam.login.name,"listen":g.listen,"export":g.export,"delete":g.delete}))
+    }).collect::<Vec<_>>();
     let mut layout = serde_json::from_str::<Layout>(&db.layout(&user.layout_key())).ok();
     if let Some(ref mut layout) = layout {
         for slot in &mut layout.slots {
@@ -230,7 +237,7 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
         }
     }
     Ok(Json(
-        json!({"admin":user.admin(),"username":user.name,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
+        json!({"admin":user.admin(),"username":user.name,"history":historical,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
     ))
 }
 #[derive(Deserialize)]
@@ -490,6 +497,7 @@ async fn run() -> Result<()> {
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
         .route("/api/recordings",post(recording::library))
         .route("/api/recordings/{id}",get(recording::file))
+        .route("/api/export",post(exports::download))
         .route("/api/health",get(health::report))
         .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
@@ -500,6 +508,9 @@ async fn run() -> Result<()> {
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(|req:axum::extract::Request,next:axum::middleware::Next|async move{
             let mut r=next.run(req).await;
+            if r.status().is_client_error() || r.status().is_server_error() {
+                r=r.status().into_response();
+            }
             for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
                 r.headers_mut().insert(k,axum::http::HeaderValue::from_static(v));
             }

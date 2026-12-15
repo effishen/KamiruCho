@@ -14,6 +14,8 @@ Environment=KAMIRU_CONFIG=/run/kamirucho/secrets
 Environment=KAMIRU_STATE=/run/kamirucho/data
 Environment=KAMIRU_WEB=/run/kamirucho/releases/current/web
 Environment=KAMIRU_SERVICE=1
+Environment=KAMIRU_ARCHIVE_ROOT=/run/kamirucho/local-archive
+Environment=KAMIRU_ARCHIVE_LABEL=@ROOT@/media/archive
 Environment=KAMIRU_RECORDINGS=/run/kamirucho/recordings
 Environment=KAMIRU_UPDATES=/run/kamirucho/updates
 Environment=GST_DEBUG=0
@@ -37,6 +39,9 @@ BindReadOnlyPaths=@ROOT@/releases:/run/kamirucho/releases
 BindReadOnlyPaths=@ROOT@/secrets:/run/kamirucho/secrets
 BindReadOnlyPaths=@ROOT@/certificates:/run/kamirucho/certificates
 BindReadOnlyPaths=@ROOT@/updates:/run/kamirucho/updates
+BindPaths=@ROOT@/media/archive:/run/kamirucho/local-archive
+# Only existing mount points writable by the service UID can be selected.
+ReadWritePaths=-/mnt -/media
 BindPaths=@ROOT@/media/recordings:/run/kamirucho/recordings
 BindPaths=@ROOT@/data:/run/kamirucho/data
 BindPaths=@ROOT@/cache/service:/run/kamirucho/cache

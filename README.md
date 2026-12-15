@@ -2,7 +2,7 @@
 
 KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
 
-**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous recording is available through an optional signed plugin.
+**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous, scheduled and event recording are available through an optional signed plugin.
 
 ## Build on Ubuntu
 
@@ -104,17 +104,36 @@ The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namesp
 
 1. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
 2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled publisher keys and checks API compatibility. This preview supports the Recording adapter only. Source checkouts in `plugins/` are never run directly.
-3. Select cameras in **Installed** and choose audio and retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
-4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Only administrators have access. Clips normally close after about 20 seconds.
+3. Select cameras in **Installed**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
+4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
 5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
 
 Run `./kamirucho.sh plugins` for the local source inventory and verified installed version. The running service uses the installed signed copy. It grants the worker access to the recording buffer in `media/recordings/` and passes assigned streams through a local pipe. Workers have no network access or camera credentials.
 
 ### Optional archive
 
-Choose a dedicated, empty directory outside the workspace on a local disk or mounted filesystem. It must support hard links, durable sync and write access by the service account. Confirm that the intended volume is mounted. Run `./kamirucho.sh --grant-archive DIR` as the operator. For systemd apply the new mount grant with `./kamirucho.sh --uninstall-service` and `./kamirucho.sh --install-service`. Manual mode needs a restart. These commands interrupt active sessions.
+1. Open **Plugins → Installed → Recording → Storage → Add archive location**. Use the suggested local folder in `media/archive`, or enter an existing dedicated folder on a mounted disk. Files on the same disk as `media/recordings` still consume space there.
+2. For a NAS, mount the share on Ubuntu under `/mnt` or `/media` and give the service account read and write access to a dedicated directory. Select SMB / Samba, NFS or another supported mount such as SSHFS. Use the Linux path. Ubuntu manages the mount and credentials. Use secure transport and volume encryption as needed.
+3. Click **Test location**, then **Save location**. The check creates, verifies and removes a small random file. Saving does not copy recordings.
+4. Select **Copy to archive**, set the local retention window and start recording or apply the settings. This also queues existing clips. Core pairs the directory with the catalogue. An expired local copy is removed only after the archive file and its metadata pass verification. A missing volume pauses archiving. Unverified local clips stay on disk. Local-only expiry is blocked after pairing.
 
-Select **Copy to archive** in the plugin settings. The first start pairs the granted directory. Loss of that volume preserves unarchived files and can extend local retention. After pairing, local-only expiry is blocked. Protect storage at the filesystem level. MP4 files and their metadata are plaintext.
+Use an empty directory with durable sync and atomic hard links or no-replace rename. Files are plaintext. Back up the catalogue and keep the hidden volume marker. To move a paired archive, pause copying and transfer the entire folder with its hidden files. Use **Manage** to test and save the new path. For a directory outside the permitted locations the operator can use `./kamirucho.sh --grant-archive DIR`. Apply a launcher grant by restarting manual mode or reinstalling the service through the launcher.
+
+### Investigations
+
+Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Reverse and extreme speeds use seeks. Blank intervals show missing footage.
+
+Select clips and open **Incidents** to protect them with a title and notes. Releasing an incident restores normal retention and leaves independent pins intact. **Evidence & redaction** can mute audio or black out a fixed area throughout the selected clips. Check each view before exporting. The original files stay unchanged. Keep downloads private.
+
+Evidence ZIP files contain a JSON manifest, SHA-256 hashes, Ed25519 and ML-DSA-65 signatures and DER public keys. Verify both signatures over the exact manifest bytes and compare every exported file with its hash. Compare the signing keys with a trusted reference obtained separately from the installation. Keys bundled with an export alone cannot establish its origin. An export records what the installation produced, without proving that a scene is authentic.
+
+```sh
+for alg in ed25519 mldsa65
+do
+    openssl pkeyutl -verify -pubin -keyform DER -inkey "$alg.der" -rawin \
+        -in manifest.json -sigfile "manifest.$alg.sig"
+done
+```
 
 ## License
 

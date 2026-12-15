@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { Tile, api, type Cam } from "./live";
 import "./style.css";
+import { History } from "./recordings";
+import { type HistoryCam } from "./review";
 import { Plugins } from "./plugins";
 import { Health } from "./health";
 
@@ -31,6 +33,7 @@ import { useWindows, type Layout } from "./windows";
 import { Users } from "./users";
 type Site = {
   admin: boolean;
+  history: HistoryCam[];
   username: string;
   cameras: Cam[];
   layout: Layout | null;
@@ -314,6 +317,12 @@ function Dashboard({ site }: { site: Site }) {
       <header>
         <Logo />
         <div className="row">
+          {!site.admin && site.history?.length > 0 && (
+            <button title="Recordings" onClick={() => open("library")}>
+              <Library />
+              <span>Recordings</span>
+            </button>
+          )}
           {site.admin && (
             <>
               <button title="Recordings" onClick={() => open("library")}>
@@ -494,6 +503,9 @@ function Dashboard({ site }: { site: Site }) {
           <Check />
           {notice}
         </div>
+      )}
+      {!site.admin && dialog === "library" && (
+        <History cams={site.history} close={() => open("")} />
       )}
       {site.admin && (dialog === "plugins" || dialog === "library") && (
         <Plugins

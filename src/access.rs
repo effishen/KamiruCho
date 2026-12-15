@@ -19,6 +19,10 @@ pub struct Grant {
     pub view: bool,
     pub listen: bool,
     pub pan: bool,
+    pub speak: bool,
+    pub history: bool,
+    pub export: bool,
+    pub delete: bool,
 }
 pub type Grants = BTreeMap<String, Grant>;
 
@@ -123,32 +127,34 @@ pub async fn edit(State(a): State<Shared>, h: HeaderMap, Json(mut change): Json<
             .map_err(|_| ERROR)??,
         )
     };
-    let revoked =
-        {
-            let mut db = a.db.lock().unwrap();
-            if !change.remove && change.create == db.login_record(&change.name).is_ok() {
-                return Err(StatusCode::CONFLICT);
+    let revoked = {
+        let mut db = a.db.lock().unwrap();
+        if !change.remove && change.create == db.login_record(&change.name).is_ok() {
+            return Err(StatusCode::CONFLICT);
+        }
+        let cams = db.cameras().map_err(|_| ERROR)?;
+        if change.grants.iter().any(|(id, g)| {
+            !cams.iter().any(|c| c.id == *id)
+                || (!g.view && (g.pan || g.speak))
+                || (!g.history && (g.export || g.delete))
+                || (!g.history && !g.view && g.listen)
+        }) {
+            return Err(BAD);
+        }
+        db.update(&change, hash).map_err(|_| BAD)?;
+        let mut sessions = a.sessions.lock().unwrap();
+        let mut ids = vec![];
+        sessions.retain(|_, s| {
+            if s.name == change.name {
+                s.alive.store(false, Ordering::Release);
+                ids.push(s.id.clone());
+                false
+            } else {
+                true
             }
-            let cams = db.cameras().map_err(|_| ERROR)?;
-            if change.grants.iter().any(|(id, g)| {
-                !cams.iter().any(|c| c.id == *id) || (!g.view && (g.listen || g.pan))
-            }) {
-                return Err(BAD);
-            }
-            db.update(&change, hash).map_err(|_| BAD)?;
-            let mut sessions = a.sessions.lock().unwrap();
-            let mut ids = vec![];
-            sessions.retain(|_, s| {
-                if s.name == change.name {
-                    s.alive.store(false, Ordering::Release);
-                    ids.push(s.id.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            ids
-        };
+        });
+        ids
+    };
     for id in revoked {
         a.controls.stop(Some(&id)).await;
     }
@@ -179,6 +185,10 @@ impl crate::Session {
                 view: true,
                 listen: true,
                 pan: true,
+                speak: true,
+                history: true,
+                export: true,
+                delete: true,
             }
         } else {
             self.grants.get(id).cloned().unwrap_or_default()

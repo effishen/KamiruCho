@@ -14,6 +14,8 @@ export CARGO_HOME="${CARGO_HOME:-$workspace/tools/cargo}"
 export COREPACK_HOME="${COREPACK_HOME:-$workspace/cache/corepack}"
 export npm_config_cache="${npm_config_cache:-$workspace/cache/npm}"
 export XDG_CACHE_HOME="$workspace/cache"
+export KAMIRU_ARCHIVE_ROOT="$workspace/media/archive"
+export KAMIRU_ARCHIVE_LABEL="$KAMIRU_ARCHIVE_ROOT"
 export KAMIRU_RECORDINGS="$workspace/media/recordings"
 export KAMIRU_UPDATES="$workspace/updates"
 unset KAMIRU_ARCHIVE
@@ -23,7 +25,8 @@ runtime="$workspace/runtime"
 settings="$workspace/config"
 certs="$workspace/certificates"
 mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
-mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES"
+mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES" "$KAMIRU_ARCHIVE_ROOT"
+[[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] || exit 1
 if [[ -s "$settings/archive" ]];then export KAMIRU_ARCHIVE="$(<"$settings/archive")";fi
 if [[ ! -e "$KAMIRU_CONFIG/tls.crt" && ! -L "$KAMIRU_CONFIG/tls.crt" ]];then
     ln -s "$(realpath --relative-to="$KAMIRU_CONFIG" "$certs")/tls.crt" "$KAMIRU_CONFIG/tls.crt"

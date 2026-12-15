@@ -16,10 +16,24 @@ import {
   X,
 } from "lucide-react";
 import { api, type Cam } from "./live";
+import { ArchiveEditor, type ArchiveInfo } from "./archive";
 import { LibraryView } from "./recordings";
+import {
+  CameraRule,
+  StorageTools,
+  defaults,
+  validRule,
+  type Storage,
+  type Rule,
+} from "./storage";
 import "./plugins.css";
 
-type Bundle = { version: string; digest: string; id: string };
+type Bundle = {
+  library?: boolean;
+  version: string;
+  digest: string;
+  id: string;
+};
 type Policy = {
   enabled: boolean;
   audio: boolean;
@@ -27,6 +41,7 @@ type Policy = {
   archive: boolean;
   hours: number;
   rolling: boolean;
+  rules: Record<string, Rule>;
 };
 type Info = {
   installed: Bundle | null;
@@ -35,13 +50,9 @@ type Info = {
   policy: Policy;
   streams: Record<string, string>;
   destination: boolean;
+  archive: ArchiveInfo;
   fault: string;
-};
-type Storage = {
-  counts: Record<string, number>;
-  freeBytes: number;
-  paired: boolean;
-  faults: number;
+  serverClock: [number, number];
 };
 type Action = "save" | "install" | "rollback" | "remove" | "restart";
 type Page = "Installed" | "Discover" | "Add" | "Updates" | "Recordings";
@@ -425,31 +436,51 @@ export function Plugins({
                   </p>
                 ) : null}
                 <fieldset disabled={busy}>
-                  <legend>Continuous recording</legend>
+                  <legend>Camera recording</legend>
                   {cams.length === 0 && <p>Add a camera to live view first.</p>}
                   {cams.map((c) => (
-                    <label className="plugline" key={c.id}>
-                      <input
-                        type="checkbox"
-                        checked={draft.cameras.includes(c.id)}
-                        onChange={(e) =>
-                          update({
-                            cameras: e.target.checked
-                              ? [...draft.cameras, c.id]
-                              : draft.cameras.filter((id) => id !== c.id),
-                          })
-                        }
-                      />
-                      <Camera />
-                      {c.name}
-                      <small
-                        className={
-                          info.streams[c.id] === "Recording" ? "recactive" : ""
-                        }
-                      >
-                        {info.streams[c.id] || "Off"}
-                      </small>
-                    </label>
+                    <div key={c.id} className="cam-config">
+                      <label className="plugline">
+                        <input
+                          type="checkbox"
+                          checked={draft.cameras.includes(c.id)}
+                          onChange={(e) =>
+                            update({
+                              cameras: e.target.checked
+                                ? [...draft.cameras, c.id]
+                                : draft.cameras.filter((id) => id !== c.id),
+                            })
+                          }
+                        />
+                        <Camera />
+                        {c.name}
+                        <small
+                          className={
+                            info.streams[c.id] === "Recording"
+                              ? "recactive"
+                              : ""
+                          }
+                        >
+                          {info.streams[c.id] || "Off"}
+                        </small>
+                      </label>
+                      {installed.library && draft.cameras.includes(c.id) && (
+                        <CameraRule
+                          cam={c}
+                          rule={draft.rules[c.id] || defaults}
+                          serverClock={info.serverClock}
+                          update={(rule) =>
+                            update({ rules: { ...draft.rules, [c.id]: rule } })
+                          }
+                          canTrigger={
+                            info.policy.enabled &&
+                            info.policy.cameras.includes(c.id) &&
+                            info.policy.rules[c.id]?.mode === "event"
+                          }
+                          refresh={refresh}
+                        />
+                      )}
+                    </div>
                   ))}
                   <label className="plugline">
                     <input
@@ -512,10 +543,29 @@ export function Plugins({
                         ? "Unpinned recordings are permanently deleted after the retention period."
                         : "Automatic deletion is off. Recording pauses if space runs low."}
                   </p>
-                  {!info.destination && (
+                  {installed.library && storage && (
+                    <StorageTools
+                      cams={cams}
+                      storage={storage}
+                      refresh={refresh}
+                      enabled={info.policy.enabled}
+                      archive={info.policy.archive}
+                    />
+                  )}
+                  {installed.library ? (
+                    <ArchiveEditor
+                      info={info.archive}
+                      paired={!!storage?.paired}
+                      copying={info.policy.enabled && info.policy.archive}
+                      onChange={async (removed) => {
+                        if (removed && draft.archive)
+                          update({ archive: false, rolling: false });
+                        await refresh();
+                      }}
+                    />
+                  ) : (
                     <small>
-                      Archive access is off. The server operator must grant a
-                      dedicated folder first.
+                      Update Recording to manage archive locations here.
                     </small>
                   )}
                 </fieldset>
@@ -524,6 +574,7 @@ export function Plugins({
                     className="primary"
                     disabled={
                       busy ||
+                      Object.values(draft.rules).some((r) => !validRule(r)) ||
                       !Number.isInteger(draft.hours) ||
                       draft.hours < 1 ||
                       draft.hours > 168 ||
@@ -588,7 +639,9 @@ export function Plugins({
                 </div>
               </>
             )}
-            {page === "Recordings" && installed && <LibraryView cams={cams} />}
+            {page === "Recordings" && installed && (
+              <LibraryView cams={cams} advanced={!!installed.library} />
+            )}
           </>
         )}
       </div>

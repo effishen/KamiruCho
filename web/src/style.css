@@ -937,3 +937,22 @@ input {
     font-size: 13px;
   }
 }
+.card.accounts {
+  width: min(96vw, 705px);
+}
+.grant-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.grant-scroll th,
+.grant-scroll td {
+  font-size: 13px;
+}
+.grant-scroll th:first-child,
+.grant-scroll td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  max-width: 132px;
+  overflow-wrap: anywhere;
+}

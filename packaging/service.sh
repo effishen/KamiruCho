@@ -143,9 +143,9 @@ service_install(){
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
     setfacl -m u:kamirucho:rwx "$workspace/cache/service"
-    setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_RECORDINGS"
+    setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT"
     setfacl -m "u:kamirucho:rx,d:u:kamirucho:rx,d:g::---,d:o::---" "$KAMIRU_UPDATES"
-    for file in "$KAMIRU_RECORDINGS"/* "$KAMIRU_RECORDINGS"/.[!.]*;do
+    for file in "$KAMIRU_ARCHIVE_ROOT"/* "$KAMIRU_ARCHIVE_ROOT"/.[!.]* "$KAMIRU_RECORDINGS"/* "$KAMIRU_RECORDINGS"/.[!.]*;do
         if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
     done
     for file in "$KAMIRU_UPDATES"/*.kcp;do
@@ -198,7 +198,7 @@ service_remove(){
     # Private segment files use mode 0600. Restore the operator's named
     # ACL only on service-owned files when handing back to manual mode.
     if [[ -d "$KAMIRU_RECORDINGS" ]];then
-        sudo find "$KAMIRU_RECORDINGS" -maxdepth 1 -type f -user kamirucho -exec setfacl -m "u:$(id -u):rw" -- {} +
+        sudo find "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT" -maxdepth 1 -type f -user kamirucho -exec setfacl -m "u:$(id -u):rw" -- {} +
     fi
     sudo systemctl disable "$unit"
     sudo unlink "$registration"

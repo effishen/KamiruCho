@@ -1,0 +1,330 @@
+//! Evidence signing keys belong to this installation, independent of publisher keys.
+use crate::*;
+use openssl::{
+    pkey::{Id, KeyType, PKey},
+    sign::{Signer, Verifier},
+};
+use std::process::Stdio;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::Semaphore,
+    time::timeout,
+};
+const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+const MAX: usize = 192 * 1024 * 1024;
+static JOBS: Semaphore = Semaphore::const_new(1);
+static FILTERS: Semaphore = Semaphore::const_new(3);
+type Http<T> = std::result::Result<T, StatusCode>;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Region {
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+}
+impl Region {
+    fn valid(&self) -> bool {
+        self.w > 0
+            && self.h > 0
+            && self.x.saturating_add(self.w) <= 1000
+            && self.y.saturating_add(self.h) <= 1000
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[derive(Default)]
+pub struct Request {
+    ids: Vec<String>,
+    mute: bool,
+    redact: Option<Region>,
+    evidence: bool,
+    note: String,
+}
+
+pub fn digest(data: &[u8]) -> String {
+    openssl::sha::sha256(data)
+        .iter()
+        .map(|v| format!("{v:02x}"))
+        .collect()
+}
+fn sandbox() -> Command {
+    let mut c = Command::new("/usr/bin/bwrap");
+    c.env_clear().args([
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--setenv",
+        "HOME",
+        "/tmp",
+        "--setenv",
+        "OPENBLAS_NUM_THREADS",
+        "1",
+        "--chdir",
+        "/tmp",
+        "/usr/bin/prlimit",
+        "--as=1610612736",
+        "--core=0",
+        "--cpu=75",
+        "--nofile=128",
+    ]);
+    c.kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    c
+}
+async fn transform(mut c: Command, input: Vec<Vec<u8>>, limit: usize) -> Http<Vec<u8>> {
+    let mut child = c.spawn().map_err(|_| UNAVAILABLE)?;
+    let mut stdin = child.stdin.take().ok_or(ERROR)?;
+    let mut stdout = child.stdout.take().ok_or(ERROR)?.take(limit as u64 + 1);
+    let mut bytes = vec![];
+    let send = async move {
+        for part in input {
+            stdin.write_all(&part).await?
+        }
+        drop(stdin);
+        Ok::<_, std::io::Error>(())
+    };
+    let read = async {
+        stdout.read_to_end(&mut bytes).await?;
+        if bytes.len() > limit {
+            return Err(std::io::Error::other("size"));
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    timeout(Duration::from_secs(80), async {
+        tokio::try_join!(send, read)?;
+        child.wait().await
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+    .map_err(|_| UNAVAILABLE)?
+    .success()
+    .then_some(())
+    .ok_or(UNAVAILABLE)?;
+    if bytes.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    Ok(bytes)
+}
+
+pub async fn filter(bytes: Vec<u8>, mute: bool, region: Option<Region>) -> Http<Vec<u8>> {
+    if !mute && region.is_none() {
+        return Ok(bytes);
+    }
+    let _permit = FILTERS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let mut cmd = sandbox();
+    cmd.args([
+        "/usr/bin/ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-protocol_whitelist",
+        "pipe",
+        "-threads",
+        "2",
+        "-f",
+        "mov",
+        "-i",
+        "pipe:0",
+        "-map",
+        "0:v:0",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-sn",
+        "-dn",
+    ]);
+    if let Some(r) = region {
+        if !r.valid() {
+            return Err(BAD);
+        }
+        cmd.args(["-vf",&format!("drawbox=x=iw*{}/1000:y=ih*{}/1000:w=ceil(iw*{}/1000):h=ceil(ih*{}/1000):color=black:t=fill",r.x,r.y,r.w,r.h),
+            "-c:v","libx264","-preset","veryfast","-crf","20","-threads","2"]);
+    } else {
+        cmd.args(["-c:v", "copy"]);
+    }
+    if mute {
+        cmd.arg("-an");
+    } else {
+        cmd.args(["-map", "0:a:0?", "-c:a", "copy"]);
+    }
+    cmd.args([
+        "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof",
+        "-f",
+        "mp4",
+        "pipe:1",
+    ]);
+    transform(cmd, vec![bytes], MAX).await
+}
+
+const ZIP: &str = r#"import sys,zipfile,json
+source=sys.stdin.buffer
+items=json.loads(source.readline())
+with zipfile.ZipFile(sys.stdout.buffer,'w',allowZip64=False) as output:
+    for name,size in items:
+        with output.open(name,'w') as f:
+            while size:
+                data=source.read(min(size,1024**2))
+                if not data:raise ValueError
+                size-=len(data)
+                f.write(data)
+"#;
+type Items = Vec<(String, Vec<u8>)>;
+
+fn signing_keys(db: &store::Store) -> Result<Vec<u8>> {
+    const NAME: &str = "evidence.v1";
+    let keys = if let Some(keys) = db.unseal(NAME)? {
+        keys
+    } else {
+        let mut keys = vec![0u8; 64];
+        openssl::rand::rand_bytes(&mut keys)?;
+        db.seal(NAME, &keys)?;
+        keys
+    };
+    if keys.len() != 64 {
+        return err("signing key");
+    }
+    log("evidence.key", "accessed");
+    Ok(keys)
+}
+
+fn sign(mut seeds: Vec<u8>, mut manifest: Value) -> Result<Items> {
+    let ed = PKey::private_key_from_raw_bytes(&seeds[..32], Id::ED25519)?;
+    let ml = PKey::private_key_from_seed(None, KeyType::ML_DSA_65, None, &seeds[32..])?;
+    seeds.fill(0);
+    let mut items = vec![];
+    let keys = [("ed25519", ed), ("mldsa65", ml)];
+    for (name, key) in &keys {
+        let der = key.public_key_to_der()?;
+        manifest["keySha256"][name] = json!(digest(&der));
+        items.push((format!("{name}.der"), der));
+    }
+    let data = serde_json::to_vec_pretty(&manifest)?;
+    for (name, key) in keys {
+        let signature = Signer::new_without_digest(&key)?.sign_oneshot_to_vec(&data)?;
+        if !Verifier::new_without_digest(&key)?.verify_oneshot(&signature, &data)? {
+            return err("signature");
+        }
+        items.push((format!("manifest.{name}.sig"), signature));
+    }
+    items.push(("manifest.json".into(), data));
+    Ok(items)
+}
+
+async fn pack(files: Items) -> Http<Vec<u8>> {
+    let index = files
+        .iter()
+        .map(|(name, data)| (name, data.len()))
+        .collect::<Vec<_>>();
+    let mut header = serde_json::to_vec(&index).map_err(|_| ERROR)?;
+    header.push(b'\n');
+    let mut parts = vec![header];
+    parts.extend(files.into_iter().map(|(_, bytes)| bytes));
+    let mut cmd = sandbox();
+    cmd.args(["/usr/bin/python3", "-I", "-B", "-c", ZIP]);
+    transform(cmd, parts, MAX + 1024 * 1024).await
+}
+
+pub async fn download(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Json(req): Json<Request>,
+) -> Http<Response> {
+    let s = session(&a, &h)?;
+    let _slot = JOBS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    if req.ids.is_empty()
+        || req.ids.len() > 32
+        || (!req.evidence && req.ids.len() != 1)
+        || req.note.len() > 16384
+        || req.redact.is_some_and(|r| !r.valid())
+    {
+        return Err(BAD);
+    }
+    let mut files = vec![];
+    let mut records = vec![];
+    let mut total = 0;
+    for (i, id) in req.ids.iter().enumerate() {
+        if req.ids[..i].contains(id) {
+            return Err(BAD);
+        }
+        let (meta, source, perms) = recording::read(&a, &s, id, true).await?;
+        let mute = req.mute || !perms.listen;
+        let media = filter(source, mute, req.redact).await?;
+        total += media.len();
+        if total > MAX {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        let name = format!("clip-{:02}.mp4", i + 1);
+        records.push(json!({"file":name,"id":id,"camera":meta["camera"],"start":meta["start"],"end":meta["end"],
+            "startMs":meta["startMs"],"endMs":meta["endMs"],"fps":meta["fps"],"sourceSha256":meta["digest"],"sha256":digest(&media),"bytes":media.len(),"muted":mute,"redactionPermille":req.redact}));
+        files.push((name, media));
+    }
+    let (kind, filename, data) = if req.evidence {
+        let manifest = json!({"format":"kamirucho-evidence-1","created":SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_|ERROR)?.as_secs(),"clips":records,"note":req.note});
+        let keys = signing_keys(&a.db.lock().unwrap()).map_err(|_| ERROR)?;
+        files.extend(
+            tokio::task::spawn_blocking(move || sign(keys, manifest))
+                .await
+                .map_err(|_| ERROR)?
+                .map_err(|_| ERROR)?,
+        );
+        (
+            "application/zip",
+            "attachment; filename=KamiruCho-evidence.zip",
+            pack(files).await?,
+        )
+    } else {
+        (
+            "video/mp4",
+            "attachment; filename=KamiruCho-clip.mp4",
+            files.remove(0).1,
+        )
+    };
+    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
+        return Err(DENIED);
+    }
+    log(
+        "evidence.export",
+        &format!(
+            "actor={} count={} signed={} redacted={}",
+            s.name,
+            req.ids.len(),
+            req.evidence,
+            req.redact.is_some()
+        ),
+    );
+    Ok((
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CONTENT_DISPOSITION, filename),
+        ],
+        data,
+    )
+        .into_response())
+}

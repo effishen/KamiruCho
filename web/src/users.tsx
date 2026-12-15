@@ -2,10 +2,26 @@ import { useState, useEffect } from "react";
 import { X, UserPlus, Trash2, Check } from "lucide-react";
 import { api, type Cam } from "./live";
 
-type Grant = { view: boolean; listen: boolean; pan: boolean };
+type Grant = Record<(typeof actions)[number], boolean>;
 type Viewer = { name: string; grants: Record<string, Grant> };
-const off = { view: false, listen: false, pan: false };
-const actions = ["view", "listen", "pan"] as const;
+const off = {
+  view: false,
+  listen: false,
+  pan: false,
+  speak: false,
+  history: false,
+  export: false,
+  delete: false,
+};
+const actions = [
+  "view",
+  "listen",
+  "pan",
+  "speak",
+  "history",
+  "export",
+  "delete",
+] as const;
 export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
   const [users, list] = useState<Viewer[]>([]);
   const [user, edit] = useState<Viewer>();
@@ -19,10 +35,10 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
   useEffect(refresh, []);
   function update(id: string, k: keyof Grant, checked: boolean) {
     if (!user) return;
-    const grant =
-      k === "view" && !checked
-        ? off
-        : { ...(user.grants[id] || off), [k]: checked };
+    const grant = { ...off, ...user.grants[id], [k]: checked };
+    if (!grant.view) grant.pan = grant.speak = false;
+    if (!grant.history) grant.export = grant.delete = false;
+    if (!grant.history && !grant.view) grant.listen = false;
     edit({ ...user, grants: { ...user.grants, [id]: grant } });
   }
   async function submit(data: object) {
@@ -115,41 +131,54 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                 type="password"
               />
             </label>
-            <table>
-              <thead>
-                <tr>
-                  <th>Kamiru</th>
-                  <th>View</th>
-                  <th>Listen</th>
-                  <th>Move</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cams.map((c) => (
-                  <tr key={c.id}>
-                    <td>{c.name}</td>
-                    {actions.map((k) => (
-                      <td key={k}>
-                        <input
-                          type="checkbox"
-                          aria-label={c.name + " " + k}
-                          checked={!!user.grants[c.id]?.[k]}
-                          disabled={
-                            k !== "view" &&
-                            (!user.grants[c.id]?.view ||
-                              (k === "pan" && !c.ptz))
-                          }
-                          onChange={(e) => update(c.id, k, e.target.checked)}
-                        />
-                      </td>
-                    ))}
+            <div className="grant-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Kamiru</th>
+                    <th>View</th>
+                    <th>Listen</th>
+                    <th>Move</th>
+                    <th>Speak</th>
+                    <th>History</th>
+                    <th>Export</th>
+                    <th>Delete</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {cams.map((c) => (
+                    <tr key={c.id}>
+                      <td>{c.name}</td>
+                      {actions.map((k) => (
+                        <td key={k}>
+                          <input
+                            type="checkbox"
+                            aria-label={c.name + " " + k}
+                            checked={!!user.grants[c.id]?.[k]}
+                            disabled={
+                              (k === "pan" &&
+                                (!user.grants[c.id]?.view || !c.ptz)) ||
+                              (k === "speak" && !user.grants[c.id]?.view) ||
+                              (k === "listen" &&
+                                !user.grants[c.id]?.view &&
+                                !user.grants[c.id]?.history) ||
+                              ((k === "export" || k === "delete") &&
+                                !user.grants[c.id]?.history)
+                            }
+                            onChange={(e) => update(c.id, k, e.target.checked)}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <small>
               Viewers can save their own layouts and take snapshots of permitted
-              feeds.
+              feeds. History grants playback. Export grants file downloads and
+              signed evidence. Delete applies only to unprotected local clips.
+              Speak also needs a compatible driver.
             </small>
             <button disabled={busy} className="primary">
               <Check />

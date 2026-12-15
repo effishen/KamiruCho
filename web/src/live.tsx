@@ -26,6 +26,8 @@ export type Cam = {
   firmware: string;
   ptz: boolean;
   listen?: boolean;
+  export?: boolean;
+  delete?: boolean;
 };
 export async function api(path: string, body?: unknown) {
   const r = await fetch("/api/" + path, {

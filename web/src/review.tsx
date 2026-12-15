@@ -1,0 +1,477 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  Check,
+  FileCheck,
+  Plus,
+  Trash2,
+  FolderOpen,
+  Download,
+  X,
+} from "lucide-react";
+import { api } from "./live";
+
+export type HistoryCam = {
+  id: string;
+  name: string;
+  listen?: boolean;
+  export?: boolean;
+  delete?: boolean;
+};
+export type Clip = {
+  id: string;
+  camera: string;
+  start: number;
+  end: number;
+  startMs: number;
+  endMs: number;
+  fps: number;
+  held: number;
+  state: "local" | "both" | "archive";
+  pinned: number;
+  bytes: number;
+  fault: string | null;
+};
+export type Incident = {
+  id: string;
+  title: string;
+  note: string;
+  clips: number;
+  bytes: number;
+  start: number;
+  end: number;
+  updated: number;
+};
+export const matchCamera = (c: HistoryCam, clip: Clip) =>
+  c.id.replaceAll("-", "") === clip.camera;
+
+export async function download(
+  ids: string[],
+  evidence = false,
+  mute = false,
+  note = "",
+  redact?: Area,
+) {
+  const r = await fetch("/api/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
+    body: JSON.stringify({ ids, evidence, mute, note, redact }),
+  });
+  if (r.status === 401) location.reload();
+  if (!r.ok) throw Error();
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download =
+    "KamiruCho-" + ids[0].slice(0, 10) + (evidence ? "-evidence.zip" : ".mp4");
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+type Area = { x: number; y: number; w: number; h: number };
+
+export function ExportEditor({
+  clips,
+  save,
+  close,
+  note = "",
+}: {
+  clips: Clip[];
+  save: (note: string) => void;
+  close: () => void;
+  note?: string;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [redact, mask] = useState(false),
+    [area, setArea] = useState<Area>(),
+    [mute, silence] = useState(true);
+  const [text, write] = useState(note),
+    [signed, sign] = useState(true);
+  const [src, link] = useState(""),
+    [error, fail] = useState(""),
+    [busy, work] = useState(false);
+  const [index, view] = useState(0);
+  const pos = useRef<number[]>([]);
+  const tooLarge =
+    clips.length > 32 ||
+    clips.reduce((n, c) => n + c.bytes, 0) > 192 * 1024 ** 2;
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    if (!redact) return;
+    const controller = new AbortController();
+    let url = "";
+    link("");
+    fetch("/api/recordings/" + clips[index].id, {
+      headers: { "X-Kamiru": "1" },
+      signal: controller.signal,
+    })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.blob();
+      })
+      .then((b) => {
+        if (!controller.signal.aborted) {
+          url = URL.createObjectURL(b);
+          link(url);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted)
+          fail("Preview unavailable. Check the clip and storage.");
+      });
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [redact, index]);
+  const point = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const unit = (n: number) =>
+      Math.max(0, Math.min(1000, Math.round(n * 1000)));
+    return [
+      unit((e.clientX - r.left) / r.width),
+      unit((e.clientY - r.top) / r.height),
+    ];
+  };
+  const active = area && area.w > 0 && area.h > 0;
+  async function deliver() {
+    fail("");
+    work(true);
+    try {
+      await download(
+        clips.map((c) => c.id),
+        signed,
+        mute,
+        text,
+        redact ? area : undefined,
+      );
+      save(text);
+      close();
+    } catch {
+      fail(
+        "Export failed. Check access, clip integrity and size. Try a smaller selection.",
+      );
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <dialog
+      ref={ref}
+      className="plugins export-editor"
+      aria-label="Export selected clips"
+      onCancel={(e) => {
+        if (busy) e.preventDefault();
+        else close();
+      }}
+    >
+      <section className="plugbody">
+        <div className="spread">
+          <h2>
+            Export {clips.length} {clips.length === 1 ? "clip" : "clips"}
+          </h2>
+          <button title="Cancel export" disabled={busy} onClick={close}>
+            <X />
+          </button>
+        </div>
+        <fieldset disabled={busy}>
+          <legend>Evidence</legend>
+          <label className="plugline">
+            <input
+              type="checkbox"
+              checked={signed}
+              disabled={clips.length > 1}
+              onChange={(e) => sign(e.target.checked)}
+            />
+            Include signed manifest in a ZIP
+          </label>
+          {signed && (
+            <>
+              <small>
+                Includes Ed25519 and ML-DSA-65 signatures, verification keys,
+                time, camera IDs and hashes.
+              </small>
+              <label className="export-note">
+                Evidence note
+                <textarea
+                  value={text}
+                  maxLength={4000}
+                  onChange={(e) => write(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <label className="plugline">
+            <input
+              type="checkbox"
+              checked={mute}
+              onChange={(e) => silence(e.target.checked)}
+            />
+            Remove audio
+          </label>
+          <label className="plugline">
+            <input
+              type="checkbox"
+              checked={redact}
+              onChange={(e) => mask(e.target.checked)}
+            />
+            Black out an area
+          </label>
+          {redact && (
+            <>
+              <p>
+                Draw a rectangle on the frame. It will cover the same area in
+                every frame of every selected clip. Check the selection on each
+                camera.
+              </p>
+              {clips.length > 1 && (
+                <select
+                  aria-label="Redaction preview clip"
+                  value={index}
+                  onChange={(e) => view(Number(e.target.value))}
+                >
+                  {clips.map((c, i) => (
+                    <option key={c.id} value={i}>
+                      Clip {i + 1} · {new Date(c.start * 1000).toLocaleString()}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {src ? (
+                <div
+                  className="mask-preview"
+                  onPointerDown={(e) => {
+                    pos.current = point(e);
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setArea(undefined);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                    const [x, y] = point(e),
+                      [a, b] = pos.current;
+                    setArea({
+                      x: Math.min(a, x),
+                      y: Math.min(b, y),
+                      w: Math.abs(x - a),
+                      h: Math.abs(y - b),
+                    });
+                  }}
+                >
+                  <video src={src} playsInline muted autoPlay loop />
+                  {area && (
+                    <div
+                      style={{
+                        left: area.x / 10 + "%",
+                        top: area.y / 10 + "%",
+                        width: area.w / 10 + "%",
+                        height: area.h / 10 + "%",
+                      }}
+                    />
+                  )}
+                </div>
+              ) : (
+                <small>Loading preview…</small>
+              )}
+            </>
+          )}
+        </fieldset>
+        {error && <p role="alert">{error}</p>}
+        {tooLarge && (
+          <p role="alert">Choose at most 32 clips and 192 MiB per export.</p>
+        )}
+        <button
+          className="primary"
+          disabled={busy || tooLarge || (redact && (!src || !active))}
+          onClick={deliver}
+        >
+          <Download />
+          {busy
+            ? "Preparing download…"
+            : signed
+              ? "Download evidence"
+              : "Download MP4"}
+        </button>
+      </section>
+    </dialog>
+  );
+}
+
+export function Incidents({
+  pick,
+  selected,
+  clear,
+  refresh,
+}: {
+  pick: (v: Incident) => void;
+  selected: Clip[];
+  clear: () => void;
+  refresh: () => void;
+}) {
+  const [items, list] = useState<Incident[]>([]),
+    [current, edit] = useState<Incident>();
+  const [title, name] = useState(""),
+    [note, write] = useState(""),
+    [error, fail] = useState(""),
+    [busy, work] = useState(false);
+  const [link, append] = useState(false);
+  async function load() {
+    try {
+      list((await api("recordings", { op: "incidents" })).incidents);
+    } catch {
+      fail("Could not load incidents.");
+    }
+  }
+  useEffect(() => {
+    load();
+  }, []);
+  function choose(v?: Incident) {
+    edit(v);
+    name(v?.title || "");
+    write(v?.note || "");
+    append(false);
+    fail("");
+  }
+  async function save(remove = false) {
+    if (
+      remove &&
+      !confirm(
+        "Release the incident? Its clips will return to the normal retention policy. Other holds and pins remain.",
+      )
+    )
+      return;
+    work(true);
+    fail("");
+    try {
+      if (remove)
+        await api("recordings", {
+          op: "release",
+          id: current?.id,
+          confirm: true,
+        });
+      else {
+        let ids: string[] | undefined;
+        if (!current || link) {
+          ids = selected.map((c) => c.id);
+          if (current) {
+            const history = await api("recordings", {
+              op: "timeline",
+              incident: current.id,
+              limit: 256,
+            });
+            ids = Array.from(
+              new Set([...history.clips.map((c: Clip) => c.id), ...ids]),
+            );
+          }
+        }
+        await api("recordings", {
+          op: "incident",
+          id: current?.id,
+          title,
+          note,
+          clips: ids,
+        });
+        if (ids) clear();
+      }
+      choose();
+      await load();
+      refresh();
+    } catch {
+      fail(
+        "Could not save. Confirm the selected clips still exist and limit the incident to 256 clips.",
+      );
+    } finally {
+      work(false);
+    }
+  }
+  return (
+    <div className="case-grid">
+      <div>
+        <div className="spread">
+          <h3>{current ? "Edit incident" : "New incident"}</h3>
+          {current && (
+            <button onClick={() => choose()}>
+              <Plus />
+              New
+            </button>
+          )}
+        </div>
+        <p>
+          Incident clips are protected from local expiry. Select clips in the
+          list or timeline to group them here.
+        </p>
+        <label>
+          Incident title
+          <input
+            value={title}
+            maxLength={120}
+            onChange={(e) => name(e.target.value)}
+          />
+        </label>
+        <label>
+          Notes
+          <textarea
+            maxLength={4000}
+            value={note}
+            onChange={(e) => write(e.target.value)}
+          />
+        </label>
+        {current && selected.length > 0 && (
+          <label className="plugline">
+            <input
+              type="checkbox"
+              checked={link}
+              onChange={(e) => append(e.target.checked)}
+            />
+            Add {selected.length} selected clips
+          </label>
+        )}
+        {error && <p role="alert">{error}</p>}
+        <div className="plugactions">
+          <button
+            className="primary"
+            disabled={busy || !title.trim() || (!current && !selected.length)}
+            onClick={() => save()}
+          >
+            <Check />
+            {current
+              ? "Save incident"
+              : "Protect " + selected.length + " clips"}
+          </button>
+          {current && (
+            <button disabled={busy} onClick={() => save(true)}>
+              <Trash2 />
+              Release incident
+            </button>
+          )}
+        </div>
+      </div>
+      <div>
+        <h3>
+          <FileCheck /> Incidents
+        </h3>
+        {!items.length && <small>No incidents yet.</small>}
+        {items.map((v) => (
+          <div className="case-entry" key={v.id}>
+            <b>{v.title}</b>
+            <small>
+              {new Date(v.start * 1000).toLocaleString()} · {v.clips} clips ·{" "}
+              {(v.bytes / 1e6).toFixed(1)} MB
+            </small>
+            <p>{v.note}</p>
+            <div className="plugactions">
+              <button onClick={() => pick(v)}>
+                <FolderOpen />
+                Review clips
+              </button>
+              <button onClick={() => choose(v)}>Edit incident</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
