@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  Bell,
   Move,
   Puzzle,
   Library,
@@ -103,14 +104,18 @@ function Login({ done }: { done: () => void }) {
 }
 function Dashboard({ site }: { site: Site }) {
   const [stopping, shutdown] = useState(false);
+  const [unread, setUnread] = useState(0);
   const [writers, showWriters] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!site.admin) return;
     const check = () => {
-      if (!document.hidden)
-        api("plugins")
-          .then((v) => showWriters(v.streams))
-          .catch(() => showWriters({}));
+      if (document.hidden) return;
+      api("automation")
+        .then((v) => setUnread(v.count))
+        .catch(() => setUnread(0));
+      api("plugins")
+        .then((v) => showWriters(v.streams))
+        .catch(() => showWriters({}));
     };
     check();
     const t = setInterval(check, 6000);
@@ -277,6 +282,16 @@ function Dashboard({ site }: { site: Site }) {
                   </b>
                 )}
               </button>
+              {unread > 0 && (
+                <button
+                  title="Notifications"
+                  aria-label={unread + " unread notifications"}
+                  onClick={() => open("alerts")}
+                >
+                  <Bell />
+                  <b className="notification-count">{unread}</b>
+                </button>
+              )}
               <button title="Plugins" onClick={() => open("plugins")}>
                 <Puzzle />
                 <span>Plugins</span>
@@ -479,15 +494,20 @@ function Dashboard({ site }: { site: Site }) {
           close={() => open("")}
         />
       )}
-      {site.admin && (dialog === "plugins" || dialog === "library") && (
-        <Plugins
-          former={former}
-          cams={cams}
-          close={() => open("")}
-          library={dialog === "library"}
-          onChange={showWriters}
-        />
-      )}
+      {site.admin &&
+        (dialog === "plugins" ||
+          dialog === "library" ||
+          dialog === "alerts") && (
+          <Plugins
+            former={former}
+            cams={cams}
+            close={() => open("")}
+            library={dialog === "library"}
+            alerts={dialog === "alerts"}
+            onUnread={setUnread}
+            onChange={showWriters}
+          />
+        )}
       {site.admin && dialog === "health" && (
         <Health cams={cams} close={() => open("")} />
       )}

@@ -230,6 +230,15 @@ async fn scheduler(a: std::sync::Weak<App>) {
         start(&a);
     }
 }
+pub fn armed(a: &App, camera: &str) -> bool {
+    let s = a.recording.state.lock().unwrap();
+    s.policy.enabled
+        && s.policy.cameras.iter().any(|v| v == camera)
+        && s.policy
+            .rules
+            .get(camera)
+            .is_some_and(|r| r.mode == schedule::Mode::Event)
+}
 pub async fn trigger(a: &Shared, camera: &str) -> Reply {
     let m = &a.recording;
     let _guard = m.operations.try_lock().map_err(|_| StatusCode::CONFLICT)?;

@@ -1,5 +1,6 @@
 //! Core mediates signed extensions. Workers never handle HTTP, camera
 //! credentials or user sessions. Each assignment change creates a new grant.
+pub mod automation;
 mod bundle;
 mod github;
 pub mod intelligence;
@@ -117,6 +118,7 @@ impl Slot {
 #[derive(Default)]
 pub struct Host {
     vision: vision::Engine,
+    automation: automation::Engine,
     intelligence: intelligence::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
@@ -152,6 +154,23 @@ fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
 }
 pub fn check(db: &store::Store) -> Result<()> {
     let list = load(db, None)?;
+    for item in &list {
+        let m = &item.current.manifest;
+        if m.id == automation::ID {
+            automation::check(db)?;
+        }
+        log(
+            "extension.verified",
+            &format!(
+                "{} version={} enabled={} assignments={} sha256={}",
+                m.id,
+                m.version,
+                item.enabled,
+                item.selection.cameras.len(),
+                item.current.digest
+            ),
+        )
+    }
     log("extensions.verified", &format!("installed={}", list.len()));
     Ok(())
 }
@@ -277,7 +296,19 @@ pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), Stat
         .collect::<Vec<_>>();
     for (name, mut install, restart) in affected {
         install.selection.cameras.retain(|v| v != id);
-        install.save(&a.db.lock().unwrap()).map_err(|_| ERROR)?;
+        {
+            let db = a.db.lock().unwrap();
+            let tx = rusqlite::Transaction::new_unchecked(
+                &db.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(|_| ERROR)?;
+            if name == automation::ID {
+                automation::prune(&db, &install.selection.cameras, true).map_err(|_| ERROR)?;
+            }
+            install.save(&db).map_err(|_| ERROR)?;
+            tx.commit().map_err(|_| ERROR)?;
+        }
         let job = if restart {
             Some(
                 Worker::start(install.current.clone(), install.selection.clone(), false)
@@ -474,7 +505,11 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         let keep = c.keep.ok_or(BAD)?;
         {
             let db = a.db.lock().unwrap();
-            let tx = db.db.unchecked_transaction().map_err(|_| ERROR)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &db.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(|_| ERROR)?;
             if keep {
                 db.seal(
                     &retained(id),
@@ -486,6 +521,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             } else {
                 tx.execute("DELETE FROM vault WHERE k=?1", [retained(id)])
                     .map_err(|_| ERROR)?;
+            }
+            if id == automation::ID {
+                automation::prune(&db, &[], keep).map_err(|_| ERROR)?;
             }
             if id == intelligence::ID {
                 intelligence::forget(&db).map_err(|_| ERROR)?;
@@ -500,6 +538,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         }
         if id == intelligence::ID {
             host.intelligence.clear();
+        }
+        if id == automation::ID {
+            host.automation.clear();
         }
         log("extension.removed", id);
         a.notify();
@@ -629,7 +670,12 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
     }
     {
         let db = a.db.lock().unwrap();
-        let tx = db.db.unchecked_transaction().map_err(|_| ERROR)?;
+        let tx =
+            rusqlite::Transaction::new_unchecked(&db.db, rusqlite::TransactionBehavior::Immediate)
+                .map_err(|_| ERROR)?;
+        if id == automation::ID && revoke {
+            automation::prune(&db, &item.selection.cameras, true).map_err(|_| ERROR)?;
+        }
         item.save(&db).map_err(|_| ERROR)?;
         tx.execute("DELETE FROM vault WHERE k=?1", [retained(id)])
             .map_err(|_| ERROR)?;
@@ -645,6 +691,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         .insert(id.into(), Slot::new(item, worker));
     if id == intelligence::ID {
         host.intelligence.clear();
+    }
+    if id == automation::ID {
+        host.automation.clear();
     }
     log(
         "extension.applied",

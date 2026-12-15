@@ -27,6 +27,12 @@ use webrtc::{
 type Packet = (bool, Arc<[u8]>);
 type Bus = broadcast::Sender<Packet>;
 pub type Frame = (u8, u64, gst::Buffer);
+pub struct Monitor(broadcast::Receiver<Packet>);
+impl Monitor {
+    pub fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
+}
 pub struct Feed {
     _keep_alive: broadcast::Receiver<Packet>,
     pub frames: broadcast::Receiver<Frame>,
@@ -60,14 +66,18 @@ impl Streams {
             true
         })
     }
+    pub fn last_video(&self, id: &str) -> Option<Instant> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((key, _), _)| key == id)
+            .filter_map(|(_, s)| *s.last.lock().unwrap())
+            .max()
+    }
     pub fn fresh(&self, id: &str) -> bool {
-        self.0.lock().unwrap().iter().any(|((key, _), s)| {
-            key == id
-                && s.last
-                    .lock()
-                    .unwrap()
-                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
-        })
+        self.last_video(id)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
     }
     pub fn state(&self, id: &str, profile: u8) -> String {
         self.0
@@ -76,6 +86,9 @@ impl Streams {
             .get(&(id.to_string(), profile))
             .map(|s| s.fault.lock().unwrap().to_string())
             .unwrap_or_default()
+    }
+    pub fn monitor(&self, c: &Camera) -> Monitor {
+        Monitor(self.subscribe(c, if c.formats.len() > 1 { 2 } else { 1 }).0)
     }
     pub fn record(&self, c: &Camera) -> Feed {
         self.feed(c, 1)

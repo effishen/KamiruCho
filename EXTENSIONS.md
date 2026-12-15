@@ -74,6 +74,12 @@ The signed Intelligence worker requests `observations.read`, `rules.propose`, `m
 
 Core encrypts saved model profiles in the vault. It accepts an explicit per-request destination and checks its revision. A still is bound to one session, camera and worker generation. It expires after 45 seconds, on discard or upon use. Core sends only administrator-approved content to the selected model with no HTTP redirects. The worker receives no provider keys. LAN connections require TLS 1.3 and offer X25519MLKEM768 with classical fallback for compatible endpoints.
 
+## Local rules
+
+The signed Automation worker requests `rules.run`, `observations.read`, `camera.status`, `events.notify` and `recordings.trigger`. Core supplies server-local schedule slots, filtered counts and monitored video availability. The worker evaluates the same conditions in a history test and a live batch. Core retains camera grants and enforces a separate administrator activation step. The worker cannot choose a destination, recording length or camera outside the approved plan.
+
+A test result is bound to the signed-in session, rule conditions, Automation assignment and any active Vision grant. The result expires after 15 minutes. Changing the rule or reassigning its source requires another test. Core checks assignment and rule identity again before saving notifications and requesting event recording. Rules, observations and recording policies have separate lifecycles.
+
 ## Build and release
 
 Run the source check from the Core checkout. Add a separate `--module name.py` for each helper. Only explicitly listed sources enter the package.

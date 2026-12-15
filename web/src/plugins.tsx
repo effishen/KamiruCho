@@ -26,6 +26,7 @@ import {
   type Storage,
   type Rule,
 } from "./storage";
+import type { RulePlan } from "./rule";
 import "./plugins.css";
 import {
   Assignments,
@@ -74,17 +75,25 @@ export function Plugins({
   cams,
   close,
   library,
+  alerts,
+  onUnread,
   onChange,
 }: {
   cams: Cam[];
   former: Cam[];
   close: () => void;
   library: boolean;
+  alerts: boolean;
+  onUnread: (n: number) => void;
   onChange: (streams: Record<string, string>) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [page, go] = useState<Page>(library ? "Recordings" : "Installed");
   const registry = useRegistry(page !== "Recordings");
+  const [proposal, propose] = useState<RulePlan>();
+  useEffect(() => {
+    if (alerts) registry.focus("effishen.automation");
+  }, [alerts]);
   const [credential, authorize] = useState("");
   useEffect(() => {
     if (page === "Discover" || page === "Updates") registry.discover();
@@ -288,9 +297,11 @@ export function Plugins({
         "plugins " +
         (page === "Recordings" ||
         (page === "Installed" &&
-          ["effishen.vision", "effishen.intelligence"].includes(
-            selected?.pack.manifest.id || "",
-          ) &&
+          [
+            "effishen.vision",
+            "effishen.intelligence",
+            "effishen.automation",
+          ].includes(selected?.pack.manifest.id || "") &&
           selected?.worker?.online) ||
         (page === "Assignments" && registry.items.length >= 3)
           ? "wide"
@@ -406,6 +417,19 @@ export function Plugins({
                 cams={cams}
                 registry={registry}
                 assign={() => tab("Assignments")}
+                proposal={proposal}
+                onUnread={onUnread}
+                onDraft={(v) => {
+                  propose(v);
+                  if (v) {
+                    registry.clear();
+                    registry.focus("effishen.automation");
+                    ref.current?.scrollTo({ top: 0 });
+                    ref.current
+                      ?.querySelector(".plugbody")
+                      ?.scrollTo({ top: 0 });
+                  }
+                }}
               />
             )}
             {((page === "Installed" && !selected) || page === "Recordings") &&

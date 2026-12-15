@@ -48,7 +48,12 @@ export function RuleEditor({
             aria-label="Rule camera"
             value={r.camera}
             onChange={(e) =>
-              change({ camera: e.target.value, zone: "", box: null })
+              change({
+                camera: e.target.value,
+                zone: "",
+                box: null,
+                reference: "",
+              })
             }
           >
             <option value="">Choose a camera</option>
@@ -91,7 +96,11 @@ export function RuleEditor({
               value={r.zone}
               onChange={(e) => {
                 const z = choices.find((z) => z.name === e.target.value);
-                change({ zone: z?.name || "", box: z?.box || null });
+                change({
+                  zone: z?.name || "",
+                  box: z?.box || null,
+                  reference: "",
+                });
               }}
             >
               <option value="">Whole picture</option>
@@ -125,6 +134,7 @@ export function RuleEditor({
                 type="number"
                 min={1}
                 max={32}
+                disabled={!!r.box && !!r.reference}
                 value={r.minimum}
                 onChange={(e) => change({ minimum: Number(e.target.value) })}
               />
@@ -255,8 +265,10 @@ export function RuleEditor({
       {visual && r.reference && (
         <div className="vision-tools">
           <small>
-            Compare detected regions by appearance. Label and colour filters are
-            off.
+            {r.box
+              ? "Compare the whole selected area about once per second."
+              : "Compare detected regions by appearance."}{" "}
+            Label and colour filters are off.
           </small>
           <button onClick={() => change({ reference: "" })}>
             Remove rule reference

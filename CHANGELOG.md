@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.13 · Development preview
+
+- Add Automation rules, history tests, local notifications and optional recording requests.
+- Open Intelligence drafts in the same rule editor and sample saved areas for appearance matches.
+- Verify installed workers in launcher inventory and improve playback at the start of event clips.
+
 ## 0.1.0-dev.12 · Development preview
 
 - Add the Intelligence panel with local questions, linked playback, reference search and editable rule proposals.

@@ -152,7 +152,8 @@ export function Scene({
     if (el instanceof HTMLVideoElement && el.readyState > 0) {
       const time = playback?.seek || 0;
       el.pause();
-      el.currentTime = Math.max(0, Math.min(time, el.duration - 0.04));
+      const target = Math.max(0, Math.min(time, el.duration - 0.04));
+      if (Math.abs(el.currentTime - target) > 0.001) el.currentTime = target;
       seek(el.currentTime);
     }
   };
@@ -215,6 +216,7 @@ export function Scene({
             <video
               key={id}
               src={clip.url}
+              preload="auto"
               ref={ref}
               muted
               playsInline
@@ -262,6 +264,12 @@ export function Scene({
           <div className="chosen-area" style={draw((drag || area)!)} />
         )}
       </div>
+      {id && clip?.id === id && failed && (
+        <p role="alert">
+          Playback failed. Check your browser codec support or try the clip in
+          Recordings.
+        </p>
+      )}
       {id && clip?.id === id && (
         <div className="vision-play">
           <button

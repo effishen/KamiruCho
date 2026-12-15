@@ -48,7 +48,13 @@ type Reply = {
   };
 };
 type Turn = { question: string; answer: string };
-export function Intelligence({ cams }: { cams: Cam[] }) {
+export function Intelligence({
+  cams,
+  onDraft,
+}: {
+  cams: Cam[];
+  onDraft?: (plan: RulePlan) => void;
+}) {
   const [options, settings] = useState<Options>({
     indexed: [],
     providers: [],
@@ -436,6 +442,11 @@ export function Intelligence({ cams }: { cams: Cam[] }) {
             and activate it.
           </p>
           <div className="vision-tools">
+            {onDraft && (
+              <button className="primary" onClick={() => onDraft(plan)}>
+                Review in Automation
+              </button>
+            )}
             <button
               onClick={async () => {
                 try {

@@ -458,12 +458,23 @@ async fn main() {
         let Some(root) = std::env::args_os().nth(2) else {
             std::process::exit(2)
         };
+        let inspect = |path: PathBuf| -> Result<()> {
+            if path.exists() {
+                let conf = PathBuf::from(std::env::var_os("KAMIRU_CONFIG").ok_or("config")?);
+                host::check(&store::Store::inspect(&path, &conf)?)?;
+                recording::summary(&path)?;
+            }
+            Ok(())
+        };
         if extensions::inventory(std::path::Path::new(&root)).is_err()
             || std::env::args_os()
                 .nth(3)
-                .is_some_and(|p| recording::summary(std::path::Path::new(&p)).is_err())
+                .is_some_and(|p| inspect(p.into()).is_err())
         {
-            log("plugins.failed", "check manifest fields and duplicate IDs");
+            log(
+                "plugins.failed",
+                "check manifests, stored packages and configuration",
+            );
             std::process::exit(1);
         }
         return;
@@ -522,6 +533,7 @@ async fn run() -> Result<()> {
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
         .route("/api/intelligence",post(host::intelligence::handle).layer(DefaultBodyLimit::max(800000)))
+        .route("/api/automation",post(host::automation::handle).get(host::automation::unread).layer(DefaultBodyLimit::max(800000)))
         .route("/api/vision",post(host::vision::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/extensions",get(host::status).post(host::edit).layer(DefaultBodyLimit::max(600000)))
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
@@ -571,6 +583,7 @@ async fn run() -> Result<()> {
     app.host.boot(&app.db).await?;
     recording::boot(&app);
     host::vision::start(&app);
+    host::automation::start(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));
     axum_server::bind_openssl(addr, config)
         .handle(handle)

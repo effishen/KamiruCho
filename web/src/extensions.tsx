@@ -15,6 +15,8 @@ import { api, type Cam } from "./live";
 import "./extensions.css";
 import { Vision } from "./vision";
 import { Intelligence } from "./intelligence";
+import type { RulePlan } from "./rule";
+import { Automation } from "./automation";
 
 type Field = {
   label?: string;
@@ -395,11 +397,17 @@ export function Extension({
   cams,
   registry,
   assign,
+  proposal,
+  onDraft,
+  onUnread,
 }: {
   item: Item;
   cams: Cam[];
   registry: ReturnType<typeof useRegistry>;
   assign: () => void;
+  proposal?: RulePlan;
+  onDraft: (v?: RulePlan) => void;
+  onUnread: (count: number) => void;
 }) {
   const { pack, worker, enabled, selection } = item;
   const m = pack.manifest;
@@ -482,7 +490,26 @@ export function Extension({
           : "Assign cameras"}
       </button>
       {m.id === "effishen.intelligence" && running && (
-        <Intelligence cams={assigned} />
+        <Intelligence
+          cams={assigned}
+          onDraft={
+            registry.items.some(
+              (i) =>
+                i.pack.manifest.id === "effishen.automation" &&
+                i.worker?.online,
+            )
+              ? onDraft
+              : undefined
+          }
+        />
+      )}
+      {m.id === "effishen.automation" && running && (
+        <Automation
+          cams={assigned}
+          proposal={proposal}
+          onConsume={() => onDraft()}
+          onUnread={onUnread}
+        />
       )}
       {m.id === "effishen.vision" && running && (
         <Vision key={item.revision} cams={assigned} />

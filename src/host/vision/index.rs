@@ -110,7 +110,7 @@ pub fn region(db: &Connection, camera: &str, name: &str, value: &Value) -> Resul
     Ok(())
 }
 
-fn descriptor(v: &Value) -> Option<[u8; 27]> {
+pub fn descriptor(v: &Value) -> Option<[u8; 27]> {
     let s = v.as_str()?;
     if s.len() != 36 {
         return None;
@@ -120,7 +120,7 @@ fn descriptor(v: &Value) -> Option<[u8; 27]> {
 
 /// Colour and luminance distribution plus a coarse gradient hash. Only a
 /// similarity score. This does not identify a person or establish continuity.
-fn similarity(a: &[u8; 27], b: &[u8; 27]) -> u64 {
+pub fn similarity(a: &[u8; 27], b: &[u8; 27]) -> u64 {
     let intersection = |start: usize, end: usize| {
         (start..end)
             .map(|i| u64::from(a[i].min(b[i])))
@@ -153,7 +153,7 @@ pub struct Filter {
     pub cursor: Option<(i64, i64)>,
 }
 
-fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<u64> {
+pub fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<u64> {
     if f.omit_lost && item["state"] == "lost"
         || !f.label.is_empty()
             && !item["label"]

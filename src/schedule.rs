@@ -37,6 +37,9 @@ pub fn local() -> (u8, u16) {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as libc::time_t;
+    local_at(now)
+}
+pub fn local_at(now: libc::time_t) -> (u8, u16) {
     let mut info = std::mem::MaybeUninit::<libc::tm>::uninit();
     // The C library supplies the host time zone, including daylight transitions.
     let t = unsafe {

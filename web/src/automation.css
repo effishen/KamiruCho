@@ -1,0 +1,161 @@
+.automation .vision-head {
+  margin: 16px 0 8px;
+  gap: 10px;
+}
+.automation .vision-head h3 {
+  margin: 0;
+}
+.automation .vision-head small {
+  margin-right: auto;
+}
+.automation .rule-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.rule-list article,
+.rule-preview,
+.rule-report,
+.rule-play {
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--base);
+  border-radius: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-list article,
+.rule-preview > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rule-list article {
+  justify-content: space-between;
+}
+.rule-list article > div,
+.automation fieldset,
+.rule-edit .vision-tools label {
+  min-width: 0;
+  max-width: 100%;
+}
+.rule-list article .badge {
+  margin-left: 9px;
+  display: inline-block;
+}
+.rule-list article.unread {
+  border-left: 3px solid var(--accent);
+}
+.rule-list article small,
+.rule-report > small,
+.rule-preview small {
+  display: block;
+  margin: 5px 0 0;
+}
+.rule-list article details {
+  margin: 8px 0 0;
+}
+.rule-edit .rule-fields,
+.rule-preview,
+.rule-report,
+.rule-totals,
+.rule-play .vision-tools {
+  margin-bottom: 12px;
+}
+.rule-preview,
+.rule-report {
+  margin-top: 14px;
+}
+.rule-edit .vision-tools input {
+  max-width: 100%;
+  margin: 0;
+}
+.rule-edit .vision-tools label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.rule-edit .vision-tools {
+  align-items: end;
+}
+.rule-totals {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 105px), 1fr));
+  margin-top: 12px;
+}
+.rule-totals > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+}
+.rule-totals b {
+  font-size: 19px;
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+.rule-report .rule-totals > div:nth-child(3) {
+  color: var(--accent);
+}
+.automation details summary {
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.automation .vision-tools button {
+  white-space: normal;
+  min-height: 36px;
+  height: auto;
+  padding-block: 7px;
+}
+header button:has(.notification-count) {
+  position: relative;
+}
+.notification-count {
+  display: block;
+  font-size: 10px;
+  position: absolute;
+  right: -4px;
+  top: -2px;
+  padding: 1px 4px;
+  color: var(--base);
+  background: var(--accent);
+  border-radius: 8px;
+}
+@media (max-width: 1110px) {
+  header:has(.notification-count) button span {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  header:has(.notification-count) strong {
+    font-size: 0;
+    gap: 0;
+  }
+  header:has(.notification-count) .row {
+    gap: 2px;
+  }
+  .automation .vision-head h3 {
+    width: 100%;
+  }
+}
+@media (max-width: 365px) {
+  header:has(.notification-count) {
+    padding-inline: 5px;
+  }
+  header:has(.notification-count) button {
+    width: 27px;
+  }
+  .rule-list article,
+  .rule-report,
+  .rule-preview,
+  .rule-play {
+    padding: 10px;
+  }
+  .automation .vision-tools label {
+    width: 100%;
+  }
+}

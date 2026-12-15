@@ -164,3 +164,9 @@ No model server is required. An optional private server receives only explicit r
 ## License
 
 GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.
+
+## Local alerts
+
+[Automation](https://github.com/effishen/KamiruCho-Plugin-Automation) handles schedules and camera outages. Install it, assign cameras and enable it. Choose **New rule** or open an Intelligence draft with **Review in Automation**. Set the conditions and action, select **Test history**, review the evidence, then select **Enable rule**. Use **Save paused** to keep it inactive.
+
+Visual rules need Vision on the same camera. Recording actions require Event mode on that camera. The bell opens the shared administrator inbox. Check recording availability at the alert time. See [triggers and limits](https://github.com/effishen/KamiruCho-Plugin-Automation#triggers) for timing, history and reference matching.

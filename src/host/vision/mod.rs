@@ -168,6 +168,45 @@ fn write(a: &App, g: &Grant, row: &Value) -> Result<()> {
         index::store(db, row)
     })
 }
+async fn area_features(
+    a: &App,
+    g: &Grant,
+    camera: &str,
+    jpeg: &[u8],
+    regions: &[index::Rect],
+    row: &mut Value,
+) {
+    if regions.is_empty() {
+        return;
+    }
+    let mut list = vec![];
+    let jpeg = STANDARD.encode(jpeg);
+    for zone in regions.iter().take(20) {
+        if !g.valid(a) {
+            break;
+        }
+        if let Ok(v) = g
+            .call(
+                a,
+                json!({"op":"reference","camera":camera,"jpeg":jpeg,"box":zone}),
+            )
+            .await
+        {
+            list.push(json!({"box":zone,"signature":v["signature"]}));
+        }
+    }
+    if !list.is_empty() {
+        row["areas"] = json!(list);
+    }
+}
+
+pub(super) fn latest(a: &App, g: &Grant, camera: &str) -> Option<Arc<frames::Picture>> {
+    let latest = a.host.vision.latest.lock().unwrap();
+    let item = latest.get(camera)?;
+    (item.revision == g.revision && item.picture.taken.elapsed() < Duration::from_secs(3))
+        .then(|| item.picture.clone())
+}
+
 async fn sample(
     weak: std::sync::Weak<App>,
     g: Grant,
@@ -207,11 +246,18 @@ async fn sample(
             skipped += 1;
             continue;
         }
-        let Ok(row) = observation(reply, &camera, shot.stamp, None) else {
+        let Ok(mut row) = observation(reply, &camera, shot.stamp, None) else {
             continue;
         };
         let engine = &a.host.vision;
+        let areas = a.host.automation.areas(&camera, &g.revision, shot.stamp);
+        area_features(&a, &g, &camera, &shot.jpeg, &areas, &mut row).await;
+        if !g.valid(&a) {
+            break;
+        }
+        a.host.automation.accept(&camera, &g.revision, &row);
         if row["sampled"] == true
+            || row["areas"].is_array()
             || row["objects"].as_array().is_some_and(|arr| !arr.is_empty())
             || shot.stamp - indexed >= 10000
         {
@@ -405,6 +451,14 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
     }
     let start = meta["startMs"].as_i64().ok_or(BAD)?;
     let end = meta["endMs"].as_i64().ok_or(BAD)?;
+    let zones = a
+        .host
+        .vision
+        .with(a, |db| index::regions(db, &[camera.to_owned()]))
+        .map_err(|_| ERROR)?
+        .into_iter()
+        .filter_map(|s| index::rect(&s["box"]))
+        .collect::<Vec<_>>();
     let shots = exports::sampled_frames(bytes, 60).await?;
     let job = random();
     let mut entries = vec![];
@@ -416,8 +470,10 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
         if stamp >= end {
             break;
         }
-        let r=g.call(a,json!({"op":"replay","jpeg":STANDARD.encode(jpeg),"stamp":stamp,"camera":camera,"job":job})).await?;
-        entries.push(observation(r, camera, stamp, Some(clip))?);
+        let r=g.call(a,json!({"op":"replay","jpeg":STANDARD.encode(&jpeg),"stamp":stamp,"camera":camera,"job":job})).await?;
+        let mut row = observation(r, camera, stamp, Some(clip))?;
+        area_features(a, g, camera, &jpeg, &zones, &mut row).await;
+        entries.push(row);
         tokio::time::sleep(Duration::from_millis(35)).await;
     }
     if entries.is_empty() {
