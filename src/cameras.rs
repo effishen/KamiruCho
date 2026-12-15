@@ -21,7 +21,7 @@ pub async fn save(a: &Shared, c: &Camera) -> std::result::Result<(), StatusCode>
     });
     a.db.lock().unwrap().save(c).map_err(|_| ERROR)?;
     if changed {
-        host::kurokoro::forget_camera(a, &c.id);
+        host::kamiru_api::forget_camera(a, &c.id);
         a.frames.invalidate(&c.id);
         a.controls.clear(&c.id).await;
         recording::device_changed(a, &c.id, false).await?;

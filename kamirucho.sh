@@ -220,7 +220,6 @@ case "$*" in
     --install-service) prerequisites build fix;service_install;;
     "--prepare vision") prerequisites vision fix;vision_model;;
     "--prepare motion") prerequisites motion fix;;
-    "--prepare kurokoro") prerequisites kurokoro fix;;
     "--prepare extensions") prerequisites extensions fix;;
     "--prepare recording") prerequisites recording fix;;
     --uninstall-service) service_remove;;
@@ -241,5 +240,5 @@ case "$*" in
         if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare motion|--prepare vision|--prepare kurokoro|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

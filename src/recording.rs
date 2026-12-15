@@ -334,7 +334,7 @@ pub async fn reorient(a: &Shared, c: &Camera) -> std::result::Result<usize, Stat
             .collect::<Vec<_>>()
     };
     let paused = host::reorient(a, c).map_err(|_| ERROR)?;
-    host::kurokoro::forget_camera(a, &c.id);
+    host::kamiru_api::forget_camera(a, &c.id);
     a.frames.invalidate(&c.id);
     a.controls.clear(&c.id).await;
     m.drain(&keep).await;

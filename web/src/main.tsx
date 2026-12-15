@@ -36,6 +36,7 @@ import { Health } from "./health";
 import { useWindows, type Layout } from "./windows";
 import { Views, resize } from "./views";
 import { Users } from "./users";
+import { KamiruApi } from "./kamiru-api";
 type Site = {
   admin: boolean;
   history: HistoryCam[];
@@ -534,8 +535,15 @@ function Dashboard({ site }: { site: Site }) {
       {dialog === "account" && (
         <Account close={() => open("")} name={site.username} />
       )}
-      {dialog === "users" && (
-        <Users cams={[...cams, ...former]} close={() => open("")} />
+      {site.admin && dialog === "api" && (
+        <KamiruApi cams={cams} close={() => open("")} />
+      )}
+      {site.admin && dialog === "users" && (
+        <Users
+          cams={[...cams, ...former]}
+          close={() => open("")}
+          openApi={() => open("api")}
+        />
       )}
       {site.admin && (dialog === "add" || dialog === "manage") && (
         <Setup

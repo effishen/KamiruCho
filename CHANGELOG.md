@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.21 · Development preview
+
+- Open **Users → Kamiru API** to pair external apps directly with Core. Limit each app by camera, crop, frame rate, duration and optional permissions. Revoke a single camera or an entire app.
+- Use the [versioned HTTPS endpoint](KAMIRU_API.md) and [Python client](kamiru_client.py). Access is off at startup. Pair each app again after a restart.
+- Retire the KuroKoro plugin and its routes. Prior grants do not transfer. The first launch removes its saved extension state. Other extensions, camera settings and recordings keep their existing configuration.
+
 ## 0.1.0-dev.20 · Development preview
 
 - After a launcher restart, confirm a newly completed clip from each camera set to continuous recording. A missing confirmation leaves Core and the other writers running.

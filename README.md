@@ -205,11 +205,17 @@ No model server is required. An optional private server receives only explicit r
 
 Visual rules need Vision on the same camera. Recording actions require Event mode on that camera. The bell opens the shared administrator inbox. Check recording availability at the alert time. See [triggers and limits](https://github.com/effishen/KamiruCho-Plugin-Automation#triggers) for timing, history and reference matching.
 
-## Game access
+## Kamiru API for external apps
 
-Use `./kamirucho.sh --prepare kurokoro` and install the signed [KuroKoro plugin](https://github.com/effishen/KamiruCho-Plugin-KuroKoro). Assign cameras and enable the plugin. Under **Installed → KuroKoro → Eyes → Pair a game**, set the time limit, select cameras and draw the allowed areas. Pair only trusted games. **Revoke** ends access. A new game gets silent, rate-limited views. Enable additional permissions separately.
+Use Core on its own to share selected camera views with trusted apps over HTTPS.
 
-A crop follows the image if someone moves the camera. Changing orientation removes the affected game views. Stopping or restarting the plugin or Core ends all games. The [game API](https://github.com/effishen/KamiruCho-Plugin-KuroKoro/blob/main/API.md) is independent of browser sign-in.
+1. Open **Users → Kamiru API** and select **Enable API**. Access is off at startup.
+2. Select **Pair an app**. Set the app name and time limit. Select cameras and give each view a name. New views share the centre quarter of the picture at two frames per second, without sound.
+3. Use **Preview camera** to check the visible area. Drag to crop or enter the edges. Review **Additional permissions** before granting recordings, clip audio, archive access, object detection, model questions or movement.
+4. Select **Create pairing code**. Enter it in the app once. Use **Connect an app** for the server address and public certificate. Verify the server on a trusted connection before sharing a code.
+5. Use **Revoke this camera** to withdraw one view from a multi-camera app, **Revoke** for the whole app or **Disable and revoke all** to stop sharing. Restarting Core ends all app sessions. Camera registration, live layouts and recording continue independently.
+
+A crop follows the picture if the physical camera moves. Clip audio can include sounds from outside the picture. Changing a camera's connection or orientation revokes access to that view. See the [Kamiru API guide](KAMIRU_API.md) and [Python client](kamiru_client.py).
 
 ## License
 

@@ -111,8 +111,8 @@ Core connects directly to the registered camera on HTTPS port 443 with certifica
 
 From Core 0.1.0-dev.19, `compatibility` asks the pinned endpoint for its settings protocol on explicit request. It sends no Tapo user name or proof. Only an explicit type 3 offer permits a first read. A successful read and a current privacy-off value are required before writing. Core seals the result with the device trust record and checks the firmware before each exchange. Compatibility checks and refused sign-ins each have a 15-minute pause. Status requests use cached settings access information only.
 
-## KuroKoro game access
+## External app access
 
-The official `effishen.kurokoro` plugin uses `eyes.pair`, `eyes.live`, `eyes.observe`, `eyes.objects`, `eyes.question`, `eyes.recent`, `eyes.audio`, `eyes.archive` and `eyes.preset`. The worker classifies approved views and observations. It cannot open a camera, authenticate games, access a microphone or recording, or send movement commands directly.
+Core provides the [Kamiru API](KAMIRU_API.md) directly. Each client uses a separate time-limited grant. Its bearer token cannot sign in to the dashboard, install an extension or request an extension capability. A signed extension cannot pair an app.
 
-Core handles ephemeral game sessions and enforces per-eye grants. It rounds crop boundaries inward before forwarding images. It requires independent camera assignments for optional services and a matching approved model revision for questions. The [game protocol](https://github.com/effishen/KamiruCho-Plugin-KuroKoro/blob/main/API.md) has its own version and rejects cookies. Speaker access is unavailable.
+Live views and colour or change summaries work without extensions. Core applies crop and rate limits before delivering a picture. Recent footage, object detection and model questions each require an explicit app grant and the corresponding enabled extension on that camera. Questions also require an approved model revision. Clients have no direct access to camera logins, model credentials or raw recording handles.

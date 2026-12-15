@@ -508,9 +508,9 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
     Ok(json!({"count":count,"startMs":start,"endMs":end,"partial":end-start>60000}))
 }
 
-/// Never answer a game from a full-frame index. A fresh replay job runs on
+/// Never answer an app from a full-frame index. A fresh replay job runs on
 /// the approved crop without touching live tracks or writing observations.
-pub(super) async fn game_ready(a: &App, camera: &str) -> bool {
+pub(super) async fn app_ready(a: &App, camera: &str) -> bool {
     let Ok(g) = a.host.grant(ID, Some("models.local"), Some(camera)) else {
         return false;
     };
@@ -518,7 +518,7 @@ pub(super) async fn game_ready(a: &App, camera: &str) -> bool {
         .await
         .is_ok_and(|v| v["engine"] == "ready")
 }
-pub(super) async fn game_objects(
+pub(super) async fn app_objects(
     a: &App,
     camera: &str,
     jpeg: &[u8],

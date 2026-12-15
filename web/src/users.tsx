@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { X, UserPlus, Trash2, Check } from "lucide-react";
+import { X, UserPlus, Trash2, Check, Cable } from "lucide-react";
 import { api, type Cam } from "./live";
 
 type Grant = Record<(typeof actions)[number], boolean> & {
@@ -25,11 +25,23 @@ const actions = [
   "export",
   "delete",
 ] as const;
-export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
+export function Users({
+  cams,
+  close,
+  openApi,
+}: {
+  cams: Cam[];
+  close: () => void;
+  openApi: () => void;
+}) {
   const [users, list] = useState<Viewer[]>([]);
   const [user, edit] = useState<Viewer>();
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
+  function countViews(viewer: Viewer) {
+    const n = Object.values(viewer.grants).filter((g) => g.view).length;
+    return n + (n === 1 ? " camera" : " cameras");
+  }
   function refresh() {
     api("users")
       .then(list)
@@ -80,22 +92,25 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
             {users.map((v) => (
               <div key={v.name} className="device">
                 <b>{v.name}</b>
-                <small>
-                  {Object.values(v.grants).filter((g) => g.view).length} cameras
-                </small>
+                <small>{countViews(v)}</small>
                 <button onClick={() => edit(v)}>Edit</button>
               </div>
             ))}
-            <button
-              className="primary"
-              onClick={() => {
-                edit({ name: "", grants: {} });
-                fail("");
-              }}
-            >
-              <UserPlus />
-              Add viewer
-            </button>
+            <div className="api-user-actions">
+              <button
+                className="primary"
+                onClick={() => {
+                  edit({ name: "", grants: {} });
+                  fail("");
+                }}
+              >
+                <UserPlus />
+                Add viewer
+              </button>
+              <button type="button" onClick={openApi} title="Kamiru API">
+                <Cable /> Kamiru API
+              </button>
+            </div>
           </>
         ) : (
           <form

@@ -1,5 +1,5 @@
-//! Restrict history to complete segments since the eye was added. Re-list
-//! before opening. A game cannot submit a raw library identifier.
+//! Restrict history to complete segments since the camera was opened. Re-list
+//! before opening. An app cannot submit a raw library identifier.
 use super::*;
 
 static JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -11,21 +11,16 @@ struct Segment {
     end: i64,
 }
 impl Live {
-    fn check_history(&self, a: &App, g: &Grant) -> Http<()> {
-        self.check(a, g)?;
+    fn check_history(&self, a: &App) -> Http<()> {
+        self.check(a)?;
         let v = &self.view;
-        if !v.recent
-            || !has(g, "eyes.recent")
-            || !a.recording.recent_enabled(&v.camera)
-            || (v.archive && !has(g, "eyes.archive"))
-            || (v.audio && !has(g, "eyes.audio"))
-        {
+        if !v.recent || !a.recording.recent_enabled(&v.camera) {
             return Err(FORBIDDEN);
         }
         Ok(())
     }
-    async fn segments(&self, a: &Shared, g: &Grant) -> Http<Vec<Segment>> {
-        self.check_history(a, g)?;
+    async fn segments(&self, a: &Shared) -> Http<Vec<Segment>> {
+        self.check_history(a)?;
         let now = frames::now_ms();
         let since = self.since.max(now - 600_000);
         let v = &self.view;
@@ -53,23 +48,23 @@ impl Live {
                 end,
             });
         }
-        self.check_history(a, g)?;
+        self.check_history(a)?;
         Ok(result)
     }
-    pub(super) async fn recent(&self, a: &Shared, g: &Grant) -> Http<Value> {
+    pub(super) async fn recent(&self, a: &Shared) -> Http<Value> {
         let clips = self
-            .segments(a, g)
+            .segments(a)
             .await?
             .into_iter()
             .map(|s| json!({"clip":s.handle,"startMs":s.start,"endMs":s.end}))
             .collect::<Vec<_>>();
-        log("game.recent", &self.view.camera);
+        log("api.recent", &self.view.camera);
         Ok(json!({"clips":clips}))
     }
-    pub(super) async fn footage(&self, a: &Shared, g: &Grant, clip: &str) -> Http<Vec<u8>> {
+    pub(super) async fn footage(&self, a: &Shared, clip: &str) -> Http<Vec<u8>> {
         let _permit = JOBS.try_acquire().map_err(|_| LIMIT)?;
         let s = self
-            .segments(a, g)
+            .segments(a)
             .await?
             .into_iter()
             .find(|s| s.handle == clip)
@@ -77,23 +72,23 @@ impl Live {
         let v = &self.view;
         let (meta, bytes, grant) =
             recording::read_scoped(a, &self.actor, &s.key, false, v.archive).await?;
-        self.check_history(a, g)?;
+        self.check_history(a)?;
         if meta["startMs"] != s.start
             || meta["endMs"] != s.end
             || (!v.archive && meta["remote"] == true)
         {
             return Err(FORBIDDEN);
         }
-        let result = exports::game_clip(
+        let result = exports::app_clip(
             bytes,
             images::bounds(v.crop)?,
             v.fps,
             v.audio && grant.listen,
         )
         .await?;
-        self.check_history(a, g)?;
+        self.check_history(a)?;
         log(
-            "game.footage",
+            "api.footage",
             &format!(
                 "{} audio={} remote={}",
                 v.camera,

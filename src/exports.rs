@@ -427,8 +427,8 @@ pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8
 }
 
 /// Always produce a separate, bounded copy. The source may have a display
-/// matrix. FFmpeg applies it before fitting to the same raster as live Eyes.
-pub(crate) async fn game_clip(
+/// matrix. FFmpeg applies it before fitting to the same raster as the live API.
+pub(crate) async fn app_clip(
     bytes: Vec<u8>,
     [l, t, r, b]: [u16; 4],
     fps: u8,

@@ -1,0 +1,238 @@
+.api-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.api-panel {
+  width: min(670px, 96vw);
+  overflow-wrap: anywhere;
+}
+.api-panel .api-row > strong {
+  margin-right: auto;
+}
+.api-panel details {
+  margin-top: 16px;
+}
+.api-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.api-panel details > code {
+  color: var(--accent);
+  display: block;
+  user-select: all;
+}
+.api-panel .api-grant button {
+  margin: 4px 0;
+}
+.api-panel p,
+.api-panel small {
+  display: block;
+  line-height: 1.5;
+  color: var(--muted);
+  margin: 7px 0;
+}
+.api-panel h3,
+.api-row,
+.api-rights {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.api-panel h3 {
+  margin: 0 auto 0 0;
+}
+.api-panel h4 {
+  margin: 14px 0 8px;
+}
+.api-panel [role="alert"] {
+  color: inherit;
+  border-left: 3px solid #d69329;
+  padding: 5px 9px;
+}
+.api-panel button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+}
+.api-panel input,
+.api-panel select,
+.api-panel label {
+  min-width: 0;
+  max-width: 100%;
+}
+.api-panel .api-permission {
+  display: flex;
+  align-items: center;
+  color: inherit;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+}
+.api-permission input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  margin: 0;
+  padding: 0;
+}
+.api-panel select,
+.api-panel input:not([type="checkbox"]) {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: inherit;
+  margin-top: 0;
+  min-height: 38px;
+  padding-inline: 9px;
+}
+.api-panel .api-row button.primary,
+.api-user-actions button.primary {
+  width: auto;
+  margin-top: 0;
+}
+.api-user-actions button {
+  flex: 1 0 auto;
+  border: 1px solid var(--line);
+  min-height: 42px;
+}
+.api-panel .api-row > strong {
+  font-size: 15px;
+  letter-spacing: normal;
+}
+.api-panel > button.primary {
+  margin: 8px 0 4px;
+}
+.api-panel .api-choice > label {
+  font-weight: 600;
+}
+.api-panel .api-settings .api-permission:has(:disabled) {
+  color: var(--muted);
+}
+.api-panel .api-edges {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 460px) {
+  .api-panel .api-edges {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.api-row {
+  margin: 9px 0;
+}
+.api-choice {
+  border-block-start: 1px solid var(--line);
+}
+.api-settings,
+.api-card,
+.api-ticket {
+  background: var(--base);
+  padding: 13px;
+  border-radius: 12px;
+  margin: 6px 0 12px;
+  border: 1px solid var(--line);
+}
+.api-pair,
+.api-edges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 10px;
+  margin: 8px 0;
+}
+.api-pair label,
+.api-edges label,
+.api-settings details label:not(.api-permission) {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.api-edges input,
+.api-pair input,
+.api-pair select {
+  width: 100%;
+}
+.api-crop {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #223037;
+  display: grid;
+  place-items: center;
+  user-select: none;
+  touch-action: none;
+  cursor: crosshair;
+  margin-top: 12px;
+}
+.api-crop img,
+.api-crop .api-frame {
+  position: absolute;
+  pointer-events: none;
+}
+.api-crop img {
+  inset: 0;
+  height: 100%;
+  width: 100%;
+}
+.api-crop span {
+  font-size: 12px;
+  z-index: 1;
+  width: 65%;
+  text-align: center;
+  color: #f4fffa;
+  background: #101c22cf;
+  padding: 5px;
+  border-radius: 6px;
+}
+.api-crop .api-frame {
+  background: transparent;
+  border-radius: 0;
+  border: 2px solid #59ffbb;
+  box-shadow:
+    0 0 0 100vmax #010609ae,
+    inset 0 0 0 1px #0005;
+}
+.api-rights {
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+.api-grant {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  line-height: 1.4;
+  font-size: 14px;
+}
+.api-ticket code {
+  user-select: all;
+  display: block;
+  white-space: normal;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  background: var(--surface);
+  border-radius: 6px;
+}
+.api-card strong {
+  min-width: 0;
+}
+.api-form {
+  margin: 16px 0;
+}
+@media (max-width: 460px) {
+  .api-settings,
+  .api-card,
+  .api-ticket {
+    padding: 10px;
+  }
+  .api-panel .api-row button {
+    padding: 6px 10px;
+  }
+}

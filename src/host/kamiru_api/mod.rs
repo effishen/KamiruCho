@@ -1,5 +1,6 @@
-//! The HTTPS boundary lives in Core. A game never receives a browser session,
+//! Scoped camera access for external apps. Clients never receive a browser session,
 //! camera endpoint, underlying stream or recording handle.
+mod analysis;
 mod images;
 mod protocol;
 mod recent;
@@ -9,9 +10,8 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use openssl::{memcmp, rand::rand_bytes, sha::sha256};
-pub use protocol::game;
+pub use protocol::client;
 
-pub const ID: &str = "effishen.kurokoro";
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const LIMIT: StatusCode = StatusCode::TOO_MANY_REQUESTS;
 type Http<T> = std::result::Result<T, StatusCode>;
@@ -32,16 +32,14 @@ fn label(name: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
-fn has(g: &Grant, cap: &str) -> bool {
-    g.pkg.official && g.pkg.manifest.capabilities.iter().any(|item| item == cap)
-}
-fn assigned(a: &App, camera: Option<&str>) -> Http<Grant> {
-    let g = a.host.grant(ID, Some("eyes.pair"), camera)?;
-    if !has(&g, "eyes.live") || a.host.closing.load(Ordering::Acquire) || *a.revision.borrow() == 0
-    {
+fn ready(a: &App) -> Http<()> {
+    if a.host.closing.load(Ordering::Acquire) || *a.revision.borrow() == 0 {
         return Err(UNAVAILABLE);
     }
-    Ok(g)
+    Ok(())
+}
+fn default_change() -> u8 {
+    5
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,6 +57,10 @@ pub struct View {
     orientation: Orientation,
     crop: Rect,
     fps: u8,
+    #[serde(default = "default_change")]
+    change: u8,
+    #[serde(default)]
+    objects: bool,
     #[serde(default)]
     recent: bool,
     #[serde(default)]
@@ -70,9 +72,9 @@ pub struct View {
     provider: Option<Model>,
 }
 impl View {
-    fn check(&self, a: &App, g: &Grant) -> Http<()> {
+    fn check(&self, a: &App) -> Http<()> {
         if !label(&self.alias)
-            || !g.selection.cameras.contains(&self.camera)
+            || !(1..=50).contains(&self.change)
             || !(1..=6).contains(&self.fps)
             || !images::valid(self.crop)
             || (self.audio || self.archive) && !self.recent
@@ -85,16 +87,12 @@ impl View {
         if self.orientation != c.orientation {
             return Err(CONFLICT);
         }
-        for (enabled, cap) in [
-            (self.recent, "eyes.recent"),
-            (self.audio, "eyes.audio"),
-            (self.archive, "eyes.archive"),
-            (!self.presets.is_empty(), "eyes.preset"),
-            (self.provider.is_some(), "eyes.question"),
-        ] {
-            if enabled && !has(g, cap) {
-                return Err(FORBIDDEN);
-            }
+        if self.objects
+            && a.host
+                .grant(vision::ID, Some("models.local"), Some(&self.camera))
+                .is_err()
+        {
+            return Err(FORBIDDEN);
         }
         if !self.presets.is_empty()
             && (self.crop != WHOLE
@@ -109,7 +107,7 @@ impl View {
             return Err(FORBIDDEN);
         }
         if let Some(m) = &self.provider {
-            intelligence::game_model(a, &self.camera, &m.id, &m.revision)?;
+            intelligence::app_model(a, &self.camera, &m.id, &m.revision)?;
         }
         if self.recent && !a.recording.recent_enabled(&self.camera) {
             return Err(CONFLICT);
@@ -117,20 +115,20 @@ impl View {
         Ok(())
     }
 }
-struct Eye {
+struct Channel {
     view: Arc<View>,
     gate: Arc<Mutex<Instant>>,
     active: Option<Arc<Live>>,
 }
 struct Live {
     view: Arc<View>,
-    eye: String,
+    handle: String,
     since: i64,
     activated: Instant,
     actor: Session,
     gate: Arc<Mutex<Instant>>,
     feed: Mutex<Option<(frames::Receiver, Instant)>>,
-    prior: Mutex<Option<(Rect, Instant, String)>>,
+    prior: Mutex<Option<(Rect, Instant, Vec<u8>)>>,
     busy: tokio::sync::Mutex<()>,
     usage: Mutex<BTreeMap<&'static str, u64>>,
 }
@@ -141,7 +139,7 @@ impl Live {
         *n += 1;
         if *n == 1 || (*n).is_multiple_of(128) {
             log(
-                "game.access",
+                "api.access",
                 &format!(
                     "camera={} actor={} op={op} count={n}",
                     self.view.camera,
@@ -153,21 +151,17 @@ impl Live {
     fn valid(&self) -> bool {
         self.actor.alive.load(Ordering::Acquire) && self.actor.until > Instant::now()
     }
-    fn check(&self, a: &App, g: &Grant) -> Http<()> {
-        // A selection change can replace the worker while retaining this
-        // exact eye. The actor flag is one-way and is never reactivated.
-        let current = assigned(a, Some(&self.view.camera))?;
-        if !self.valid()
-            || current.pkg.digest != g.pkg.digest
-            || current.selection.config != g.selection.config
-        {
+    fn check(&self, a: &App) -> Http<()> {
+        // Revocation permanently invalidates this actor even if the camera
+        // is immediately opened again with a different scope.
+        if !self.valid() {
             return Err(FORBIDDEN);
         }
-        Ok(())
+        ready(a)
     }
 }
-impl Eye {
-    fn add(&mut self, game: &str, id: String, until: Instant) {
+impl Channel {
+    fn open(&mut self, client: &str, id: String, until: Instant) {
         if self.active.is_some() {
             return;
         }
@@ -184,20 +178,24 @@ impl Eye {
             },
         )]);
         let actor = Session {
-            name: format!("game:{id}"),
+            name: format!("external:{id}"),
             grants,
             viewers: Default::default(),
             until,
             alive: Arc::new(AtomicBool::new(true)),
-            id: format!("game:{}", random()),
+            id: format!("external:{}", random()),
         };
         log(
-            "game.eye_open",
-            &format!("game={game} camera={} actor={}", view.camera, actor.actor()),
+            "api.view_open",
+            &format!(
+                "client={client} camera={} actor={}",
+                view.camera,
+                actor.actor()
+            ),
         );
         self.active = Some(Arc::new(Live {
             view,
-            eye: id,
+            handle: id,
             since: frames::now_ms(),
             activated: Instant::now(),
             actor,
@@ -208,13 +206,13 @@ impl Eye {
             usage: Default::default(),
         }));
     }
-    fn remove(&mut self, a: &Shared) {
+    fn release(&mut self, a: &Shared) {
         if let Some(l) = self.active.take() {
             l.actor.alive.store(false, Ordering::Release);
             let uses = l.usage.lock().unwrap();
             for (op, n) in &*uses {
                 log(
-                    "game.access_end",
+                    "api.access_end",
                     &format!(
                         "camera={} actor={} op={op} count={n}",
                         l.view.camera,
@@ -241,7 +239,7 @@ struct Instance {
     paired: bool,
     invite_until: Instant,
     until: Instant,
-    eyes: BTreeMap<String, Eye>,
+    channels: BTreeMap<String, Channel>,
     calls: VecDeque<Instant>,
 }
 impl Instance {
@@ -257,12 +255,12 @@ impl Instance {
             .deadline()
             .saturating_duration_since(Instant::now())
             .as_secs();
-        let eyes = self
-            .eyes
+        let channels = self
+            .channels
             .values()
             .map(|e| json!({"view":e.view.as_ref(),"active":e.active.is_some()}))
             .collect::<Vec<_>>();
-        json!({"id":id,"name":self.name,"paired":self.paired,"remaining":remaining,"eyes":eyes})
+        json!({"id":id,"name":self.name,"paired":self.paired,"remaining":remaining,"views":channels})
     }
     fn authorize(&mut self, when: Instant) -> Http<()> {
         if self.deadline() <= when {
@@ -278,24 +276,56 @@ impl Instance {
 }
 
 #[derive(Default)]
-pub struct Engine(Mutex<BTreeMap<String, Instance>>);
-impl Engine {
+pub struct Engine(Mutex<Registry>);
+
+// No keys or assignments are inherited from a previous process or plugin.
+// The administrator explicitly enables sharing and pairs each app separately.
+struct Registry {
+    enabled: bool,
+    revision: String,
+    apps: BTreeMap<String, Instance>,
+}
+impl Default for Registry {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            revision: random(),
+            apps: BTreeMap::new(),
+        }
+    }
+}
+impl Registry {
+    fn authorize(&self, revision: &str) -> Http<()> {
+        if !self.enabled {
+            return Err(FORBIDDEN);
+        }
+        if self.revision != revision {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+
     // Deactivate while holding the same lock used by add and pair. Old Arc
-    // references stay revoked if the same eye is added again immediately.
-    fn retain(&self, a: &Shared, keep: impl Fn(&str, &View) -> bool) {
+    // references stay revoked if the same channel is added again immediately.
+    fn retain(&mut self, a: &Shared, keep: impl Fn(&str, &View) -> bool) {
         let now = Instant::now();
-        self.0.lock().unwrap().retain(|id, game| {
-            let expired = game.deadline() <= now;
-            game.eyes.retain(|_, eye| {
-                if expired || !keep(id, &eye.view) {
-                    eye.remove(a);
+        self.apps.retain(|id, client| {
+            let expired = client.deadline() <= now;
+            client.channels.retain(|_, channel| {
+                if expired || !keep(id, &channel.view) {
+                    channel.release(a);
                     log(
-                        "game.eye_revoked",
-                        &format!("game={id} camera={}", eye.view.camera),
+                        "api.view_revoked",
+                        &format!("client={id} camera={}", channel.view.camera),
                     );
                     return false;
                 }
-                if let Some(l) = &eye.active {
+                if let Some(l) = &channel.active {
+                    let mut prior = l.prior.lock().unwrap();
+                    if prior.as_ref().is_some_and(|(_, t, _)| t.elapsed() > IDLE) {
+                        prior.take();
+                    }
+                    drop(prior);
                     let mut feed = l.feed.lock().unwrap();
                     if feed.as_ref().is_some_and(|(_, t)| t.elapsed() > IDLE) {
                         feed.take();
@@ -303,12 +333,12 @@ impl Engine {
                 }
                 true
             });
-            if game.eyes.is_empty() {
+            if client.channels.is_empty() {
                 log(
                     if expired {
-                        "game.expired"
+                        "api.expired"
                     } else {
-                        "game.revoked"
+                        "api.revoked"
                     },
                     id,
                 );
@@ -317,55 +347,44 @@ impl Engine {
             true
         })
     }
-    pub(super) fn scope(&self, a: &Shared, cameras: &[String]) {
-        self.retain(a, |_, v| cameras.contains(&v.camera))
-    }
+}
+
+impl Engine {
     pub(super) fn counts(&self) -> (usize, usize) {
-        let games = self.0.lock().unwrap();
+        let state = self.0.lock().unwrap();
         (
-            games.values().filter(|g| g.paired).count(),
-            games
+            state.apps.values().filter(|app| app.paired).count(),
+            state
+                .apps
                 .values()
-                .flat_map(|g| g.eyes.values())
-                .filter(|e| e.active.is_some())
+                .flat_map(|app| app.channels.values())
+                .filter(|c| c.active.is_some())
                 .count(),
         )
     }
 }
 
 pub fn forget_camera(a: &Shared, id: &str) {
-    a.host.kurokoro.retain(a, |_, v| v.camera != id);
+    let mut registry = a.host.kamiru_api.0.lock().unwrap();
+    registry.revision = random();
+    registry.retain(a, |_, v| v.camera != id);
 }
 pub fn start(a: &Shared) {
     let weak = Arc::downgrade(a);
     tokio::spawn(async move {
-        let mut generation = None;
         loop {
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
             let Some(a) = weak.upgrade() else { break };
-            if a.host.closing.load(Ordering::Acquire) {
+            let online = ready(&a).is_ok();
+            a.host
+                .kamiru_api
+                .0
+                .lock()
+                .unwrap()
+                .retain(&a, |_, _| online);
+            if !online {
                 break;
             }
-            let current = {
-                let slots = a.host.slots.lock().unwrap();
-                slots
-                    .get(ID)
-                    .and_then(|s| s.worker.as_ref().map(|w| (s.revision.clone(), w.info())))
-            };
-            let mut available = false;
-            if let Some((rev, info)) = current {
-                let failed = info["failures"].as_u64().unwrap_or_default();
-                // An unassignment replaces the worker without waiting for startup.
-                // Kept eyes stay authorised but unavailable until the new worker is ready.
-                available = (info["online"] == true || failed == 0)
-                    && generation
-                        .as_ref()
-                        .is_none_or(|(r, n)| r != &rev || *n == failed);
-                generation = Some((rev, failed));
-            } else {
-                generation = None
-            }
-            a.host.kurokoro.retain(&a, |_, _| available);
         }
     });
 }
@@ -373,10 +392,15 @@ pub fn start(a: &Shared) {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Admin {
-    State,
-    Certificate,
+    State {},
+    Certificate {},
+    Configure {
+        enabled: bool,
+        revision: String,
+    },
     Preview {
         camera: String,
+        revision: String,
     },
     Create {
         name: String,
@@ -386,60 +410,114 @@ pub enum Admin {
     },
     Revoke {
         id: String,
+        camera: Option<String>,
     },
 }
-fn state(a: &App, g: &Grant) -> Http<Value> {
-    let models = intelligence::game_models(a)?;
-    let cameras=g.selection.cameras.iter().map(|id| {
-        let c=lookup(a,id)?;
-        let online=a.host.grant(intelligence::ID,Some("frames.still"),Some(id)).is_ok();
-        let positions=if c.capabilities.absolute && c.capabilities.feedback {controls::list(&c,&[])}else{vec![]};
-        Ok(json!({"id":id,"orientation":c.orientation,"presets":positions,"models":online,"recording":a.recording.recent_enabled(id)}))
-    }).collect::<Http<Vec<_>>>()?;
-    let games = a
-        .host
-        .kurokoro
-        .0
-        .lock()
-        .unwrap()
+
+fn state(a: &App) -> Http<Value> {
+    let (enabled, revision, apps) = {
+        let registry = a.host.kamiru_api.0.lock().unwrap();
+        (
+            registry.enabled,
+            registry.revision.clone(),
+            registry
+                .apps
+                .iter()
+                .map(|(id, instance)| instance.summary(id))
+                .collect::<Vec<_>>(),
+        )
+    };
+    if !enabled {
+        return Ok(json!({"enabled":false,"revision":revision,"apps":[],"cameras":[],"models":[]}));
+    }
+    let models = intelligence::app_models(a)?;
+    let cameras = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
+    let cameras = cameras
         .iter()
-        .map(|(k, v)| v.summary(k))
+        .map(|c| {
+            let id = &c.id;
+            let online = a
+                .host
+                .grant(intelligence::ID, Some("frames.still"), Some(id))
+                .is_ok();
+            let objects = a
+                .host
+                .grant(vision::ID, Some("models.local"), Some(id))
+                .is_ok();
+            let positions = if c.capabilities.absolute && c.capabilities.feedback {
+                controls::list(c, &[])
+            } else {
+                vec![]
+            };
+            json!({
+                "id": id, "orientation": c.orientation, "presets": positions,
+                "models": online, "objects": objects,
+                "recording": a.recording.recent_enabled(id)
+            })
+        })
         .collect::<Vec<_>>();
-    Ok(json!({"games":games,"cameras":cameras,"models":models}))
+    Ok(json!({"enabled":enabled,"revision":revision,"apps":apps,"cameras":cameras,"models":models}))
 }
 
 pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>) -> Reply {
     let user = session(&a, &h)?;
     user.require_admin()?;
-    let g = assigned(&a, None)?;
+    ready(&a)?;
+    let api = &a.host.kamiru_api;
     match req {
-        Admin::State => Ok(Json(state(&a, &g)?)),
-        Admin::Certificate => Ok(Json(json!({"pem":a.public_cert}))),
-        Admin::Preview { camera } => {
-            if !g.selection.cameras.contains(&camera) {
-                return Err(FORBIDDEN);
+        Admin::State {} => Ok(Json(state(&a)?)),
+        Admin::Certificate {} => Ok(Json(json!({"pem":a.public_cert}))),
+        Admin::Configure { enabled, revision } => {
+            let mut registry = api.0.lock().unwrap();
+            if registry.revision != revision {
+                return Err(CONFLICT);
             }
+            if registry.enabled != enabled {
+                registry.enabled = enabled;
+                registry.revision = random();
+                if !enabled {
+                    registry.retain(&a, |_, _| false);
+                }
+                log(
+                    if enabled {
+                        "api.enabled"
+                    } else {
+                        "api.disabled"
+                    },
+                    "admin",
+                );
+            }
+            Ok(Json(json!({"enabled":enabled})))
+        }
+        Admin::Preview { camera, revision } => {
+            api.0.lock().unwrap().authorize(&revision)?;
             let c = lookup(&a, &camera)?;
             let mut rx = images::subscribe(&a, &c)?;
             let image = images::fresh(&mut rx, Instant::now()).await?;
-            if !g.valid(&a)
-                || !user.alive.load(Ordering::Acquire)
+            ready(&a)?;
+            if !user.alive.load(Ordering::Acquire)
                 || user.until <= Instant::now()
                 || c.orientation != lookup(&a, &camera)?.orientation
             {
                 return Err(CONFLICT);
             }
-            log("game.preview", &camera);
+            api.0.lock().unwrap().authorize(&revision)?;
+            log("api.preview", &camera);
             Ok(Json(
                 json!({"jpeg":STANDARD.encode(&image.jpeg),"orientation":c.orientation}),
             ))
         }
-        Admin::Revoke { id } => {
-            let engine = &a.host.kurokoro;
-            if !engine.0.lock().unwrap().contains_key(&id) {
+        Admin::Revoke { id, camera } => {
+            let mut registry = api.0.lock().unwrap();
+            let app = registry.apps.get(&id).ok_or(StatusCode::NOT_FOUND)?;
+            if let Some(cam) = &camera
+                && !app.channels.values().any(|c| &c.view.camera == cam)
+            {
                 return Err(StatusCode::NOT_FOUND);
             }
-            engine.retain(&a, |k, _| k != id);
+            registry.retain(&a, |key, view| {
+                key != id || camera.as_ref().is_some_and(|cam| cam != &view.camera)
+            });
             Ok(Json(json!({"revoked":true})))
         }
         Admin::Create {
@@ -450,9 +528,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
         } => {
             let _camera = a.camera_ops.try_lock().map_err(|_| CONFLICT)?;
             let _ops = a.host.operations.try_lock().map_err(|_| CONFLICT)?;
-            if revision != g.revision || !g.valid(&a) {
-                return Err(CONFLICT);
-            }
+            api.0.lock().unwrap().authorize(&revision)?;
             if !label(&name)
                 || !(1..=1440).contains(&minutes)
                 || views.is_empty()
@@ -472,21 +548,23 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             {
                 return Err(BAD);
             }
-            let mut eyes = BTreeMap::new();
+            let mut channels = BTreeMap::new();
             for view in views {
-                view.check(&a, &g)?;
-                eyes.insert(
+                view.check(&a)?;
+                channels.insert(
                     random(),
-                    Eye {
+                    Channel {
                         view: Arc::new(view),
                         gate: Arc::new(Mutex::new(Instant::now())),
                         active: None,
                     },
                 );
             }
-            let mut entries = a.host.kurokoro.0.lock().unwrap();
+            let mut registry = api.0.lock().unwrap();
+            registry.authorize(&revision)?;
+            let entries = &mut registry.apps;
             if entries.len() >= 16
-                || entries.values().map(|v| v.eyes.len()).sum::<usize>() + eyes.len() > 32
+                || entries.values().map(|v| v.channels.len()).sum::<usize>() + channels.len() > 32
             {
                 return Err(LIMIT);
             }
@@ -496,9 +574,9 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             {
                 return Err(CONFLICT);
             }
-            // A game must not move a camera that another game sees through a crop.
-            if eyes.values().any(|e| {
-                entries.values().flat_map(|v| v.eyes.values()).any(|b| {
+            // A client cannot move a camera shared through a crop.
+            if channels.values().any(|e| {
+                entries.values().flat_map(|v| v.channels.values()).any(|b| {
                     b.view.camera == e.view.camera
                         && ((!e.view.presets.is_empty() && b.view.crop != WHOLE)
                             || (!b.view.presets.is_empty() && e.view.crop != WHOLE))
@@ -509,19 +587,20 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             let code = secret()?;
             let id = random();
             let now = Instant::now();
-            for eye in eyes.values() {
+            for channel in channels.values() {
                 log(
-                    "game.allowed",
+                    "api.allowed",
                     &format!(
-                        "game={id} camera={} fps={} cropped={} recent={} archive={} audio={} places={} questions={}",
-                        eye.view.camera,
-                        eye.view.fps,
-                        eye.view.crop != WHOLE,
-                        eye.view.recent,
-                        eye.view.archive,
-                        eye.view.audio,
-                        eye.view.presets.len(),
-                        eye.view.provider.is_some()
+                        "client={id} camera={} fps={} cropped={} recent={} archive={} audio={} places={} objects={} questions={}",
+                        channel.view.camera,
+                        channel.view.fps,
+                        channel.view.crop != WHOLE,
+                        channel.view.recent,
+                        channel.view.archive,
+                        channel.view.audio,
+                        channel.view.presets.len(),
+                        channel.view.objects,
+                        channel.view.provider.is_some()
                     ),
                 );
             }
@@ -533,7 +612,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
                     paired: false,
                     invite_until: now + Duration::from_secs(300),
                     until: now + Duration::from_secs(u64::from(minutes) * 60),
-                    eyes,
+                    channels,
                     calls: VecDeque::new(),
                 },
             );

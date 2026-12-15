@@ -14,7 +14,6 @@ import {
 import { api, type Cam } from "./live";
 import "./extensions.css";
 import { Vision } from "./vision";
-import { KuroKoro } from "./kurokoro";
 import { Tapo } from "./tapo";
 import { Intelligence } from "./intelligence";
 import type { RulePlan } from "./rule";
@@ -511,13 +510,6 @@ export function Extension({
           proposal={proposal}
           onConsume={() => onDraft()}
           onUnread={onUnread}
-        />
-      )}
-      {m.id === "effishen.kurokoro" && running && (
-        <KuroKoro
-          key={item.revision}
-          revision={item.revision}
-          cams={assigned}
         />
       )}
       {m.id === "effishen.tapo" && running && (

@@ -3,7 +3,9 @@ import {
   Clipboard,
   Download,
   Eye,
-  Gamepad2,
+  Cable,
+  X,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Unplug,
@@ -11,7 +13,7 @@ import {
 import { fileFor } from "./scene";
 import type { Cam } from "./live";
 import type { Orientation } from "./orientation";
-import "./kurokoro.css";
+import "./kamiru-api.css";
 
 type Rect = [number, number, number, number];
 type Model = { id: string; revision: string; name: string };
@@ -21,6 +23,8 @@ type Spec = {
   orientation: Orientation;
   crop: Rect;
   fps: number;
+  change: number;
+  objects: boolean;
   recent: boolean;
   audio: boolean;
   archive: boolean;
@@ -32,16 +36,23 @@ type Options = {
   orientation: Orientation;
   models: boolean;
   recording: boolean;
+  objects: boolean;
   presets: { id: string; name: string }[];
 };
-type Game = {
+type ExternalApp = {
   id: string;
   name: string;
   remaining: number;
   paired: boolean;
-  eyes: { view: Spec; active: boolean }[];
+  views: { view: Spec; active: boolean }[];
 };
-type Status = { games: Game[]; cameras: Options[]; models: Model[] };
+type Status = {
+  enabled: boolean;
+  revision: string;
+  apps: ExternalApp[];
+  cameras: Options[];
+  models: Model[];
+};
 type Ticket = { id: string; code: string; seconds: number };
 const full: Rect = [0, 0, 1000, 1000];
 const center: Rect = [250, 250, 750, 750];
@@ -51,14 +62,14 @@ const time = (n: number) =>
   n < 60 ? n + "s" : Math.floor(n / 60) + "m " + (n % 60) + "s";
 const descriptions: Record<number, string> = {
   400: "Choose a name and a different alias for each view. Check the crop and time limits.",
-  403: "Check the camera assignments, movement permissions and model access.",
-  409: "Check the game name and permissions. A cropped view and game movement can’t share one camera. Refresh if a camera changed.",
-  429: "The game limit has been reached. Revoke an unused game first.",
-  503: "The worker or camera is unavailable. Check its status.",
+  403: "Check whether the API is enabled and review the camera permissions.",
+  409: "Check the app name and permissions. An app cannot move a camera another app sees through a crop. Refresh if settings changed.",
+  429: "The sharing limit has been reached. Revoke an unused app first.",
+  503: "The camera or a requested service is unavailable.",
   504: "The camera did not send a new picture in time.",
 };
 async function send<T>(data: object): Promise<T> {
-  const response = await fetch("/api/kurokoro", {
+  const response = await fetch("/api/kamiru", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
     body: JSON.stringify(data),
@@ -89,6 +100,7 @@ function area(v: Spec) {
 }
 function rights(v: Spec) {
   const rows = [
+    v.objects && "Object detection",
     v.recent && "Recent footage",
     v.archive && "archive",
     v.audio && "clip audio",
@@ -126,7 +138,15 @@ function Edge({
     />
   );
 }
-function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
+function Crop({
+  v,
+  revision,
+  update,
+}: {
+  v: Spec;
+  revision: string;
+  update: (crop: Rect) => void;
+}) {
   const [photo, set] = useState<string>();
   const img = useRef<HTMLImageElement>(null);
   const [loading, load] = useState(false);
@@ -148,6 +168,7 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
     try {
       const result = await send<{ orientation: Orientation; jpeg: string }>({
         op: "preview",
+        revision,
         camera: v.camera,
       });
       if (result.orientation !== v.orientation)
@@ -170,7 +191,7 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
   return (
     <>
       <div
-        className="game-crop"
+        className="api-crop"
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -194,9 +215,11 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
         {photo ? (
           <img draggable={false} ref={img} alt="Temporary camera preview" />
         ) : (
-          <span>Drag to set the visible area</span>
+          <span>Drag to set the shared area</span>
         )}
-        <i
+        <div
+          className="api-frame"
+          aria-hidden="true"
           style={{
             left: pct(l),
             top: pct(t),
@@ -205,7 +228,7 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
           }}
         />
       </div>
-      <div className="game-row">
+      <div className="api-row">
         <button type="button" onClick={preview} disabled={loading}>
           {photo ? <RefreshCw /> : <Eye />}
           {loading ? "Loading…" : photo ? "Refresh picture" : "Preview camera"}
@@ -223,7 +246,7 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
         </button>
       </div>
       {message && <p role="alert">{message}</p>}
-      <div className="game-edges">
+      <div className="api-edges">
         {["Left", "Top", "Right", "Bottom"].map((name, i) => (
           <label key={name}>
             {name} %
@@ -248,12 +271,14 @@ function Crop({ v, update }: { v: Spec; update: (crop: Rect) => void }) {
 }
 
 function Settings({
+  revision,
   v,
   info,
   models,
   update,
 }: {
   v: Spec;
+  revision: string;
   info: Options;
   models: Model[];
   update: (change: Partial<Spec>) => void;
@@ -261,10 +286,10 @@ function Settings({
   const changed = info.orientation !== v.orientation;
   const available = info.models && models.length > 0;
   return (
-    <div className="game-settings">
-      <div className="game-pair">
+    <div className="api-settings">
+      <div className="api-pair">
         <label>
-          Name in Eyes
+          Name shown to the app
           <input
             required
             maxLength={48}
@@ -291,6 +316,7 @@ function Settings({
         </p>
       ) : (
         <Crop
+          revision={revision}
           v={v}
           update={(crop) =>
             update({ crop, presets: wide(crop) ? v.presets : [] })
@@ -299,7 +325,21 @@ function Settings({
       )}
       <details>
         <summary>Additional permissions</summary>
-        <label className="plugline">
+        <label className="api-permission">
+          <input
+            type="checkbox"
+            disabled={!info.objects && !v.objects}
+            checked={v.objects}
+            onChange={(e) => update({ objects: e.target.checked })}
+          />
+          Object detection
+        </label>
+        <small>
+          {info.objects
+            ? "Vision checks only the shared area. Results depend on the local detector."
+            : "Enable Vision for this camera to share object counts and locations."}
+        </small>
+        <label className="api-permission">
           <input
             type="checkbox"
             disabled={!info.recording && !v.recent}
@@ -312,12 +352,12 @@ function Settings({
         </label>
         <small>
           {info.recording
-            ? "Only complete clips from the last 10 minutes since the game added this eye."
+            ? "Only complete clips from the last 10 minutes, starting when the app opens this view."
             : "Enable Recording for this camera to grant access."}
         </small>
         {v.recent && (
           <>
-            <label className="plugline">
+            <label className="api-permission">
               <input
                 type="checkbox"
                 checked={v.audio}
@@ -328,7 +368,7 @@ function Settings({
             {v.audio && (
               <small>Audio can include sounds outside the crop.</small>
             )}
-            <label className="plugline">
+            <label className="api-permission">
               <input
                 type="checkbox"
                 checked={v.archive}
@@ -377,10 +417,10 @@ function Settings({
           <>
             <small>
               This moves the physical camera for everyone. Only allow trusted
-              games.
+              apps.
             </small>
             {info.presets.map((p) => (
-              <label className="plugline" key={p.id}>
+              <label className="api-permission" key={p.id}>
                 <input
                   type="checkbox"
                   checked={v.presets.includes(p.id)}
@@ -400,7 +440,24 @@ function Settings({
           <small>This camera has no usable local presets.</small>
         )}
       </details>
-      <div className="game-rights">
+      <details>
+        <summary>Change detection</summary>
+        <label>
+          Area that must change
+          <select
+            value={v.change}
+            onChange={(e) => update({ change: Number(e.target.value) })}
+          >
+            {[1, 2, 5, 10, 15, 20, 25, 50].map((n) => (
+              <option key={n} value={n}>
+                {n}%
+              </option>
+            ))}
+          </select>
+        </label>
+        <small>Compare consecutive samples within the shared area.</small>
+      </details>
+      <div className="api-rights">
         <ShieldCheck />
         {rights(v)}
       </div>
@@ -430,6 +487,7 @@ function PairForm({
       !c ||
       c.orientation !== v.orientation ||
       (v.recent && !c.recording) ||
+      (v.objects && !c.objects) ||
       v.presets.some((id) => !c.presets.some((p) => p.id === id)) ||
       (v.provider &&
         (!c.models ||
@@ -444,7 +502,7 @@ function PairForm({
     views.length;
   return (
     <form
-      className="game-form"
+      className="api-form"
       onSubmit={(e) => {
         e.preventDefault();
         create(
@@ -454,9 +512,9 @@ function PairForm({
         );
       }}
     >
-      <div className="game-pair">
+      <div className="api-pair">
         <label>
-          Game name
+          App name
           <input
             autoComplete="off"
             placeholder="Choose a unique name"
@@ -482,7 +540,7 @@ function PairForm({
         </label>
       </div>
       <p>
-        Select up to eight cameras. Drag inside a picture to limit what the game
+        Select up to eight cameras. Drag inside a picture to limit what the app
         can see.
       </p>
       {cams.map((c, i) => {
@@ -490,8 +548,8 @@ function PairForm({
         const info = state.cameras.find((r) => r.id === c.id);
         if (!info) return null;
         return (
-          <div key={c.id} className="game-choice">
-            <label className="plugline">
+          <div key={c.id} className="api-choice">
+            <label className="api-permission">
               <input
                 type="checkbox"
                 checked={!!v}
@@ -503,10 +561,12 @@ function PairForm({
                           ...views,
                           {
                             camera: c.id,
-                            alias: "Eye " + (i + 1),
+                            alias: "Camera " + (i + 1),
                             orientation: info.orientation,
                             crop: center,
                             fps: 2,
+                            change: 5,
+                            objects: false,
                             recent: false,
                             archive: false,
                             audio: false,
@@ -521,6 +581,7 @@ function PairForm({
             </label>
             {v && (
               <Settings
+                revision={state.revision}
                 v={v}
                 info={info}
                 models={state.models}
@@ -536,7 +597,7 @@ function PairForm({
           </div>
         );
       })}
-      {duplicate && <p role="alert">Give each eye a different name.</p>}
+      {duplicate && <p role="alert">Give each camera a different name.</p>}
       {invalid && (
         <p role="alert">
           Check each name and permission. Select a camera again if its settings
@@ -544,10 +605,10 @@ function PairForm({
         </p>
       )}
       <p>
-        Access starts when you create the code. Stopping or restarting the
-        plugin ends all games.
+        The time limit starts when you create the code. Disabling the API or
+        restarting Core ends all app access.
       </p>
-      <div className="game-row">
+      <div className="api-row">
         <button
           disabled={
             busy || !views.length || !name.trim() || invalid || duplicate
@@ -564,18 +625,12 @@ function PairForm({
   );
 }
 
-export function KuroKoro({
-  cams,
-  revision,
-}: {
-  cams: Cam[];
-  revision: string;
-}) {
+export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
   const [state, store] = useState<Status>();
   const [error, warn] = useState("");
   const [failed, status] = useState("");
   const [busy, working] = useState(false);
-  const [draft, open] = useState(false);
+  const [draft, open] = useState<string>();
   const [ticket, show] = useState<Ticket>();
   const [copied, mark] = useState(false);
   const generation = useRef(0);
@@ -585,15 +640,18 @@ export function KuroKoro({
       const result = await send<Status>({ op: "state" });
       if (generation.current !== request) return;
       store(result);
+      open((key) =>
+        result.enabled && key === result.revision ? key : undefined,
+      );
       status("");
       show((t) =>
-        t && result.games.some((g) => g.id === t.id && !g.paired)
+        t && result.apps.some((g) => g.id === t.id && !g.paired)
           ? t
           : undefined,
       );
     } catch {
       if (request === generation.current)
-        status("Cannot confirm the active games. Refresh to check access.");
+        status("Cannot confirm app access. Refresh to check access.");
     }
   }
   useEffect(() => {
@@ -612,163 +670,233 @@ export function KuroKoro({
   async function edit(
     data:
       | { op: "create"; name: string; minutes: number; views: Spec[] }
-      | { op: "revoke"; id: string },
+      | { op: "configure"; enabled: boolean }
+      | { op: "revoke"; id: string; camera?: string },
   ) {
     working(true);
     warn("");
     try {
       const result = await send<Ticket>({
         ...data,
-        ...(data.op === "create" ? { revision } : {}),
+        ...(data.op === "create"
+          ? { revision: draft }
+          : data.op === "configure"
+            ? { revision: state?.revision }
+            : {}),
       });
       generation.current++;
       if (data.op === "create") {
-        open(false);
+        open(undefined);
         mark(false);
         show(result);
+      } else if (data.op === "configure") {
+        open(undefined);
+        show(undefined);
       } else if (ticket?.id === data.id) show(undefined);
       await refresh();
     } catch (e) {
       warn((e as Error).message);
+      await refresh();
     } finally {
       working(false);
     }
   }
-  if (!cams.length) return <p>Assign a camera before pairing a game.</p>;
   return (
-    <section className="game-eyes" aria-label="KuroKoro Eyes">
-      <div className="game-row">
-        <h3>
-          <Eye />
-          Eyes
-        </h3>
-        <button
-          title="Refresh games"
-          aria-label="Refresh games"
-          onClick={refresh}
-        >
-          <RefreshCw />
-        </button>
-        {!draft && !ticket && (
+    <div className="shade">
+      <section className="card api-panel" role="dialog" aria-label="Kamiru API">
+        <div className="spread">
+          <h2 className="row">
+            <Cable />
+            Kamiru API
+          </h2>
           <button
-            className="primary"
-            disabled={!state || busy}
-            onClick={() => {
-              open(true);
+            type="button"
+            title="Close"
+            aria-label="Close"
+            onClick={close}
+          >
+            <X />
+          </button>
+        </div>
+        <p>
+          Pair trusted apps on your network. Each app gets its own cameras,
+          visible areas and time limit. Your camera logins stay in KamiruCho.
+        </p>
+        <div className="api-row">
+          <strong>
+            {!state
+              ? "Checking access…"
+              : state.enabled
+                ? "API enabled"
+                : "API off"}
+          </strong>
+          <button
+            type="button"
+            title="Refresh apps"
+            aria-label="Refresh apps"
+            disabled={busy}
+            onClick={refresh}
+          >
+            <RefreshCw />
+          </button>
+          {state && (
+            <button
+              type="button"
+              className={state.enabled ? "" : "primary"}
+              disabled={busy}
+              onClick={() => edit({ op: "configure", enabled: !state.enabled })}
+            >
+              {state.enabled
+                ? state.apps.length
+                  ? "Disable and revoke all"
+                  : "Disable API"
+                : "Enable API"}
+            </button>
+          )}
+        </div>
+        {state && !state.enabled && (
+          <p>
+            Access starts off after every restart. Enabling the API alone shares
+            no cameras.
+          </p>
+        )}
+        {state?.enabled && !draft && !ticket && (
+          <>
+            <p>
+              New apps start with a silent centre crop at two frames per second.
+              Recording and live layouts stay unchanged. Restarting Core or
+              disabling the API revokes all access.
+            </p>
+            {cams.length ? (
+              <button
+                className="primary"
+                disabled={busy || !!failed}
+                onClick={() => {
+                  open(state.revision);
+                  warn("");
+                }}
+              >
+                <Plus /> Pair an app
+              </button>
+            ) : (
+              <p>Add a Kamiru before pairing an app.</p>
+            )}
+          </>
+        )}
+        {failed && <p role="alert">{failed}</p>}
+        {state?.enabled && draft === state.revision && (
+          <PairForm
+            cams={cams}
+            state={state}
+            create={(name, minutes, views) =>
+              edit({ op: "create", name, minutes, views })
+            }
+            busy={busy || !!failed}
+            cancel={() => {
+              open(undefined);
               warn("");
             }}
-          >
-            <Gamepad2 />
-            Pair a game
-          </button>
+          />
         )}
-      </div>
-      {!draft && !ticket && (
-        <p>
-          Each game can select its own views. Pairing leaves live layouts and
-          recording settings unchanged.
-        </p>
-      )}
-      {failed && <p role="alert">{failed}</p>}
-      {state && draft && (
-        <PairForm
-          cams={cams}
-          state={state}
-          create={(name, minutes, views) =>
-            edit({ op: "create", name, minutes, views })
-          }
-          busy={busy}
-          cancel={() => {
-            open(false);
-            warn("");
-          }}
-        />
-      )}
-      {ticket && (
-        <div className="game-ticket">
-          <b>One-time pairing code</b>
-          <p>
-            Enter this code in your local game within{" "}
-            {Math.ceil(ticket.seconds / 60)}{" "}
-            {ticket.seconds <= 60 ? "minute" : "minutes"}. Keep it private. You
-            can’t display it again.
-          </p>
-          <code>{ticket.code}</code>
-          <p>Server · {location.origin}</p>
-          <div className="game-row">
-            <button
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(ticket.code);
-                  mark(true);
-                } catch {
-                  warn("Select the code and copy it manually.");
-                }
-              }}
-            >
-              <Clipboard />
-              {copied ? "Copied" : "Copy code"}
-            </button>
-            <button onClick={() => show(undefined)}>Hide code</button>
-          </div>
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {state?.games.map((g) => (
-        <div className="game-card" key={g.id}>
-          <div className="game-row">
-            <strong>{g.name}</strong>
-            <span className={"badge" + (g.paired ? " on" : "")}>
-              {g.paired ? "Paired" : "Waiting"} · {time(g.remaining)}
-            </span>
-            <button
-              disabled={busy}
-              onClick={() => edit({ op: "revoke", id: g.id })}
-            >
-              <Unplug />
-              Revoke
-            </button>
-          </div>
-          {g.eyes.map(({ view: v, active }) => (
-            <div key={v.camera} className="game-grant">
-              <b>{v.alias}</b> · {cams.find((c) => c.id === v.camera)?.name}{" "}
-              {active ? " · Added" : ""}
-              <small>{area(v)}</small>
-              <small>{rights(v)}</small>
+        {ticket && (
+          <div className="api-ticket">
+            <b>One-time pairing code</b>
+            <p>
+              Enter this code in your app within{" "}
+              {Math.ceil(ticket.seconds / 60)}{" "}
+              {ticket.seconds <= 60 ? "minute" : "minutes"}. Keep it private.
+              You can’t display it again.
+            </p>
+            <code>{ticket.code}</code>
+            <p>Server · {location.origin}</p>
+            <div className="api-row">
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(ticket.code);
+                    mark(true);
+                  } catch {
+                    warn("Select the code and copy it manually.");
+                  }
+                }}
+              >
+                <Clipboard />
+                {copied ? "Copied" : "Copy code"}
+              </button>
+              <button onClick={() => show(undefined)}>Hide code</button>
             </div>
-          ))}
-        </div>
-      ))}
-      <details>
-        <summary>Connect a local game</summary>
-        <p>
-          Use {location.origin} in your game. If KamiruCho uses its own HTTPS
-          certificate, import this public certificate in the game before
-          pairing. Check the server on a trusted connection first.
-        </p>
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              const { pem } = await send<{ pem: string }>({
-                op: "certificate",
-              });
-              const link = document.createElement("a");
-              link.href = URL.createObjectURL(
-                new Blob([pem], { type: "application/x-pem-file" }),
-              );
-              link.download = "KamiruCho.crt";
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-            } catch (e) {
-              warn((e as Error).message);
-            }
-          }}
-        >
-          <Download />
-          Download public certificate
-        </button>
-      </details>
-    </section>
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {state?.apps.map((g) => (
+          <div className="api-card" key={g.id}>
+            <div className="api-row">
+              <strong>{g.name}</strong>
+              <span className={"badge" + (g.paired ? " on" : "")}>
+                {g.paired ? "Paired" : "Waiting"} · {time(g.remaining)}
+              </span>
+              <button
+                disabled={busy}
+                onClick={() => edit({ op: "revoke", id: g.id })}
+              >
+                <Unplug />
+                Revoke
+              </button>
+            </div>
+            {g.views.map(({ view: v, active }) => (
+              <div key={v.camera} className="api-grant">
+                <b>{v.alias}</b> · {cams.find((c) => c.id === v.camera)?.name}{" "}
+                {active ? " · Open" : ""}
+                <small>{area(v)}</small>
+                <small>{rights(v)}</small>
+                {g.views.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      edit({ op: "revoke", id: g.id, camera: v.camera })
+                    }
+                  >
+                    Revoke this camera
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+        <details>
+          <summary>Connect an app</summary>
+          <p>Send HTTPS requests to this address</p>
+          <code>{location.origin}/api/kamiru/v1</code>
+          <p>
+            If KamiruCho uses its own HTTPS certificate, verify it on a trusted
+            connection and import the public certificate into the app before
+            pairing. Keep codes and tokens private.
+          </p>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const { pem } = await send<{ pem: string }>({
+                  op: "certificate",
+                });
+                const link = document.createElement("a");
+                link.href = URL.createObjectURL(
+                  new Blob([pem], { type: "application/x-pem-file" }),
+                );
+                link.download = "KamiruCho.crt";
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+              } catch (e) {
+                warn((e as Error).message);
+              }
+            }}
+          >
+            <Download />
+            Download public certificate
+          </button>
+        </details>
+      </section>
+    </div>
   );
 }

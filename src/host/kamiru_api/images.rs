@@ -61,12 +61,26 @@ impl Drop for Pipe {
         let _ = self.0.set_state(gst::State::Null);
     }
 }
-fn crop(p: &frames::Picture, [l, t, r, b]: Rect) -> Result<Vec<u8>> {
-    if [l, t, r, b] == [0, 0, 640, 360] {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Output {
+    Jpeg,
+    Watch,
+    Sample,
+}
+fn crop(p: &frames::Picture, [l, t, r, b]: Rect, mode: Output) -> Result<Vec<u8>> {
+    if mode != Output::Sample && [l, t, r, b] == [0, 0, 640, 360] {
         return Ok(p.jpeg.clone());
     }
+    let (sink, width, height) = match mode {
+        Output::Sample => (
+            "videoconvert ! video/x-raw,format=RGB ! videoscale add-borders=false ! video/x-raw,format=RGB,width=40,height=24,pixel-aspect-ratio=1/1",
+            40,
+            24,
+        ),
+        _ => ("jpegenc quality=86", i32::from(r - l), i32::from(b - t)),
+    };
     let line = format!(
-        "appsrc name=input caps=image/jpeg format=time ! jpegdec ! video/x-raw,width=640,height=360 ! videocrop left={l} top={t} right={} bottom={} ! jpegenc quality=86 ! appsink name=output sync=false async=false max-buffers=1",
+        "appsrc name=input caps=image/jpeg format=time ! jpegdec ! video/x-raw,width=640,height=360 ! videocrop left={l} top={t} right={} bottom={} ! {sink} ! appsink name=output sync=false async=false max-buffers=1",
         640 - r,
         360 - b
     );
@@ -94,9 +108,7 @@ fn crop(p: &frames::Picture, [l, t, r, b]: Rect) -> Result<Vec<u8>> {
         .try_pull_sample(gst::ClockTime::from_mseconds(600))
         .ok_or("no picture")?;
     let structure = sample.caps().and_then(|s| s.structure(0)).ok_or("format")?;
-    if structure.get::<i32>("width")? != i32::from(r - l)
-        || structure.get::<i32>("height")? != i32::from(b - t)
-    {
+    if structure.get::<i32>("width")? != width || structure.get::<i32>("height")? != height {
         return err("unexpected dimensions");
     }
     Ok(sample
@@ -114,24 +126,18 @@ pub(super) struct Frame {
     pub height: u16,
 }
 impl Live {
-    pub(super) async fn picture(
-        &self,
-        a: &Shared,
-        g: &Grant,
-        zone: Rect,
-        wait: bool,
-    ) -> Http<Frame> {
-        self.check(a, g)?;
+    pub(super) async fn picture(&self, a: &Shared, zone: Rect, mode: Output) -> Http<Frame> {
+        self.check(a)?;
         let rect = inner(bounds(self.view.crop)?, zone)?;
         let interval = Duration::from_nanos(1_000_000_000u64.div_ceil(u64::from(self.view.fps)));
         let next = *self.gate.lock().unwrap();
         if next > Instant::now() {
-            if !wait {
+            if mode != Output::Watch {
                 return Err(LIMIT);
             }
             tokio::time::sleep_until(next.into()).await;
         }
-        self.check(a, g)?;
+        self.check(a)?;
         let start = Instant::now();
         {
             let mut gate = self.gate.lock().unwrap();
@@ -161,7 +167,7 @@ impl Live {
             }
         };
         // The shared decoder keeps running during the rate limit. Use its
-        // latest picture when it is new to this eye and still fresh. A
+        // latest picture when it is new to this app and still fresh. A
         // subscription never sees a pre-activation or duplicate picture.
         let oldest = start
             .checked_sub(Duration::from_millis(220))
@@ -174,12 +180,12 @@ impl Live {
         let permit = ENCODERS.try_acquire().map_err(|_| LIMIT)?;
         let pixels = tokio::task::spawn_blocking(move || {
             let _hold = permit;
-            crop(&p, rect)
+            crop(&p, rect, mode)
         })
         .await
         .map_err(|_| ERROR)?
         .map_err(|_| UNAVAILABLE)?;
-        self.check(a, g)?;
+        self.check(a)?;
         // Space deliveries, even when capture timestamps jitter.
         let issued = Instant::now();
         *self.gate.lock().unwrap() = issued + interval;

@@ -15,8 +15,8 @@ def read_status(root):
         data = sock.makefile("rb").read(4096)
     result = json.loads(data)
     fields = ["uptime", "users", "sessions", "cameras", "subscriptions", "recordings", "plugins", "jobs", "faults"]
-    if "games" in result:
-        fields.insert(5, "games")
+    if "apps" in result:
+        fields.insert(5, "apps")
     counters = ["continuous", "confirmed", "overdue"]
     if any(k in result for k in counters):
         fields.extend(counters)

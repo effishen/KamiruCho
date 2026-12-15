@@ -586,8 +586,8 @@ async fn run() -> Result<()> {
         .route("/api/login",post(signin))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
-        .route("/api/kurokoro",post(host::kurokoro::admin).layer(DefaultBodyLimit::max(16384)))
-        .route("/api/kurokoro/v1",post(host::kurokoro::game).layer(DefaultBodyLimit::max(4096)))
+        .route("/api/kamiru",post(host::kamiru_api::admin).layer(DefaultBodyLimit::max(16384)))
+        .route("/api/kamiru/v1",post(host::kamiru_api::client).layer(DefaultBodyLimit::max(4096)))
         .route("/api/intelligence",post(host::intelligence::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/automation",post(host::automation::handle).get(host::automation::unread).layer(DefaultBodyLimit::max(800000)))
         .route("/api/vision",post(host::vision::handle).layer(DefaultBodyLimit::max(800000)))
@@ -642,7 +642,7 @@ async fn run() -> Result<()> {
     launcher::status(&app)?;
     app.host.boot(&app.db).await?;
     recording::boot(&app);
-    host::kurokoro::start(&app);
+    host::kamiru_api::start(&app);
     host::vision::start(&app);
     host::automation::start(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));

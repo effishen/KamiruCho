@@ -327,9 +327,9 @@ pub(super) async fn ask(a: &App, user: &Session, g: &Grant, req: Request) -> Htt
     }
 }
 
-/// A game can address only the specific approved revision. No endpoint,
+/// An external app can address only the specific approved revision. No endpoint,
 /// stored prompt, search context or uncropped still comes from the client.
-pub(super) async fn game(
+pub(super) async fn external(
     a: &App,
     camera: &str,
     id: &str,
@@ -359,7 +359,7 @@ pub(super) async fn game(
     if !valid() {
         return Err(CONFLICT);
     }
-    log("game.model_request", camera);
+    log("api.model_request", camera);
     let reply = complete(&p, prompt, Some(jpeg));
     tokio::pin!(reply);
     let result = loop {
@@ -373,9 +373,9 @@ pub(super) async fn game(
     }
     log(
         if result.is_ok() {
-            "game.model_complete"
+            "api.model_complete"
         } else {
-            "game.model_failed"
+            "api.model_failed"
         },
         camera,
     );

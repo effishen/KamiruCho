@@ -26,8 +26,8 @@ type Metrics = {
   memoryKiB: number | null;
   freeBytes: number | null;
   sessions: number;
-  games: number;
-  eyes: number;
+  apps: number;
+  appViews: number;
   cameras: number;
   sampledAt: number;
   streams: Sample[];
@@ -139,9 +139,10 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                 </b>
               </div>
             </div>
-            {data.games > 0 && (
+            {data.apps > 0 && (
               <p>
-                KuroKoro · {data.games} paired games · {data.eyes} active eyes
+                Kamiru API · {data.apps} paired apps · {data.appViews} active
+                views
               </p>
             )}
             <p>

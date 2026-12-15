@@ -70,7 +70,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
     Ok(json!({
         "version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),
         "cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,
-        "games":a.host.games().0,"recordings":recording.recording,
+        "apps":a.host.external_activity().0,"recordings":recording.recording,
         "continuous":recording.continuous,"confirmed":recording.confirmed,"overdue":recording.overdue,
         "plugins":recording.installed+additional,"jobs":recording.jobs+workers,
         "faults":recording.faults+failed+faults

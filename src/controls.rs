@@ -95,8 +95,8 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
                         id.clone(),
                         if l.owner == s.id {
                             "You"
-                        } else if l.owner.starts_with("game:") {
-                            "KuroKoro"
+                        } else if l.owner.starts_with("external:") {
+                            "External app"
                         } else {
                             "Other session"
                         },
@@ -424,14 +424,14 @@ pub async fn motion(
     Ok(Json(json!({})))
 }
 
-pub(crate) async fn game(
+pub(crate) async fn external(
     a: &Shared,
     s: &crate::Session,
     id: &str,
     action: &str,
     preset: String,
 ) -> Result<(), StatusCode> {
-    if !s.id.starts_with("game:")
+    if !s.id.starts_with("external:")
         || s.permissions(id).preset_ids.is_empty()
         || !matches!(action, "preset" | "renew" | "stop")
     {
@@ -482,7 +482,7 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             return Err(StatusCode::CONFLICT);
         }
         if matches!(action, "stop" | "override") {
-            if s.id.starts_with("game:") && lease.is_none() {
+            if s.id.starts_with("external:") && lease.is_none() {
                 return Ok(());
             }
             let target = lease.take().map(|l| l.camera).unwrap_or(c);

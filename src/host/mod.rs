@@ -4,7 +4,7 @@ pub mod automation;
 mod bundle;
 mod github;
 pub mod intelligence;
-pub mod kurokoro;
+pub mod kamiru_api;
 pub mod tapo;
 pub mod vision;
 mod worker;
@@ -123,7 +123,7 @@ pub struct Host {
     automation: automation::Engine,
     intelligence: intelligence::Engine,
     tapo: tapo::Engine,
-    kurokoro: kurokoro::Engine,
+    kamiru_api: kamiru_api::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
     pub(crate) operations: tokio::sync::Mutex<()>,
@@ -138,6 +138,9 @@ pub(crate) fn reorient(a: &App, camera: &Camera) -> Result<usize> {
     a.host.vision.forget(&camera.id);
     Ok(paused)
 }
+// A retired extension cannot grant access to the built-in API. Ignore it
+// during read-only upgrade checks and discard only its own state at boot.
+const RETIRED: &str = "effishen.kurokoro";
 fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
     let mut stmt = db
         .db
@@ -147,6 +150,9 @@ fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
     let mut result = vec![];
     for k in keys {
         let name = k?;
+        if name == key(RETIRED) {
+            continue;
+        }
         let item = Installed::load(db, &name).and_then(|installed| {
             installed.check_cameras(&cams)?;
             if installed.current.manifest.id == tapo::ID {
@@ -196,7 +202,18 @@ pub fn check(db: &store::Store) -> Result<()> {
 }
 impl Host {
     pub async fn boot(&self, db: &Mutex<store::Store>) -> Result<()> {
-        let list = load(&db.lock().unwrap(), Some(self))?;
+        let list = {
+            let db = db.lock().unwrap();
+            let items = load(&db, Some(self))?;
+            if db.db.execute(
+                "DELETE FROM vault WHERE k IN (?1,?2)",
+                [key(RETIRED), retained(RETIRED)],
+            )? > 0
+            {
+                log("extension.retired", RETIRED);
+            }
+            items
+        };
         for item in list {
             let id = item.current.manifest.id.clone();
             let job = if item.enabled {
@@ -213,8 +230,8 @@ impl Host {
         let _guard = self.operations.lock().await;
         self.slots.lock().unwrap().clear();
     }
-    pub fn games(&self) -> (usize, usize) {
-        self.kurokoro.counts()
+    pub fn external_activity(&self) -> (usize, usize) {
+        self.kamiru_api.counts()
     }
     pub fn activity(&self) -> (usize, usize, usize) {
         let slots = self.slots.lock().unwrap();
@@ -306,23 +323,10 @@ impl Grant {
         Ok(response)
     }
 }
-// Revoke affected eyes first, then warm a replacement worker while the
-// previous one can still serve other games. A failed probe must never stop
-// the reduced assignment from taking effect.
-async fn reassigned(item: &Installed) -> Result<Worker> {
-    if item.current.manifest.id == kurokoro::ID && !item.selection.cameras.is_empty() {
-        if let Ok(w) = Worker::start(item.current.clone(), item.selection.clone(), true).await {
-            return Ok(w);
-        }
-        log("extension.reassignment_retry", kurokoro::ID);
-    }
-    Worker::start(item.current.clone(), item.selection.clone(), false).await
-}
-
 pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), StatusCode> {
     let host = &a.host;
     let _guard = host.operations.lock().await;
-    kurokoro::forget_camera(a, id);
+    kamiru_api::forget_camera(a, id);
     let affected = host
         .slots
         .lock()
@@ -350,7 +354,11 @@ pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), Stat
             tx.commit().map_err(|_| ERROR)?;
         }
         let job = if restart {
-            Some(reassigned(&install).await.map_err(|_| ERROR)?)
+            Some(
+                Worker::start(install.current.clone(), install.selection.clone(), false)
+                    .await
+                    .map_err(|_| ERROR)?,
+            )
         } else {
             None
         };
@@ -575,9 +583,6 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             tx.commit().map_err(|_| ERROR)?;
         }
         host.slots.lock().unwrap().remove(id);
-        if id == kurokoro::ID {
-            host.kurokoro.scope(&a, &[]);
-        }
         if id == tapo::ID {
             host.tapo
                 .restore(&a.db.lock().unwrap(), &[])
@@ -702,16 +707,12 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         if !run {
             sel.cameras.clear()
         }
-        let process = if id == kurokoro::ID && revoke && run {
-            host.kurokoro.scope(&a, &sel.cameras);
-            reassigned(&item).await
-        } else {
-            Worker::start(item.current.clone(), sel, !revoke).await
-        }
-        .map_err(|_| {
-            log("extension.probe_failed", id);
-            UNAVAILABLE
-        })?;
+        let process = Worker::start(item.current.clone(), sel, !revoke)
+            .await
+            .map_err(|_| {
+                log("extension.probe_failed", id);
+                UNAVAILABLE
+            })?;
         run.then_some(process)
     } else {
         None
@@ -742,16 +743,6 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         tx.commit().map_err(|_| ERROR)?;
     }
     host.quarantined.lock().unwrap().remove(&key(id));
-    if id == kurokoro::ID {
-        host.kurokoro.scope(
-            &a,
-            if c.action == "save" {
-                &item.selection.cameras
-            } else {
-                &[]
-            },
-        );
-    }
     for camera in &item.selection.cameras {
         log("extension.assigned", &format!("{id} camera={camera}"))
     }
