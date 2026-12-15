@@ -7,6 +7,7 @@ mod discovery;
 mod exports;
 mod extensions;
 mod health;
+mod host;
 mod launcher;
 mod layout;
 mod media;
@@ -88,6 +89,7 @@ struct App {
     db: Mutex<store::Store>,
     streams: media::Streams,
     recording: recording::Manager,
+    host: host::Host,
     sessions: Mutex<HashMap<String, Session>>,
     controls: Controls,
     hash: String,
@@ -257,6 +259,9 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
             item["ptz"] = json!(grant.moves() && !cam.token.is_empty());
             item["presetOnly"] = json!(!grant.preset_ids.is_empty());
             item["listen"] = json!(grant.listen);
+            if user.admin() {
+                item["extensions"] = json!(a.host.overlays(&cam.id));
+            }
             Some(item)
         })
         .collect::<Vec<_>>();
@@ -436,6 +441,10 @@ async fn main() {
             }
             return;
         }
+        Some("--extension-api") => {
+            println!("{}", extensions::API);
+            return;
+        }
         Some("--version") => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             return;
@@ -489,6 +498,7 @@ async fn run() -> Result<()> {
     audit::start(&root)?;
     let app = Arc::new(App {
         started: Instant::now(),
+        host: Default::default(),
         recording: recording::Manager::load(&db, &root),
         state: root,
         previews: Default::default(),
@@ -508,6 +518,7 @@ async fn run() -> Result<()> {
         .route("/api/login",post(signin))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
+        .route("/api/extensions",get(host::status).post(host::edit).layer(DefaultBodyLimit::max(600000)))
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
         .route("/api/recordings",post(recording::library))
         .route("/api/recordings/{id}",get(recording::file))
@@ -552,6 +563,7 @@ async fn run() -> Result<()> {
         stopping.controls.stop(None).await;
     });
     launcher::status(&app)?;
+    app.host.boot(&app.db).await?;
     recording::boot(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));
     axum_server::bind_openssl(addr, config)
@@ -559,6 +571,7 @@ async fn run() -> Result<()> {
         .serve(router.into_make_service())
         .await?;
     app.controls.stop(None).await;
+    app.host.shutdown().await;
     app.recording.shutdown().await;
     launcher::remove(&app.state);
     log("shutdown.complete", "core");

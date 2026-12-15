@@ -1,39 +1,39 @@
 //! Read-only inventory. Inspect metadata without loading or executing extension code.
 use crate::{Result, err, log};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
-const API: u32 = 1;
+pub const API: u32 = 1;
 const LIMIT: u64 = 65536;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Manifest {
-    id: String,
-    publisher: String,
-    package_type: String,
-    version: String,
-    api_min: u32,
-    api_max: u32,
-    platforms: Vec<String>,
-    dependencies: Vec<String>,
-    capabilities: Vec<String>,
-    resources: Resources,
-    entry_point: String,
-    configuration: serde_json::Value,
-    gui: Vec<serde_json::Value>,
-    update_source: String,
+pub struct Manifest {
+    pub id: String,
+    pub publisher: String,
+    pub package_type: String,
+    pub version: String,
+    pub api_min: u32,
+    pub api_max: u32,
+    pub platforms: Vec<String>,
+    pub dependencies: Vec<String>,
+    pub capabilities: Vec<String>,
+    pub resources: Resources,
+    pub entry_point: String,
+    pub configuration: serde_json::Value,
+    pub gui: Vec<serde_json::Value>,
+    pub update_source: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Resources {
+pub struct Resources {
     #[serde(rename = "memoryMiB")]
-    memory_mib: u32,
-    cpu_percent: u32,
+    pub memory_mib: u32,
+    pub cpu_percent: u32,
 }
 
-fn token(value: &str) -> bool {
+pub fn token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value.as_bytes()[0].is_ascii_alphanumeric()
@@ -60,7 +60,7 @@ fn read(dir: &Path) -> Result<Manifest> {
         .iter()
         .all(|v| token(v))
         || !m.id.starts_with(&format!("{}.", m.publisher))
-        || m.package_type != "plugin"
+        || !matches!(m.package_type.as_str(), "plugin" | "driver")
         || m.api_min == 0
         || m.api_min > m.api_max
         || m.platforms.is_empty()
@@ -126,7 +126,7 @@ pub fn recording(data: &str) -> Result<String> {
     let m: Manifest = serde_json::from_str(data)?;
     if m.id != "effishen.recording"
         || m.publisher != "effishen"
-        || m.package_type != "plugin"
+        || !matches!(m.package_type.as_str(), "plugin" | "driver")
         || m.api_min == 0
         || !(m.api_min..=m.api_max).contains(&API)
         || !m

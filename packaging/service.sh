@@ -33,6 +33,12 @@ compatible_release(){
     verify_release "$dir" || { log "candidate failed integrity check";return 1; }
     if [[ -s "$dir/VERSION" ]];then
         [[ "$("$dir/kamirucho" --version)" == "$(<"$dir/VERSION")" ]] || return 1
+        local extensions
+        extensions=$(python3 -IB packaging/runtime.py extensions) || return 1
+        if [[ "$extensions" == required ]] && ! "$dir/kamirucho" --extension-api >/dev/null;then
+            log "candidate lacks the worker API, keep this release or remove the affected extensions first"
+            return 1
+        fi
         "$dir/kamirucho" --check-state || { log "defer this change until the reported compatibility issue is resolved"; return 1; }
     else
         python3 -IB packaging/runtime.py legacy || { log "rollback refused, earlier build cannot enforce current accounts, camera profiles or extensions";return 1; }

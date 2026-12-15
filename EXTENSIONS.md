@@ -1,0 +1,78 @@
+# Extension API 1
+
+Core runs a signed Python worker for each enabled extension. Core supplies the browser interface and validates requests. Keep all application logic in the worker. Use a separate source repository and version for each plugin or driver.
+
+## Package
+
+Place `kamirucho.json` and `worker.py` at the root. Use this shape with your own GitHub publisher, ID and repository.
+
+```json
+{
+  "id": "example.counter",
+  "publisher": "example",
+  "packageType": "plugin",
+  "version": "0.1.0",
+  "apiMin": 1,
+  "apiMax": 1,
+  "platforms": ["linux-x86_64", "linux-aarch64"],
+  "dependencies": ["Python 3"],
+  "capabilities": ["events.publish"],
+  "resources": {"memoryMiB": 96, "cpuPercent": 20},
+  "entryPoint": "worker.py",
+  "configuration": {
+    "enabled": {"type": "boolean", "default": true, "label": "Show count"}
+  },
+  "gui": [
+    {"view": "page", "label": "Counter"},
+    {"view": "action", "label": "Count cameras", "command": "count"}
+  ],
+  "updateSource": "https://github.com/example/KamiruCho-Plugin-Counter"
+}
+```
+
+Use lowercase identifiers prefixed by the publisher and a dot. Use semantic versions. Choose `plugin` or `driver` and declare only supported architectures. Core checks API and platform compatibility, does a worker handshake and displays declared dependencies. Package scripts cannot install dependencies.
+
+Configuration fields support a boolean, a bounded integer with `minimum` and `maximum`, or a string with an `enum` of allowed options. Each requires a valid `default`. Use a page label, a per-camera `camera` command, an `action` command or an `overlay` badge. The badge marks an assignment to a started extension. Each command needs a unique name. Core renders text and form fields. There is no extension JavaScript, HTML or direct browser session.
+
+## Worker
+
+Read and write one JSON object per line on standard input and output. Reply to every message with the same `api` and `ticket` and a boolean `ok`. Keep output below 256 KiB per reply. A failure or missing response within five seconds closes the process. A supervised worker retries with a delay of up to 32 seconds. Queue capacity is four. Changing camera grants replaces the worker and invalidates outstanding replies.
+
+```python
+import json
+import sys
+
+manifest = json.load(open("kamirucho.json", encoding="utf-8"))
+for line in sys.stdin:
+    request = json.loads(line)
+    reply = dict(api=1, ticket=request["ticket"], ok=True)
+    if request["op"] == "describe":
+        cameras = request["cameras"]
+        config = request["config"]
+        reply.update(id=manifest["id"], version=manifest["version"])
+    elif request["op"] == "action" and request["command"] == "count":
+        message = str(len(cameras)) if config["enabled"] else "Count hidden"
+        reply.update(message=message, event=True)
+    elif request["op"] != "ping":
+        reply["ok"] = False
+    print(json.dumps(reply), flush=True)
+```
+
+The initial `describe` also contains `grants`. A camera command supplies an assigned ID in `camera`. With `camera.status` Core includes `fresh` for recent media. With `events.publish` a command can set `event` to true and add its message to the last ten events for this instance. Use short, non-sensitive messages. Administrator controls accept up to 320 UTF-8 bytes. These grants provide no credentials, image bytes or movement. Recording has a separate restricted transport for media and storage.
+
+The worker sees the system library tree and a disposable package directory. It has no network, process creation, persistent storage, GPU or raw device access. Core uses Bubblewrap, a system call allowlist and a Linux process CPU clock. Address space can be 48–1536 MiB. Request 5–100 percent of one CPU. CPU limiting is sampled and allows short bursts. Review the publisher and code before granting any permissions.
+
+## Build and release
+
+Run the source check from the Core checkout. Add a separate `--module name.py` for each helper. Only explicitly listed sources enter the package.
+
+```sh
+python3 -IB packaging/extension.py "$SOURCE"
+python3 -IB packaging/extension.py "$SOURCE" --keys "$KEYS" --output "$OUTPUT"
+```
+
+Use offline Ed25519 and ML-DSA-65 signing keys named `publisher-ed25519.key` and `publisher-mldsa65.key`. Keep the keys outside source and restrict them to the publisher. Publish the fingerprint through an independent trusted channel. It is the SHA-256 of the two concatenated public SubjectPublicKeyInfo DER values in that order.
+
+The envelope contains base64 `payload`, `ed25519` and `mldsa65` and a `signer` object with both public keys in base64 DER under the same algorithm names. Both signatures cover the exact decoded payload bytes. The payload is a UTF-8 JSON map of plain filenames to source text. The signed envelope is limited to 512 KiB. Core checks the signatures and manifest before requesting trust or launching the worker.
+
+Release the package as `<repository-name>.kcp` under a tag of `v` followed by its version. Add the topic `kamirucho-plugin` or `kamirucho-driver`. Use the same keys, ID, type and repository for all updates. Source inventory with `./kamirucho.sh plugins` reads local manifests. Installation always uses a verified package. Check for changes in **Updates**. An administrator must confirm changes before applying them.

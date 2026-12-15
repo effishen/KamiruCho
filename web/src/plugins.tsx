@@ -27,6 +27,14 @@ import {
   type Rule,
 } from "./storage";
 import "./plugins.css";
+import {
+  Assignments,
+  Candidate,
+  Details,
+  Extension,
+  label,
+  useRegistry,
+} from "./extensions";
 
 type Bundle = {
   library?: boolean;
@@ -55,10 +63,11 @@ type Info = {
   serverClock: [number, number];
 };
 type Action = "save" | "install" | "rollback" | "remove" | "restart";
-type Page = "Installed" | "Discover" | "Add" | "Updates" | "Recordings";
+type Page =
+  "Installed" | "Discover" | "Add" | "Updates" | "Assignments" | "Recordings";
 const repo = "effishen/KamiruCho-Plugin-Recording";
 const official = "https://github.com/" + repo;
-const tabs: Page[] = ["Installed", "Discover", "Add", "Updates"];
+const tabs: Page[] = ["Installed", "Assignments", "Discover", "Add", "Updates"];
 
 export function Plugins({
   former,
@@ -75,6 +84,11 @@ export function Plugins({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [page, go] = useState<Page>(library ? "Recordings" : "Installed");
+  const registry = useRegistry(page !== "Recordings");
+  const [credential, authorize] = useState("");
+  useEffect(() => {
+    if (page === "Discover" || page === "Updates") registry.discover();
+  }, [page]);
   const [info, setInfo] = useState<Info>();
   const [draft, setDraft] = useState<Policy>();
   const [storage, setStorage] = useState<Storage>();
@@ -82,17 +96,27 @@ export function Plugins({
   const [url, setUrl] = useState("");
   const [checking, look] = useState(false);
   const [remote, result] = useState<{ pack: Bundle; raw: string }>();
-  async function github(source: string) {
+  async function github(source: string, secret?: string) {
     look(true);
     fail("");
     result(undefined);
+    registry.clear();
+    setPreview(undefined);
+    authorize("");
     try {
-      const r = await api("plugins", { action: "github", package: source });
-      if (source === "discover") setRepos(r.repositories);
-      else result(r);
+      {
+        const v = await api("extensions", {
+          action: "github",
+          source,
+          credential: secret || undefined,
+        });
+        if (source === "discover") setRepos(v.repositories);
+        else if (source === official) result(v);
+        else registry.select(v);
+      }
     } catch {
       fail(
-        "No verified package found. Check GitHub connectivity and the supported repository.",
+        "No compatible signed release found. Check the repository, access and connection.",
       );
     } finally {
       look(false);
@@ -140,11 +164,15 @@ export function Plugins({
     };
   }, [busy]);
   function tab(next: Page) {
+    registry.clear();
+    setPreview(undefined);
+    result(undefined);
+    authorize("");
     go(next);
     fail("");
     tell("");
   }
-  async function change(action: Action, extra: object = {}) {
+  async function change(action: Action, extra: object = {}, stay = false) {
     setBusy(true);
     fail("");
     tell("");
@@ -153,7 +181,8 @@ export function Plugins({
       received(v, true);
       if (!v.installed) setStorage(undefined);
       setPreview(undefined);
-      go("Installed");
+      if (!stay) go("Installed");
+      registry.focus("");
       tell(
         {
           save: "Settings saved",
@@ -173,14 +202,23 @@ export function Plugins({
   }
   async function upload(f?: File) {
     setPreview(undefined);
+    result(undefined);
+    registry.clear();
     if (!f) return;
     setBusy(true);
     fail("");
     try {
-      if (f.size > 262144) throw Error();
+      if (f.size > 524288) throw Error();
       const raw = await f.text();
-      const pack = await api("plugins", { action: "preview", package: raw });
-      setPreview({ pack, raw });
+      if (JSON.parse(raw).signer) {
+        registry.select({
+          pack: await api("extensions", { action: "preview", package: raw }),
+          raw,
+        });
+      } else {
+        const pack = await api("plugins", { action: "preview", package: raw });
+        setPreview({ pack, raw });
+      }
     } catch {
       fail(
         "Rejected. Select a compatible package with both trusted publisher signatures.",
@@ -235,6 +273,10 @@ export function Plugins({
   const update = (fields: Partial<Policy>) =>
     setDraft((d) => d && { ...d, ...fields });
   const installed = info?.installed;
+  const selected =
+    registry.items.find((v) => v.pack.manifest.id === registry.selected) ||
+    (!installed ? registry.items[0] : undefined);
+  const done = () => go("Installed");
   const count = Object.values(storage?.counts || {}).reduce(
     (sum, n) => sum + n,
     0,
@@ -242,7 +284,13 @@ export function Plugins({
   return (
     <dialog
       ref={ref}
-      className={"plugins " + (page === "Recordings" ? "wide" : "")}
+      className={
+        "plugins " +
+        (page === "Recordings" ||
+        (page === "Assignments" && registry.items.length >= 3)
+          ? "wide"
+          : "")
+      }
       aria-label="Plugins and recordings"
       onCancel={close}
     >
@@ -274,6 +322,13 @@ export function Plugins({
         ))}
       </nav>
       <div className="plugbody">
+        {registry.fault && <p role="alert">{registry.fault}</p>}
+        {registry.notice && (
+          <div className="trust extnotice" role="status">
+            <Check />
+            {registry.notice}
+          </div>
+        )}
         {error && <p role="alert">{error}</p>}
         {notice && (
           <div className="trust" role="status">
@@ -286,19 +341,82 @@ export function Plugins({
         {!info && !error && <p>Reading plugin status…</p>}
         {info && draft && (
           <>
-            {(page === "Installed" || page === "Recordings") && !installed && (
-              <div className="blank">
-                <Puzzle />
-                <h2>No plugins installed</h2>
-                <p>
-                  Discover a verified local package or add one from your
-                  computer.
-                </p>
-                <button className="primary" onClick={() => tab("Discover")}>
-                  Discover plugins
-                </button>
+            {page === "Assignments" && (
+              <Assignments
+                cams={cams}
+                registry={registry}
+                busy={busy}
+                recording={installed ? info.policy.cameras : undefined}
+                setRecording={(cameras) =>
+                  change(
+                    "save",
+                    {
+                      policy: {
+                        ...info.policy,
+                        cameras,
+                        enabled: info.policy.enabled && cameras.length > 0,
+                      },
+                    },
+                    true,
+                  )
+                }
+              />
+            )}
+            {page === "Installed" && registry.items.length > 0 && (
+              <div className="app-picker">
+                {installed && (
+                  <button
+                    className={!selected ? "active" : ""}
+                    onClick={() => {
+                      registry.clear();
+                      registry.focus("");
+                      tell("");
+                      fail("");
+                    }}
+                  >
+                    Recording
+                  </button>
+                )}
+                {registry.items.map((v) => (
+                  <button
+                    key={v.pack.manifest.id}
+                    title={v.pack.manifest.id}
+                    className={selected === v ? "active" : ""}
+                    onClick={() => {
+                      registry.clear();
+                      registry.focus(v.pack.manifest.id);
+                      tell("");
+                      fail("");
+                    }}
+                  >
+                    {label(v.pack)}
+                  </button>
+                ))}
               </div>
             )}
+            {page === "Installed" && selected && (
+              <Extension
+                key={selected.revision}
+                item={selected}
+                cams={cams}
+                registry={registry}
+                assign={() => tab("Assignments")}
+              />
+            )}
+            {((page === "Installed" && !selected) || page === "Recordings") &&
+              !installed && (
+                <div className="blank">
+                  <Puzzle />
+                  <h2>No plugins installed</h2>
+                  <p>
+                    Discover a verified local package or add one from your
+                    computer.
+                  </p>
+                  <button className="primary" onClick={() => tab("Discover")}>
+                    Discover plugins
+                  </button>
+                </div>
+              )}
             {page === "Discover" && (
               <>
                 <h2>Available on this server</h2>
@@ -306,13 +424,21 @@ export function Plugins({
                   Packages from the local updates folder are verified before
                   they appear here.
                 </p>
-                {!info.available.length && (
+                {!info.available.length && !registry.available.length && (
                   <p>
                     No compatible packages found. Use Add to select a signed
                     package.
                   </p>
                 )}
                 {info.available.map((p) => candidate(p))}
+                {registry.available.map((pack) => (
+                  <Candidate
+                    key={pack.digest}
+                    registry={registry}
+                    remote={{ pack }}
+                    done={done}
+                  />
+                ))}
                 <button disabled={checking} onClick={() => github("discover")}>
                   Search GitHub by topic
                 </button>
@@ -320,16 +446,12 @@ export function Plugins({
                 {repos?.map((r) => (
                   <div key={r} className="plugline">
                     <small>{r}</small>
-                    {r === repo ? (
-                      <button
-                        disabled={checking}
-                        onClick={() => github(official)}
-                      >
-                        Check package
-                      </button>
-                    ) : (
-                      <small>Unsupported publisher</small>
-                    )}
+                    <button
+                      disabled={checking}
+                      onClick={() => github("https://github.com/" + r)}
+                    >
+                      Check package
+                    </button>
                   </div>
                 ))}
               </>
@@ -348,7 +470,7 @@ export function Plugins({
                   onChange={(e) => upload(e.target.files?.[0])}
                 />
                 {preview && candidate(preview.pack, preview.raw)}
-                <p>Or check the supported public Recording repository.</p>
+                <p>Or check a GitHub repository for signed releases.</p>
                 <input
                   type="url"
                   aria-label="GitHub repository"
@@ -356,11 +478,32 @@ export function Plugins({
                   placeholder={official}
                   onChange={(e) => setUrl(e.target.value)}
                 />
+                <details className="source-auth">
+                  <summary>Private repository</summary>
+                  <label>
+                    Read-only GitHub token
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={credential}
+                      onChange={(e) => authorize(e.target.value)}
+                    />
+                  </label>
+                  <p>
+                    Limit access to this repository. Core uses the token for
+                    this check only.
+                  </p>
+                </details>
                 <button
                   disabled={
-                    checking || url.trim().replace(/\/$/, "") !== official
+                    checking ||
+                    !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(
+                      url.trim(),
+                    )
                   }
-                  onClick={() => github(official)}
+                  onClick={() =>
+                    github(url.trim().replace(/\/$/, ""), credential)
+                  }
                 >
                   Check GitHub package
                 </button>
@@ -368,6 +511,58 @@ export function Plugins({
             )}
             {page === "Updates" && (
               <>
+                {registry.items.map((v) => (
+                  <section
+                    className="plugbox extension"
+                    key={v.pack.manifest.id}
+                  >
+                    <h2>{label(v.pack)}</h2>
+                    <p>
+                      Installed {v.pack.manifest.version} · Review changes
+                      before applying an update.
+                    </p>
+                    <button
+                      disabled={checking}
+                      onClick={() => github(v.pack.manifest.updateSource)}
+                    >
+                      Check {label(v.pack)} for updates
+                    </button>
+                    {v.previous && (
+                      <details>
+                        <summary>Restore {v.previous.manifest.version}</summary>
+                        <Details pack={v.previous} older={v.pack} />
+                        <p>
+                          Restoring restarts this worker if active. Review its
+                          permissions first.
+                        </p>
+                        <button
+                          disabled={registry.busy}
+                          onClick={() =>
+                            registry.edit("rollback", v, {
+                              digest: v.previous?.digest,
+                            })
+                          }
+                        >
+                          Approve and restore
+                        </button>
+                      </details>
+                    )}
+                    {registry.available
+                      .filter(
+                        (pack) =>
+                          pack.manifest.id === v.pack.manifest.id &&
+                          pack.digest !== v.pack.digest,
+                      )
+                      .map((pack) => (
+                        <Candidate
+                          key={pack.digest}
+                          registry={registry}
+                          remote={{ pack }}
+                          done={done}
+                        />
+                      ))}
+                  </section>
+                ))}
                 <h2>Recording updates</h2>
                 {!installed ? (
                   <p>Install Recording first.</p>
@@ -401,7 +596,16 @@ export function Plugins({
                 )}
               </>
             )}
-            {checking && <p>Checking GitHub for public packages…</p>}
+            {checking && <p>Checking GitHub for signed packages…</p>}
+            {["Discover", "Add", "Updates"].includes(page) &&
+              registry.remote && (
+                <Candidate
+                  key={registry.remote.pack.digest}
+                  registry={registry}
+                  remote={registry.remote}
+                  done={done}
+                />
+              )}
             {["Discover", "Add", "Updates"].includes(page) &&
               remote &&
               (remote.pack.digest === installed?.digest ? (
@@ -409,7 +613,7 @@ export function Plugins({
               ) : (
                 candidate(remote.pack, remote.raw)
               ))}
-            {page === "Installed" && installed && (
+            {page === "Installed" && installed && !selected && (
               <>
                 <div className="plugtitle">
                   <div className="plugicon">

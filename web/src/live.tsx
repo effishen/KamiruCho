@@ -24,6 +24,7 @@ export type Cam = {
   firmware: string;
   ptz: boolean;
   presetOnly?: boolean;
+  extensions?: string[];
   removed?: boolean;
   capabilities?: {
     continuous: boolean;
@@ -386,6 +387,17 @@ export function Tile({
               </span>
               {select}
             </>
+          )}
+          {!!cam.extensions?.length && (
+            <span
+              className="worker-tag"
+              title={cam.extensions.join(", ")}
+              aria-label={"Assigned apps " + cam.extensions.join(", ")}
+            >
+              {cam.extensions.length === 1
+                ? cam.extensions[0]
+                : "+" + cam.extensions.length + " apps"}
+            </span>
           )}
           {writer && (
             <span

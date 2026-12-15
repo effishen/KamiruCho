@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-dev.10 · Development preview
+
+- Add a shared assignment table and administrator controls for signed plugins and drivers.
+- Add a versioned worker protocol, source validation tool, resource limits, isolated processes and recovery after a failure.
+- Verify local packages and GitHub release assets. Require explicit trust for new publishers. Preview permission changes and preserve the working version if startup checks fail.
+- Refuse incompatible service rollbacks. Isolate damaged worker state at startup.
+- Keep Recording 0.1.0-dev.3 and its existing library and storage grants.
+
 ## 0.1.0-dev.9 · Development preview
 
 - Add named per-account views, featured grids and up to 36 tiles or movable windows.

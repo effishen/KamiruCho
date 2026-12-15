@@ -1,0 +1,158 @@
+.plugins nav {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.plugins nav button {
+  flex: none;
+}
+.plugins .app-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 18px;
+}
+.app-picker button.active {
+  background: var(--hover);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.extension {
+  overflow-wrap: anywhere;
+}
+.extension .plugtitle > div:nth-child(2) {
+  min-width: 0;
+}
+.extension .plugicon {
+  flex: none;
+}
+.extension .end {
+  margin-left: auto;
+}
+.extension .plugactions {
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.extension .extassign {
+  height: auto;
+  min-height: 36px;
+  padding: 9px 13px;
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+}
+.extension summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font-weight: 600;
+}
+.extension details {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+.extinfo code {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  padding: 9px;
+  border-radius: 6px;
+  margin: 5px 0 10px;
+}
+.extension input:not([type]),
+.plugins .source-auth input {
+  width: 100%;
+  min-width: 0;
+}
+.plugins .matrix {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  margin: 18px 0;
+  isolation: isolate;
+}
+.plugins .matrix table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 14px;
+}
+.matrix td,
+.matrix th {
+  padding: 14px 12px;
+  text-align: center;
+  min-width: 96px;
+  max-width: 156px;
+}
+.matrix th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  min-width: 130px;
+}
+.matrix td,
+.matrix tbody th {
+  border-top: 1px solid var(--line);
+}
+.matrix thead th {
+  color: var(--muted);
+  font-size: 13px;
+}
+.matrix td input {
+  cursor: pointer;
+}
+.matrix tr:hover td {
+  background: var(--hover);
+}
+.plugins .source-auth summary {
+  padding: 12px 0;
+  cursor: pointer;
+}
+.plugbody > .extnotice {
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+}
+.plugins .plugline .end {
+  margin-left: auto;
+}
+.plugins .plugbody .extassign svg {
+  flex: none;
+}
+@media (max-width: 540px) {
+  .plugins nav {
+    padding-inline: 9px;
+    gap: 0;
+  }
+  .plugins nav button {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+  .extension .plugicon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+  .extension .plugtitle {
+    gap: 8px;
+  }
+  .extension .plugtitle h2 {
+    font-size: 18px;
+  }
+  .extension.plugbox {
+    padding: 12px;
+  }
+}
+.worker-tag {
+  display: inline-block;
+  white-space: nowrap;
+  max-width: 21%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  padding: 3px 6px;
+  color: #a2f8da;
+  background: #122b27d9;
+  border-radius: 6px;
+  pointer-events: auto;
+}

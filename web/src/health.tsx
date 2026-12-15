@@ -26,6 +26,7 @@ type Metrics = {
   cameras: number;
   sampledAt: number;
   streams: Sample[];
+  extensions: { installed: number; running: number; faults: number };
 };
 function duration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -133,6 +134,11 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                 </b>
               </div>
             </div>
+            <p>
+              Extension workers · {data.extensions.running} active of{" "}
+              {data.extensions.installed} installed · {data.extensions.faults}{" "}
+              faults
+            </p>
             <h3>Stream activity</h3>
             {cams.length === 0 && <p>No cameras registered</p>}
             {cams.map((cam, i) => {

@@ -58,6 +58,7 @@ pub async fn manage(
             }
             "remove" if edit.confirm == Some(true) => {
                 a.controls.clear(&id).await;
+                host::remove_camera(&a, &id).await?;
                 recording::device_changed(&a, &id, true).await?;
                 a.notify();
                 log("camera.removed", &id);

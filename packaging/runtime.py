@@ -20,6 +20,15 @@ def activity(root):
     print(f"[{int(time.time())}] activity", *(f"{k}={result[k]}" for k in fields))
 
 
+def extensions(root):
+    path = root / "core.sqlite"
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        if db.execute("SELECT 1 FROM vault WHERE k GLOB 'extension.*' LIMIT 1").fetchone():
+            print("required")
+
+
 def legacy(root):
     path = root / "core.sqlite"
     if not path.is_file():
@@ -29,12 +38,12 @@ def legacy(root):
             raise ValueError("new state")
         if db.execute("SELECT 1 FROM viewers WHERE grants LIKE '%preset_ids%' OR grants LIKE '%pan_until%' LIMIT 1").fetchone():
             raise ValueError("permission model")
-        if db.execute("SELECT 1 FROM vault WHERE k LIKE 'former.%' LIMIT 1").fetchone():
+        if db.execute("SELECT 1 FROM vault WHERE k LIKE 'former.%' OR k GLOB 'extension.*' LIMIT 1").fetchone():
             raise ValueError("history")
 
 
 if __name__ == "__main__":
     try:
-        {"activity": activity, "legacy": legacy}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
+        {"activity": activity, "legacy": legacy, "extensions": extensions}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
     except Exception:
         sys.exit(1)

@@ -102,12 +102,20 @@ These commands operate on the source checkout. Service builds are prepared separ
 
 Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
 
-## Plugins and recordings
+## Plugins and drivers
+
+Choose **Plugins → Discover** to list verified local packages or run a GitHub topic search. **Add** accepts a signed file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup. Review both signatures, the publisher, permissions, resource limits and dependencies before installation. Verify a new publisher's key fingerprint through a separate trusted channel.
+
+Run `./kamirucho.sh --prepare extensions` for the optional worker dependencies. An installation checks the worker without camera access. Use **Assignments** to select cameras and **Installed** to configure and enable the extension. **Stop** lasts until Core starts again. **Disable** survives a restart. **Updates** checks each repository on request. Review and approve changes before activation. Restoring a previous version keeps compatible settings. Removing an extension clears assignments. You can retain its settings for a future installation.
+
+See [Extension API 1](EXTENSIONS.md) for worker development, package limits and source validation. [Web licences](THIRD_PARTY.md) list the bundled client libraries.
+
+## Recording and playback
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 
 1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
-2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled publisher keys and checks API compatibility. This preview supports the Recording adapter only. Source checkouts in `plugins/` are never run directly.
+2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled Recording publisher keys and checks API compatibility. Source checkouts in `plugins/` and `drivers/` are never run directly.
 3. Select cameras in **Installed**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
 4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
 5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.

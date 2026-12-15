@@ -32,6 +32,7 @@ pub fn check() -> Result<()> {
     if !PasswordHash::new(&hash).is_ok_and(|h| h.algorithm.as_str() == "argon2id") {
         return err("admin");
     }
+    host::check(&db)?;
     recording::summary(&path)?;
     log("preflight.ok", env!("CARGO_PKG_VERSION"));
     Ok(())
@@ -59,6 +60,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
     drop(current);
     drop(sessions);
     let (installed, jobs, recording, bad) = a.recording.activity();
+    let (additional, workers, faults) = a.host.activity();
     let failed = stats
         .iter()
         .filter(|r| {
@@ -66,7 +68,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
         })
         .count();
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),"cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,"recordings":recording,"plugins":installed,"jobs":jobs,"faults":bad+failed}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),"cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,"recordings":recording,"plugins":installed+additional,"jobs":jobs+workers,"faults":bad+failed+faults}),
     )
 }
 

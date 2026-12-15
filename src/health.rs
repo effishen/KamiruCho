@@ -18,6 +18,7 @@ pub async fn report(State(app): State<Shared>, headers: HeaderMap) -> Reply {
         .collect::<std::collections::HashSet<_>>()
         .len();
     let data = app.streams.metrics(&cameras);
+    let (installed, workers, failed) = app.host.activity();
     let rss_kib = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|text| {
@@ -45,6 +46,7 @@ pub async fn report(State(app): State<Shared>, headers: HeaderMap) -> Reply {
         "version":env!("CARGO_PKG_VERSION"),"architecture":std::env::consts::ARCH,
         "uptime":app.started.elapsed().as_secs(),"sessions":users,"cameras":cameras.len(),
         "mode":if std::env::var_os("KAMIRU_SERVICE").is_some(){"systemd"}else{"manual"},
+        "extensions":{"installed":installed,"running":workers,"faults":failed},
         "memoryKiB":rss_kib,"freeBytes":disk,"streams":data,
         "sampledAt":time::OffsetDateTime::now_utc().unix_timestamp()
     })))
