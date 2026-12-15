@@ -287,6 +287,9 @@ export function Plugins({
       className={
         "plugins " +
         (page === "Recordings" ||
+        (page === "Installed" &&
+          selected?.pack.manifest.id === "effishen.vision" &&
+          selected?.worker?.online) ||
         (page === "Assignments" && registry.items.length >= 3)
           ? "wide"
           : "")

@@ -6,6 +6,7 @@ mod cameras;
 mod discovery;
 mod exports;
 mod extensions;
+mod frames;
 mod health;
 mod host;
 mod launcher;
@@ -88,6 +89,7 @@ struct App {
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
     streams: media::Streams,
+    frames: frames::Pool,
     recording: recording::Manager,
     host: host::Host,
     sessions: Mutex<HashMap<String, Session>>,
@@ -506,6 +508,7 @@ async fn run() -> Result<()> {
         camera_ops: Default::default(),
         db: Mutex::new(db),
         streams: Default::default(),
+        frames: Default::default(),
         controls: Default::default(),
         sessions: Default::default(),
         hash: admin(&conf)?,
@@ -518,6 +521,7 @@ async fn run() -> Result<()> {
         .route("/api/login",post(signin))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
+        .route("/api/vision",post(host::vision::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/extensions",get(host::status).post(host::edit).layer(DefaultBodyLimit::max(600000)))
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
         .route("/api/recordings",post(recording::library))
@@ -545,7 +549,7 @@ async fn run() -> Result<()> {
             if r.status().is_client_error() || r.status().is_server_error() {
                 r=r.status().into_response();
             }
-            for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
+            for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; media-src 'self' blob:; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
                 r.headers_mut().insert(k,axum::http::HeaderValue::from_static(v));
             }
             r
@@ -565,6 +569,7 @@ async fn run() -> Result<()> {
     launcher::status(&app)?;
     app.host.boot(&app.db).await?;
     recording::boot(&app);
+    host::vision::start(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));
     axum_server::bind_openssl(addr, config)
         .handle(handle)

@@ -78,7 +78,10 @@ impl Streams {
             .unwrap_or_default()
     }
     pub fn record(&self, c: &Camera) -> Feed {
-        let (rx, stats) = self.subscribe(c, 1);
+        self.feed(c, 1)
+    }
+    pub fn feed(&self, c: &Camera, profile: u8) -> Feed {
+        let (rx, stats) = self.subscribe(c, profile);
         Feed {
             _keep_alive: rx,
             frames: stats.recorder.subscribe(),

@@ -60,6 +60,24 @@ impl Process {
             "OMP_NUM_THREADS",
             "1",
         ]);
+        if pkg.official
+            && m.id == super::vision::ID
+            && m.capabilities.iter().any(|v| v == "models.local")
+        {
+            let triplet = format!("{}-linux-gnu", std::env::consts::ARCH);
+            let libs = format!("/usr/lib/{triplet}/blas:/usr/lib/{triplet}/lapack");
+            cmd.args(["--setenv", "LD_LIBRARY_PATH", &libs]);
+            if sel.config["detector"] == "Automatic"
+                && let Some(path) = std::env::var_os("KAMIRU_MODELS")
+                    .map(|root| PathBuf::from(root).join("yolox_nano.onnx"))
+                && path.symlink_metadata().is_ok_and(|v| v.is_file())
+            {
+                // CPU topology is needed by the runtime. No process tree.
+                cmd.args(["--ro-bind", "/proc/cpuinfo", "/proc/cpuinfo", "--ro-bind"])
+                    .arg(path)
+                    .arg("/models/yolox_nano.onnx");
+            }
+        }
         let mut child = cmd
             .args([
                 "--",

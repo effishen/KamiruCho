@@ -147,6 +147,14 @@ do
 done
 ```
 
+## Local analysis
+
+Use [Vision](https://github.com/effishen/KamiruCho-Plugin-Vision) to analyse assigned cameras. Run `./kamirucho.sh --prepare motion` for motion analysis, or `./kamirucho.sh --prepare vision` to include [YOLOX Nano](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0). Core and the plugin check the model digest. Service installations from before v0.1.0-dev.11 need a one-time launcher service removal and reinstallation for read access to the model. Stop recording first.
+
+Install the signed package, assign cameras and enable **Vision**. Drag over an area to search by location or use a reference image. Select a result to open its recording. Use **Reanalyse recordings** for footage recorded before Vision was active. Compare results from two cameras, save a review and sketch viewing directions in **Floor plan**.
+
+The index holds local observations and image features. Protect it like recordings. Detections, colour matches and tracks are approximate. Check the original clip. See [Vision instructions](https://github.com/effishen/KamiruCho-Plugin-Vision#investigate) for sampling, storage and model limits.
+
 ## License
 
 GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.

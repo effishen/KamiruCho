@@ -2,6 +2,7 @@
 //! credentials or user sessions. Each assignment change creates a new grant.
 mod bundle;
 mod github;
+pub mod vision;
 mod worker;
 use crate::*;
 use bundle::Bundle;
@@ -114,6 +115,7 @@ impl Slot {
 }
 #[derive(Default)]
 pub struct Host {
+    vision: vision::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
     operations: tokio::sync::Mutex<()>,
@@ -228,10 +230,13 @@ impl Host {
             revision: slot.revision.clone(),
             client: worker.client(),
             pkg: pkg.clone(),
+            selection: sel.clone(),
         })
     }
 }
+#[derive(Clone)]
 struct Grant {
+    selection: Selection,
     id: String,
     revision: String,
     client: Client,
@@ -485,6 +490,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             tx.commit().map_err(|_| ERROR)?;
         }
         host.slots.lock().unwrap().remove(id);
+        if id == vision::ID {
+            host.vision.clear(&a, keep).map_err(|_| ERROR)?;
+        }
         log("extension.removed", id);
         a.notify();
         return Ok(Json(json!({"installed":host.info()})));

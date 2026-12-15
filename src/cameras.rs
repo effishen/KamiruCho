@@ -19,6 +19,7 @@ pub async fn save(a: &Shared, c: &Camera) -> std::result::Result<(), StatusCode>
     });
     a.db.lock().unwrap().save(c).map_err(|_| ERROR)?;
     if changed {
+        a.frames.invalidate(&c.id);
         a.controls.clear(&c.id).await;
         recording::device_changed(a, &c.id, false).await?;
     }
@@ -57,6 +58,7 @@ pub async fn manage(
                 c = updated;
             }
             "remove" if edit.confirm == Some(true) => {
+                a.frames.invalidate(&id);
                 a.controls.clear(&id).await;
                 host::remove_camera(&a, &id).await?;
                 recording::device_changed(&a, &id, true).await?;

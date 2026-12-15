@@ -83,10 +83,10 @@ fn field(schema: &Value, value: &Value) -> bool {
 fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
-        _ => {
-            let _ = m;
-            false
+        "frames.sample" | "recordings.analyze" | "observations.write" | "models.local" => {
+            m.id == super::vision::ID
         }
+        _ => false,
     }
 }
 

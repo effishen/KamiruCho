@@ -328,3 +328,65 @@ pub async fn download(
     )
         .into_response())
 }
+
+/// Decode an immutable segment in the same isolated media environment used
+/// for exports. Sound, data tracks and the original metadata are excluded.
+pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8>>> {
+    let _permit = FILTERS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let mut cmd = sandbox();
+    cmd.args([
+        "/usr/bin/ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-protocol_whitelist",
+        "pipe",
+        "-threads",
+        "1",
+        "-i",
+        "pipe:0",
+        "-map",
+        "0:v:0",
+        "-an",
+        "-dn",
+        "-sn",
+        "-map_metadata",
+        "-1",
+        "-vf",
+        "fps=fps=1:start_time=0:round=near,scale=640:360",
+        "-threads",
+        "1",
+        "-frames:v",
+        &max_frames.clamp(1, 60).to_string(),
+        "-c:v",
+        "mjpeg",
+        "-q:v",
+        "4",
+        "-f",
+        "image2pipe",
+        "pipe:1",
+    ]);
+    let bytes = transform(cmd, vec![data], 12 * 1024 * 1024).await?;
+    let mut frames = Vec::new();
+    let mut start = 0;
+    for (i, pair) in bytes.windows(2).enumerate() {
+        if pair == [255, 217] {
+            let frame = &bytes[start..i + 2];
+            if !frame.starts_with(&[255, 216])
+                || frame.len() > 384 * 1024
+                || frames.len() >= max_frames
+            {
+                return Err(UNAVAILABLE);
+            }
+            frames.push(frame.to_vec());
+            start = i + 2;
+        }
+    }
+    if start != bytes.len() || frames.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    Ok(frames)
+}

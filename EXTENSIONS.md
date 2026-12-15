@@ -62,6 +62,12 @@ The initial `describe` also contains `grants`. A camera command supplies an assi
 
 The worker sees the system library tree and a disposable package directory. It has no network, process creation, persistent storage, GPU or raw device access. Core uses Bubblewrap, a system call allowlist and a Linux process CPU clock. Address space can be 48–1536 MiB. Request 5–100 percent of one CPU. CPU limiting is sampled and allows short bursts. Review the publisher and code before granting any permissions.
 
+## Visual observations
+
+Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `models.local` for the signed Vision worker. Other publishers cannot request this access. The worker can receive only assigned camera frames and administrator-selected references. Automatic mode can read a single model file and CPU topology. Core keeps no pixel data in the observation index.
+
+Messages for `frame` or `replay` include a logical camera ID, a UTC timestamp in milliseconds and a base64 JPEG. Replay has a separate job ID. Returned observations include a model version, change score, scene features and objects. Image coordinates use 0–1000 on each axis. A box is an array of left, top, right and bottom. An object may carry a short track ID within one camera sequence. A new sequence can start after a gap or restart. A detection and a reviewer decision are stored separately.
+
 ## Build and release
 
 Run the source check from the Core checkout. Add a separate `--module name.py` for each helper. Only explicitly listed sources enter the package.

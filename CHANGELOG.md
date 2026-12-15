@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.11 · Development preview
+
+- Share a bounded frame decoder across authorised consumers of each camera profile.
+- Add Vision setup through the launcher, local sample previews, observation search, tracks, named areas and optional recording reanalysis.
+- Add reference-image comparison, a floor plan and human review of cross-camera matches.
+- Reinstall the service through the launcher once to give it read access to the optional model directory.
+
 ## 0.1.0-dev.10 · Development preview
 
 - Add a shared assignment table and administrator controls for signed plugins and drivers.

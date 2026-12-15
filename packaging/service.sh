@@ -182,7 +182,12 @@ service_install(){
     prepare_service
     stage_release
     compatible_release "$candidate"
-    mkdir -p "$workspace/cache/service"
+    mkdir -p "$workspace/cache/service" "$KAMIRU_MODELS"
+    [[ ! -L "$KAMIRU_MODELS" && "$(realpath -e "$KAMIRU_MODELS")" == "$KAMIRU_MODELS" ]] || return 1
+    setfacl -m u:kamirucho:rx "$KAMIRU_MODELS"
+    for file in "$KAMIRU_MODELS"/*.onnx;do
+        if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
+    done
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
     setfacl -m u:kamirucho:rwx "$workspace/cache/service"
