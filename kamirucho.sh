@@ -98,9 +98,17 @@ build(){
     log "build complete"
 }
 restart_core(){
+    local before
+    before=$(python3 -IB packaging/runtime.py continuous) || before=unknown
     if managed;then service_privileges;activate restart;else
         if [[ -x "$bin" && -s "$runtime/source.version" && ! -f "$runtime/manual-release" ]];then "$bin" --check-state;fi
         stop;start start
+    fi
+    # A camera can be offline while Core is healthy. Keep the other writers
+    # running and report missing saves separately from activation failures.
+    if ! python3 -IB packaging/runtime.py confirm "$before";then
+        log "recording verification incomplete, check Plugins > Installed > Recording"
+        return 2
     fi
 }
 start(){

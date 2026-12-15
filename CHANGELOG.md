@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.20 · Development preview
+
+- After a launcher restart, confirm a newly completed clip from each camera set to continuous recording. A missing confirmation leaves Core and the other writers running.
+- See how long ago each active recorder saved a clip in **Plugins → Installed → Recording**. Check the camera and storage if no clip finishes for a minute.
+
 ## 0.1.0-dev.19 · Development preview
 
 - Use **Manage camera → Check local connection** to verify identity, video, audio, position feedback and clock offset on the local network. Report firmware changes without interrupting a recording.

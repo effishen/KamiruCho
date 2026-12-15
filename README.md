@@ -105,6 +105,9 @@ Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registr
 
 When Core is already running, start `./kamirucho.sh` in an interactive terminal and choose U to check for updates or R to restart. Press Enter to leave it running. When stopped, the launcher starts Core without checking GitHub.
 
+Restarting briefly interrupts viewing and recording. After Core is ready, the launcher waits up to one minute for a new completed clip from each camera set to continuous recording. Scheduled and event recordings can be idle. If this check fails, the launcher returns exit code 2 and leaves Core running. Inspect **Plugins → Installed → Recording** before restarting again.
+
+- In `./kamirucho.sh status`, **continuous** counts continuous assignments. **confirmed** counts those whose current writer has saved a clip within the last minute. **overdue** counts all active recording jobs without a completed clip for at least a minute.
 - `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. On the official remote, the matching source release must have valid Ed25519 and ML-DSA-65 signatures and match the fetched commit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
 - `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
@@ -150,6 +153,8 @@ The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namesp
 5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
 
 For seven days of local retention, select **Expire locally**, enter **168** hours and choose **Apply changes** if already recording. Check individual camera limits and quotas. Pinned clips and incident holds can extend storage use. **Keep locally** disables automatic deletion even if a number is saved.
+
+Under **Camera recording**, each active camera shows when the recorder last saved a clip. A reconnect needs a new save to confirm recovery. If you see **Check clips**, review the camera connection, storage space and recent playback. The save check uses the recorder’s acknowledgement. It does not decode the file or check an archive copy.
 
 The daily and weekly estimates use the size and duration of completed clips from the selected cameras. They assume continuous recording. Free days assume no expiry and exclude reserved space. Allow extra space for changes in scene activity, light and audio.
 

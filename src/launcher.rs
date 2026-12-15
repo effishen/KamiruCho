@@ -59,7 +59,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
     let active = current.len();
     drop(current);
     drop(sessions);
-    let (installed, jobs, recording, bad) = a.recording.activity();
+    let recording = a.recording.activity();
     let (additional, workers, faults) = a.host.activity();
     let failed = stats
         .iter()
@@ -67,9 +67,14 @@ pub fn snapshot(a: &App) -> Result<Value> {
             r["viewers"] != 0 && (r["fault"] == 1 || r["ageMs"].as_u64().is_some_and(|n| n > 4000))
         })
         .count();
-    Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),"cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,"games":a.host.games().0,"recordings":recording,"plugins":installed+additional,"jobs":jobs+workers,"faults":bad+failed+faults}),
-    )
+    Ok(json!({
+        "version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),
+        "cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,
+        "games":a.host.games().0,"recordings":recording.recording,
+        "continuous":recording.continuous,"confirmed":recording.confirmed,"overdue":recording.overdue,
+        "plugins":recording.installed+additional,"jobs":recording.jobs+workers,
+        "faults":recording.faults+failed+faults
+    }))
 }
 
 // No camera addresses, names or tokens cross the workspace socket.

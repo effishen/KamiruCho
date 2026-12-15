@@ -53,12 +53,39 @@ type Policy = {
   rolling: boolean;
   rules: Record<string, Rule>;
 };
+type ClipSave = {
+  lastSavedSeconds: number | null;
+  awaiting: boolean;
+  overdue: boolean;
+};
+
+function ClipProgress({ save }: { save?: ClipSave }) {
+  if (!save) return null;
+  const seconds = save.lastSavedSeconds;
+  const age =
+    seconds === null
+      ? ""
+      : seconds < 60
+        ? seconds + " s"
+        : Math.floor(seconds / 60) + " min";
+  return (
+    <small className={"clip-progress" + (save.overdue ? " overdue" : "")}>
+      {age && "Last clip saved " + age + " ago. "}
+      {save.overdue
+        ? "No new clip for at least a minute. Check the camera and storage."
+        : save.awaiting &&
+          (age ? "Waiting for a new clip." : "Waiting for the first clip.")}
+    </small>
+  );
+}
+
 type Info = {
   installed: Bundle | null;
   previous: Bundle | null;
   available: Bundle[];
   policy: Policy;
   streams: Record<string, string>;
+  saves?: Record<string, ClipSave>;
   destination: boolean;
   archive: ArchiveInfo;
   fault: string;
@@ -709,6 +736,7 @@ export function Plugins({
                           {info.streams[c.id] || "Off"}
                         </small>
                       </label>
+                      <ClipProgress save={info.saves?.[c.id]} />
                       {installed.library && draft.cameras.includes(c.id) && (
                         <CameraRule
                           cam={c}

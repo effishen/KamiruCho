@@ -1,5 +1,6 @@
 //! Core owns assignments, supervision and the authenticated media boundary.
 //! The signed extension owns recording, indexing and retention.
+mod progress;
 use crate::{package::Package, *};
 use std::{collections::BTreeMap, path::Path as FsPath};
 use tokio::{
@@ -44,6 +45,7 @@ struct Saved {
 struct Task {
     stop: watch::Sender<bool>,
     done: tokio::task::JoinHandle<()>,
+    progress: progress::Tracker,
 }
 #[derive(Default)]
 struct StateData {
@@ -88,26 +90,6 @@ impl Manager {
         )
         .await
     }
-    pub fn activity(&self) -> (usize, usize, usize, usize) {
-        let s = self.state.lock().unwrap();
-        let recording = s
-            .status
-            .values()
-            .filter(|v| v.as_str() == "Recording")
-            .count();
-        let bad = s
-            .status
-            .values()
-            .filter(|v| v.as_str() == "Retrying")
-            .count()
-            + usize::from(!s.fault.is_empty());
-        (
-            usize::from(s.current.is_some()),
-            s.jobs.len(),
-            recording,
-            bad,
-        )
-    }
     pub fn load(db: &store::Store, root: &FsPath) -> Self {
         let saved = serde_json::from_str::<Saved>(&db.layout(KEY)).unwrap_or_default();
         let expected = saved.current.is_some();
@@ -145,6 +127,11 @@ impl Manager {
     }
     fn report(&self, cam: &str, status: &str) {
         let mut s = self.state.lock().unwrap();
+        if status == "Connecting"
+            && let Some(job) = s.jobs.get_mut(cam)
+        {
+            job.progress.reconnecting();
+        }
         if s.status.get(cam).is_none_or(|old| old != status) {
             log("recording.state", &format!("{cam} state={status}"));
             s.status.insert(cam.to_string(), status.to_string());
@@ -242,6 +229,9 @@ async fn scheduler(a: std::sync::Weak<App>) {
             }
             s.triggered.retain(|_, expiry| *expiry > Instant::now());
             s.jobs.retain(|_, t| !t.done.is_finished());
+            for (id, job) in &mut s.jobs {
+                job.progress.check(id);
+            }
             let ids = desired(&s.policy, &s.triggered);
             if s.jobs.len() == ids.len() && ids.iter().all(|id| s.jobs.contains_key(id)) {
                 continue;
@@ -309,7 +299,14 @@ fn start(a: &Shared) {
         let (stop, rx) = watch::channel(false);
         let id = c.id.clone();
         let done = tokio::spawn(supervise(a.clone(), pkg.clone(), c, s.policy.audio, rx));
-        s.jobs.insert(id, Task { stop, done });
+        s.jobs.insert(
+            id,
+            Task {
+                stop,
+                done,
+                progress: progress::Tracker::new(),
+            },
+        );
     }
 }
 /// Rotate only this writer. Existing files retain their original display matrix.
@@ -536,7 +533,7 @@ async fn capture(
                 match data["event"].as_str(){
                     Some("writing")=>{writing=true;a.recording.report(&c.id,"Recording");},
                     Some("audio_unavailable")=>log("recording.video_only",&c.id),
-                    Some("committed")=>log("recording.saved",&c.id),
+                    Some("committed")=>a.recording.committed(&c.id),
                     Some("recovered")=>log("recording.recovered",&c.id),
                     Some("incomplete")=>log("recording.incomplete",&c.id),
                     _=>{let code=data["reason"].as_str().unwrap_or("unknown");
@@ -588,9 +585,10 @@ fn snapshot(m: &Manager) -> Json<Value> {
         .map(Package::info)
         .collect::<Vec<_>>();
     let s = m.state.lock().unwrap();
+    let progress = s.progress();
     Json(
         json!({"installed":s.current.as_ref().map(Package::info),"previous":s.previous.as_ref().map(Package::info),
-    "policy":s.policy,"serverClock":schedule::local(),"streams":s.status,"fault":s.fault,"available":candidates,
+    "policy":s.policy,"serverClock":schedule::local(),"streams":s.streams(&progress),"saves":progress,"fault":s.fault,"available":candidates,
     "destination":m.archive.current().is_some(), "archive":m.archive.info()}),
     )
 }

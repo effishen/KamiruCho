@@ -8,7 +8,7 @@ import sys
 import time
 
 
-def activity(root):
+def read_status(root):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
         sock.connect(str(root / "launcher.sock"))
@@ -17,9 +17,62 @@ def activity(root):
     fields = ["uptime", "users", "sessions", "cameras", "subscriptions", "recordings", "plugins", "jobs", "faults"]
     if "games" in result:
         fields.insert(5, "games")
+    counters = ["continuous", "confirmed", "overdue"]
+    if any(k in result for k in counters):
+        fields.extend(counters)
     if any(type(result.get(k)) is not int or result[k] < 0 for k in fields):
         raise ValueError("invalid status")
+    if "confirmed" in result and result["confirmed"] > min(result["continuous"], result["recordings"]):
+        raise ValueError("invalid confirmations")
+    return result, fields
+
+
+def activity(root):
+    result, fields = read_status(root)
     print(f"[{int(time.time())}] activity", *(f"{k}={result[k]}" for k in fields))
+
+
+def continuous(root):
+    result, _ = read_status(root)
+    print(result.get("continuous", "unknown"))
+
+
+def confirm(root):
+    """Wait for worker commits, independently of HTTP readiness."""
+    before = None if sys.argv[2] == "unknown" else int(sys.argv[2])
+    deadline = time.monotonic() + 60
+    last = None
+
+    def report(message):
+        print(f"[{int(time.time())}] {message}", flush=True)
+
+    while True:
+        result, _ = read_status(root)
+        expected = result.get("continuous")
+        if expected is None:
+            if before or result["recordings"]:
+                report("this release cannot confirm completed clips")
+                sys.exit(2)
+            return
+        if before is None:
+            before = expected
+        if expected != before:
+            report(f"continuous recording count changed before={before} now={expected}")
+            sys.exit(2)
+        if not expected:
+            return
+        saved = result["confirmed"]
+        if saved == expected:
+            report(f"new clips saved on all continuous cameras confirmed={saved}")
+            return
+        if saved != last:
+            report(f"waiting for completed clips confirmed={saved} continuous={expected}")
+            last = saved
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            report(f"recording check timed out confirmed={saved} continuous={expected}")
+            sys.exit(2)
+        time.sleep(min(1, remaining))
 
 
 def extensions(root):
@@ -70,6 +123,10 @@ def legacy(root):
 
 if __name__ == "__main__":
     try:
-        {"activity": activity, "legacy": legacy, "extensions": extensions, "camera": camera, "windows": windows}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
+        commands = {
+            "activity": activity, "continuous": continuous, "confirm": confirm,
+            "legacy": legacy, "extensions": extensions, "camera": camera, "windows": windows,
+        }
+        commands[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
     except Exception:
         sys.exit(1)

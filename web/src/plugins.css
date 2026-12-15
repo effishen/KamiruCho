@@ -376,6 +376,18 @@
 .cam-config + .plugline {
   border-top: 1px solid var(--line);
 }
+.clip-progress {
+  display: block;
+  margin: 0 0 5px 27px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.clip-progress.overdue {
+  color: inherit;
+  border-left: 3px solid #dc8220;
+  padding-left: 8px;
+  font-weight: 600;
+}
 .cam-rule {
   font-size: 13px;
   padding: 8px 0;
