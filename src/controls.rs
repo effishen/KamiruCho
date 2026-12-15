@@ -1,5 +1,5 @@
 //! A slow or unreachable head must not delay the stop timer on any other camera.
-use crate::{BAD, Camera, DENIED, ERROR, Reply, Shared, log, lookup, onvif, session};
+use crate::{BAD, Camera, ERROR, Reply, Shared, log, lookup, onvif, session};
 use axum::{
     Json,
     extract::{Path, State},
@@ -22,12 +22,29 @@ struct Lease {
 }
 type Head = Arc<AsyncMutex<Option<Lease>>>;
 #[derive(Default)]
-pub struct Controls(Mutex<HashMap<String, Head>>);
+pub struct Controls(
+    Mutex<HashMap<String, Head>>,
+    Mutex<HashMap<(String, String), Instant>>,
+);
 impl Controls {
     fn head(&self, id: &str) -> Head {
         self.0.lock().unwrap().entry(id.into()).or_default().clone()
     }
+    fn interrupt(&self, id: &str, owner: &str) {
+        let mut stops = self.1.lock().unwrap();
+        stops.retain(|_, t| t.elapsed() < Duration::from_secs(1));
+        stops.insert((id.into(), owner.into()), Instant::now());
+    }
+    fn cancelled(&self, id: &str, owner: &str, at: Instant) -> bool {
+        let stops = self.1.lock().unwrap();
+        [owner, ""].iter().any(|who| {
+            stops
+                .get(&(id.into(), who.to_string()))
+                .is_some_and(|stop| *stop >= at)
+        })
+    }
     pub async fn clear(&self, id: &str) {
+        self.interrupt(id, "");
         let head = self.head(id);
         let mut lease = head.lock().await;
         if let Some(active) = lease.take() {
@@ -187,6 +204,7 @@ pub async fn group(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Group>
                 Err(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => "Denied",
                 Err(StatusCode::NOT_FOUND) => "Removed",
                 Err(StatusCode::BAD_GATEWAY) => "Unconfirmed",
+                Err(StatusCode::REQUEST_TIMEOUT) => "Expired",
                 Err(_) => "Unsupported",
             },
         );
@@ -242,6 +260,10 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
     if c.token.is_empty() {
         return Err(BAD);
     }
+    if matches!(action, "stop" | "override") {
+        a.controls
+            .interrupt(id, if action == "override" { "" } else { &s.id });
+    }
     let head = a.controls.head(id);
     let (a, s, id) = (a.clone(), s.clone(), id.to_string());
     // The worker owns the stop deadline even if its HTTP request goes away.
@@ -271,13 +293,15 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             return Ok(());
         }
         let active = || {
-            s.alive.load(Ordering::Acquire)
+            !a.controls.cancelled(&id, &s.id, issued)
+                && s.alive.load(Ordering::Acquire)
                 && s.until > Instant::now()
                 && grant.moves()
                 && issued.elapsed() < Duration::from_millis(500)
         };
         if !active() {
-            return Err(DENIED);
+            log("ptz.request_expired", &id);
+            return Err(StatusCode::REQUEST_TIMEOUT);
         }
         if action == "renew" {
             let l = lease.as_mut().ok_or(StatusCode::CONFLICT)?;
@@ -314,13 +338,19 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             }
             _ => return Err(BAD),
         };
-        if lease.is_none() {
-            onvif::verify(&c)
+        // A previous stream does not establish the identity of a new PTZ connection.
+        if lease.is_none() || lease.as_ref().is_some_and(|l| l.direction == "override") {
+            tokio::time::timeout(Duration::from_millis(450), onvif::verify(&c))
                 .await
+                .map_err(|_| {
+                    log("ptz.deferred", &id);
+                    StatusCode::REQUEST_TIMEOUT
+                })?
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
         }
         if !active() || lookup(&a, &id)?.login != c.login {
-            return Err(DENIED);
+            log("ptz.request_expired", &id);
+            return Err(StatusCode::REQUEST_TIMEOUT);
         }
         let idle = lease.is_none();
         if let Some(l) = lease.as_ref()
@@ -330,7 +360,8 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             return Err(StatusCode::BAD_GATEWAY);
         }
         if !active() {
-            return Err(DENIED);
+            log("ptz.request_expired", &id);
+            return Err(StatusCode::REQUEST_TIMEOUT);
         }
         *lease = Some(Lease {
             owner: s.id.clone(),

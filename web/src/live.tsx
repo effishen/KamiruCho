@@ -50,13 +50,15 @@ export async function api(path: string, body?: unknown) {
     location.reload();
   if (!r.ok)
     throw new Error(
-      r.status === 409
-        ? "Device identity or control conflict"
-        : r.status === 429
-          ? "Too many attempts. Wait one minute."
-          : r.status === 401
-            ? "Sign in failed"
-            : "Check the connection and credentials",
+      r.status === 408
+        ? "Movement expired. Try again."
+        : r.status === 409
+          ? "Device identity or control conflict"
+          : r.status === 429
+            ? "Too many attempts. Wait one minute."
+            : r.status === 401
+              ? "Sign in failed"
+              : "Check the connection and credentials",
     );
   return r.json();
 }
