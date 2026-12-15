@@ -25,6 +25,8 @@ pub enum Fault {
     Certificate,
     Network,
     Account,
+    Challenge,
+    NewProtocol,
     Protocol,
     Rejected,
 }
@@ -65,6 +67,7 @@ async fn post(
     path: &str,
     bytes: Vec<u8>,
     auth: Option<(u64, String)>,
+    discovery: bool,
 ) -> Wire<Value> {
     let ip = c.login.ip;
     let (mut socket, hash) = tls(ip).await.map_err(|_| Fault::Network)?;
@@ -99,10 +102,51 @@ async fn post(
         .map_err(|_| Fault::Protocol)?;
     driver.abort();
     let data: Value = serde_json::from_slice(&buf).map_err(|_| Fault::Protocol)?;
+    if discovery {
+        return Ok(data);
+    }
+    if data["error_code"] == -40211 {
+        return Err(Fault::NewProtocol);
+    }
     if !status.is_success() && data.pointer("/result/data/device_confirm").is_none() {
         return Err(Fault::Account);
     }
     Ok(data)
+}
+
+/// Some devices count discovery towards their lockout. Do this only on
+/// explicit request, after pinning, with no user name, proof or fallback.
+pub async fn discover(c: &Camera, pin: &str) -> Wire<Mode> {
+    let data = post(
+        c,
+        pin,
+        "/",
+        br#"{"method":"login","params":{"sub_method":"discover"}}"#.to_vec(),
+        None,
+        true,
+    )
+    .await?;
+    let info = &data["result"]["data"];
+    let methods = info["encrypt_type"].as_array();
+    let pake = data["result"]["tpap"]["pake"].as_array();
+    let counter = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse::<u64>().ok());
+    let paused = info.get("sec_left").is_some_and(|v| counter(v) != Some(0))
+        || info
+            .get("attempts_left")
+            .is_some_and(|v| counter(v).unwrap_or_default() == 0);
+    Ok(if paused {
+        Mode::Paused
+    } else if pake.is_some_and(|v| v.iter().any(|n| n == 2 || n == "2")) {
+        Mode::Tpap
+    } else if data["error_code"] == -40413
+        && methods.is_some_and(|v| v.iter().any(|n| n == "3" || n == 3))
+    {
+        Mode::Type3
+    } else if data["error_code"] == -40211 || methods.is_some_and(|v| !v.is_empty()) {
+        Mode::Unsupported
+    } else {
+        Mode::Unknown
+    })
 }
 
 fn hash(parts: &[&str]) -> String {
@@ -123,22 +167,22 @@ impl Channel {
         rand_bytes(&mut random).map_err(|_| Fault::Network)?;
         let local: String = random.iter().map(|b| format!("{b:02X}")).collect();
         let mut login = json!({"method":"login","params":{"cnonce":local,"encrypt_type":"3","username":c.login.user}});
-        let challenge = post(c, pin, "/", login.to_string().into_bytes(), None).await?;
+        let challenge = post(c, pin, "/", login.to_string().into_bytes(), None, false).await?;
         let device = &challenge["result"]["data"];
         let remote = device["nonce"]
             .as_str()
             .filter(|n| (8..=64).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or(Fault::Account)?;
-        let confirm = device["device_confirm"].as_str().ok_or(Fault::Account)?;
+            .ok_or(Fault::Challenge)?;
+        let confirm = device["device_confirm"].as_str().ok_or(Fault::Challenge)?;
         let secret = hash(&[&c.login.secret]);
         let proof = hash(&[&local, &secret, remote]);
         let expected = format!("{proof}{remote}{local}");
         if confirm.len() != expected.len() || !memcmp::eq(confirm.as_bytes(), expected.as_bytes()) {
-            return Err(Fault::Account);
+            return Err(Fault::Challenge);
         }
         let reply = hash(&[&secret, &local, remote]);
         login["params"]["digest_passwd"] = json!(format!("{reply}{local}{remote}"));
-        let response = post(c, pin, "/", login.to_string().into_bytes(), None).await?;
+        let response = post(c, pin, "/", login.to_string().into_bytes(), None, false).await?;
         if response["error_code"] != 0 {
             return Err(Fault::Account);
         }
@@ -182,7 +226,7 @@ impl Channel {
         let tag = hash(&[&self.tag, &body, &self.seq.to_string()]);
         let headers = (self.seq, tag);
         self.seq += 1;
-        let out = post(c, pin, &self.path, body.into_bytes(), Some(headers)).await?;
+        let out = post(c, pin, &self.path, body.into_bytes(), Some(headers), false).await?;
         if out["error_code"] != 0 {
             return Err(Fault::Rejected);
         }

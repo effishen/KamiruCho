@@ -42,6 +42,8 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 - Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Go to preset** shows only positions you may use. Select one to move. Tap outside to stop.
 - To save a direction, let the camera stop. As an administrator open **Pan and tilt → Movement options → Save current position**, enter a name and select **Save**. Select a preset and press **Go** to return. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
+- Keep movement options open after a preset move to see how the reported position compares with the saved direction. This requires unrestricted movement access and position feedback. Core never sends an automatic correction.
+- Under **Manage camera**, select **Check local connection** to verify the registered device and sample live video and audio. The result includes clock offset and position feedback when available. Use **Refresh capabilities** after a firmware change. Check internet restrictions separately at your router.
 - Under **Manage Kamirus → Edit → Orientation**, select **Rotate 180°** for an upside-down installation, **Mirror left and right**, **Flip top and bottom** or **Normal**. Choose **Apply orientation**. This affects live view, snapshots, movement directions, analysis and future recordings. Existing recordings stay unchanged. Review zones and re-enable paused visual rules after a change.
 - Install Recording 0.1.0-dev.5 or later for oriented capture. Changing orientation closes just that camera's current segment. There can be a short gap until the next usable video key frame. Use a player that supports MP4 display matrices.
 - Under **Image settings**, read the camera's supported controls. Applying an adjustment here changes the physical camera. Check the confirmation before leaving.
@@ -125,7 +127,9 @@ See [Extension API 1](EXTENSIONS.md) for worker development, package limits and 
 
 Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Plugins**, assign cameras and enable it. Choose **Check streams** for the detected codec, PCMA audio and an approximate daily storage figure. The driver samples existing profiles without recording.
 
-Local device settings are optional. Review the certificate on a trusted network before connecting. Compatible devices can report the status light, infrared mode, tracking and privacy status. Changes require an additional setting and confirmation. Some camera accounts support standard streaming only. Use the camera's local **Camera Account**. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
+Local device settings are optional. Review the certificate on a trusted network and choose **Check compatibility**. This requests the settings protocol without a Tapo sign-in. Use **Read camera settings** if offered. Some local Camera Accounts support standard streaming only. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
+
+Compatible devices can report the status light, infrared mode, tracking and privacy status. Changes require privacy mode to be off, permission to edit and confirmation. Tapo driver 0.1.0-dev.2 adds weekly estimates to **Check streams**.
 
 ## Video quality
 
@@ -144,6 +148,10 @@ The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namesp
 3. Select cameras in **Installed**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
 4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
 5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
+
+For seven days of local retention, select **Expire locally**, enter **168** hours and choose **Apply changes** if already recording. Check individual camera limits and quotas. Pinned clips and incident holds can extend storage use. **Keep locally** disables automatic deletion even if a number is saved.
+
+The daily and weekly estimates use the size and duration of completed clips from the selected cameras. They assume continuous recording. Free days assume no expiry and exclude reserved space. Allow extra space for changes in scene activity, light and audio.
 
 Run `./kamirucho.sh plugins` for the local source inventory and verified installed version. The running service uses the installed signed copy. It grants the worker access to the recording buffer in `media/recordings/` and passes assigned streams through a local pipe. Workers have no network access or camera credentials.
 

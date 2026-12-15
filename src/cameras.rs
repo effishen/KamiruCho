@@ -103,3 +103,91 @@ pub async fn source(
     }
     Ok(Json(json!({"fault":a.streams.state(&id,profile)})))
 }
+
+/// A new local identity check and a short sample of each profile. Leave
+/// registration, saved credentials, motor position and recordings alone.
+pub async fn local(State(a): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Reply {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let s = session(&a, &h)?;
+    s.require_admin()?;
+    let _slot = SLOTS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let c = lookup(&a, &id)?;
+    let check = || {
+        if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() {
+            return Err(DENIED);
+        }
+        let now = lookup(&a, &id)?;
+        if now.identity != c.identity
+            || now.login != c.login
+            || now.urls != c.urls
+            || now.firmware != c.firmware
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(())
+    };
+    log("credential.use", &format!("{id} purpose=local_check"));
+    let result = tokio::time::timeout(Duration::from_secs(14), async {
+        let firmware_matches = match onvif::verify_firmware(&c).await {
+            Ok(matches) => matches,
+            Err(reason) => {
+                check()?;
+                let state = match reason {
+                    onvif::Verification::Credentials => "account",
+                    onvif::Verification::Identity => "identity",
+                    onvif::Verification::Unavailable => "offline",
+                };
+                log("camera.local.failed", &format!("{id} reason={state}"));
+                return Ok(Json(json!({"status":state})));
+            }
+        };
+        check()?;
+        let mut samples = a.streams.sample(&c);
+        let streams = async {
+            let mut tick = 0;
+            loop {
+                tick += 1;
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                check()?;
+                let report = samples
+                    .iter_mut()
+                    .map(media::Sample::report)
+                    .collect::<Vec<_>>();
+                if tick >= 32 || (tick >= 8 && report.iter().all(|v| v["fresh"] == true)) {
+                    return Ok::<_, StatusCode>(report);
+                }
+            }
+        };
+        let feedback = async {
+            c.capabilities.feedback && !c.token.is_empty() && onvif::feedback(&c).await.is_ok()
+        };
+        let (sources, clock, position) = tokio::join!(streams, onvif::clock(&c.login), feedback);
+        let sources = sources?;
+        check()?;
+        let fresh = sources.iter().filter(|v| v["fresh"] == true).count();
+        let state = if !sources.is_empty() && fresh == sources.len() {
+            "ready"
+        } else {
+            "partial"
+        };
+        log(
+            "camera.local.checked",
+            &format!("{id} state={state} fresh={fresh} feedback={position}"),
+        );
+        Ok(Json(
+            json!({"status":state,"sources":sources,"clockDelta":clock,"feedback":position,
+            "firmwareChanged":!firmware_matches}),
+        ))
+    })
+    .await
+    .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    if let Err(code) = result.as_ref() {
+        log(
+            "camera.local.failed",
+            &format!("{id} status={}", code.as_u16()),
+        );
+    }
+    result
+}

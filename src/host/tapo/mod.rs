@@ -95,14 +95,52 @@ fn note(a: &App, g: &Grant, c: &Camera, settings: &Value) -> std::result::Result
 fn key(id: &str) -> String {
     format!("tapo.identity.{id}")
 }
+const PAUSE: i64 = 15 * 60;
+#[derive(Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Unchecked,
+    Type3,
+    Verified,
+    Unknown,
+    Tpap,
+    Unsupported,
+    Paused,
+    Challenge,
+    Denied,
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Access {
+    firmware: String,
+    mode: Mode,
+    checked: i64,
+    next: i64,
+}
+impl Access {
+    fn mode(&self, c: &Camera) -> Mode {
+        if self.firmware == c.firmware {
+            self.mode
+        } else {
+            Mode::Unchecked
+        }
+    }
+    fn remaining(&self) -> i64 {
+        self.next
+            .saturating_sub(frames::now_ms() / 1000)
+            .clamp(0, PAUSE)
+    }
+}
 #[derive(Serialize, Deserialize)]
 struct Trust {
     #[serde(default)]
     auto: Automatic,
+    #[serde(default)]
+    access: Access,
     identity: String,
     hash: String,
 }
-fn trusted(a: &App, c: &Camera) -> Result<Option<String>> {
+fn trusted(a: &App, c: &Camera) -> Result<Option<Trust>> {
     let Some(raw) = a.db.lock().unwrap().unseal(&key(&c.id))? else {
         return Ok(None);
     };
@@ -113,7 +151,40 @@ fn trusted(a: &App, c: &Camera) -> Result<Option<String>> {
     {
         return err("identity");
     }
-    Ok(Some(pin.hash))
+    Ok(Some(pin))
+}
+fn record_access(
+    a: &App,
+    g: &Grant,
+    c: &Camera,
+    pin: &str,
+    mode: Mode,
+    delay: bool,
+) -> std::result::Result<(), StatusCode> {
+    let db = a.db.lock().unwrap();
+    if !g.valid(a) {
+        return Err(CONFLICT);
+    }
+    let name = key(&c.id);
+    let raw = db.unseal(&name).map_err(|_| ERROR)?.ok_or(STALE)?;
+    let mut trust: Trust = serde_json::from_slice(&raw).map_err(|_| ERROR)?;
+    if trust.hash != pin || trust.identity != c.identity {
+        return Err(STALE);
+    }
+    let now = frames::now_ms() / 1000;
+    trust.access = Access {
+        firmware: c.firmware.clone(),
+        mode,
+        checked: now,
+        next: if delay {
+            now + PAUSE
+        } else {
+            trust.access.next
+        },
+    };
+    db.seal(&name, &serde_json::to_vec(&trust).map_err(|_| ERROR)?)
+        .map_err(|_| ERROR)?;
+    Ok(())
 }
 pub(super) fn prune(db: &store::Store, keep: &[String]) -> Result<()> {
     let mut query = db
@@ -136,6 +207,7 @@ pub enum Operation {
     Status,
     Probe,
     Inspect,
+    Compatibility,
     Trust {
         fingerprint: String,
     },
@@ -167,10 +239,18 @@ fn check(a: &App, user: &Session, g: &Grant, c: &Camera) -> std::result::Result<
 fn failed(c: &Camera, fault: Fault, cooldown: &mut Option<Instant>) -> StatusCode {
     let (code, label) = match fault {
         Fault::Certificate => (STALE, "certificate"),
-        Fault::Account => {
-            *cooldown = Some(Instant::now() + Duration::from_secs(900));
-            (StatusCode::UNPROCESSABLE_ENTITY, "account")
+        Fault::Account | Fault::Challenge => {
+            *cooldown = Some(Instant::now() + Duration::from_secs(PAUSE as u64));
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                if matches!(fault, Fault::Account) {
+                    "account"
+                } else {
+                    "challenge"
+                },
+            )
         }
+        Fault::NewProtocol => (StatusCode::NOT_IMPLEMENTED, "login_protocol"),
         Fault::Network => (BAD_GATEWAY, "connection"),
         Fault::Rejected => (StatusCode::NOT_IMPLEMENTED, "refused"),
         Fault::Protocol => (StatusCode::NOT_IMPLEMENTED, "protocol"),
@@ -211,7 +291,6 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         }
     }
     let profile = g.call(a, payload(c, "profile")).await?;
-    let pin = trusted(a, c).map_err(|_| ERROR)?;
     if matches!(op, Operation::Status | Operation::Probe) {
         let probe = matches!(op, Operation::Probe);
         let _permit = if probe {
@@ -223,7 +302,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         } else {
             None
         };
-        let _watch = if probe {
+        let sources = if probe {
             if profile["supported"] != true
                 || !g
                     .pkg
@@ -234,49 +313,62 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
             {
                 return Err(FORBIDDEN);
             }
-            let count = c.formats.len().min(2);
-            let watchers = (1..=count)
-                .map(|n| a.streams.monitor_profile(c, n as u8))
-                .collect::<Vec<_>>();
-            // Bound both the connection attempt and the sampling period.
-            for tick in 1..=32 {
+            log("credential.use", &format!("{id} purpose=tapo_profiles"));
+            onvif::verify(c).await.map_err(|_| BAD_GATEWAY)?;
+            check(a, s, &g, c)?;
+            let mut samples = a.streams.sample(c);
+            let mut tick = 0;
+            loop {
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 check(a, s, &g, c)?;
-                if tick >= 12
-                    && a.streams
-                        .metrics(std::slice::from_ref(c))
-                        .iter()
-                        .filter(|v| {
-                            v["ageMs"].as_u64().is_some_and(|n| n <= 800)
-                                && v["packets"].as_u64().is_some_and(|n| n > 10)
-                        })
-                        .count()
-                        == count
-                {
-                    break;
+                tick += 1;
+                let report = samples
+                    .iter_mut()
+                    .map(media::Sample::report)
+                    .collect::<Vec<_>>();
+                if tick >= 32 || (tick >= 12 && report.iter().all(|v| v["fresh"] == true)) {
+                    break report;
                 }
             }
-            Some(watchers)
         } else {
-            None
+            a.streams
+                .metrics(std::slice::from_ref(c))
+                .iter()
+                .filter(|v| v["viewers"].as_u64().is_some_and(|n| n > 0))
+                .map(|v| {
+                    json!({"profile":v["profile"],"codec":v["codec"],"ageMs":v["ageMs"],
+                    "bitrateKbps":v["bitrateKbps"],"audio":!v["avDeltaMs"].is_null()})
+                })
+                .collect()
         };
-        let stats = a.streams.metrics(std::slice::from_ref(c));
-        let sources=stats.iter().filter(|v|v["viewers"].as_u64().is_some_and(|n|n>0)).map(|v|
-            json!({"profile":v["profile"],"codec":v["codec"],"ageMs":v["ageMs"],"bitrateKbps":v["bitrateKbps"],"audio":!v["avDeltaMs"].is_null()})).collect::<Vec<_>>();
         let assessment = if profile["supported"] == true {
             let mut request = payload(c, "assess");
-            request["sources"] = json!(sources);
+            request["sources"] = json!(
+                sources
+                    .iter()
+                    .filter(|v| v["fresh"] != false)
+                    .collect::<Vec<_>>()
+            );
             g.call(a, request).await?
         } else {
             Value::Null
         };
         check(a, s, &g, c)?;
+        let trust = trusted(a, c).map_err(|_| ERROR)?;
+        let pin = trust.as_ref().map(|t| &t.hash);
+        let access = trust.as_ref().map(|v| &v.access);
+        let mode = access.map(|v| v.mode(c)).unwrap_or_default();
+        let checked = access
+            .filter(|_| mode != Mode::Unchecked)
+            .map_or(0, |v| v.checked);
+        let remaining = access.map_or(0, Access::remaining);
         if probe {
             log("tapo.profiles.checked", id);
         }
         return Ok(Json(
             json!({"advice":assessment["advice"],"dailyGB":assessment["dailyGB"],"probed":probe,"supported":profile["supported"]==true,"variant":profile["variant"],
-            "quality":profile["quality"],"version":profile["version"],"fingerprint":pin,
+            "quality":profile["quality"],"version":profile["version"],"fingerprint":pin,"weeklyGB":assessment["weeklyGB"],
+            "access":mode, "checkedAt":checked, "nextCheck":remaining,
             "writable":writable,"sources":sources,"automatic":automatic(a,id)}),
         ));
     }
@@ -293,6 +385,13 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         .or_default()
         .clone();
     let mut cooldown = entry.try_lock().map_err(|_| CONFLICT)?;
+    // A competing request may have changed trust or recorded a refusal
+    // while this request was waiting for the worker's profile.
+    check(a, s, &g, c)?;
+    let trust = trusted(a, c).map_err(|_| ERROR)?;
+    let pin = trust.as_ref().map(|t| t.hash.clone());
+    let access = trust.map(|v| v.access).unwrap_or_default();
+    let mode = access.mode(c);
     if let Operation::Forget { fingerprint } = op {
         let _hold = a.host.operations.try_lock().map_err(|_| CONFLICT)?;
         check(a, s, &g, c)?;
@@ -311,15 +410,32 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
     if profile["supported"] != true {
         return Err(StatusCode::NOT_IMPLEMENTED);
     }
-    let exchange = matches!(op, Operation::Read | Operation::Write { .. });
+    let discover = matches!(op, Operation::Compatibility);
+    let exchange = discover || matches!(op, Operation::Read | Operation::Write { .. });
     if exchange && pin.is_none() {
         return Err(STALE);
     }
     if exchange && cooldown.is_some_and(|t| t > Instant::now()) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
+    if exchange
+        && access.remaining() > 0
+        && (discover || !matches!(mode, Mode::Type3 | Mode::Verified))
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    if exchange
+        && !discover
+        && (!matches!(mode, Mode::Type3 | Mode::Verified)
+            || matches!(op, Operation::Write { .. }) && mode != Mode::Verified)
+    {
+        return Err(StatusCode::PRECONDITION_REQUIRED);
+    }
     log("credential.use", &format!("{id} purpose=tapo_identity"));
-    onvif::verify(c).await.map_err(|_| BAD_GATEWAY)?;
+    if !onvif::verify_firmware(c).await.map_err(|_| BAD_GATEWAY)? {
+        log("tapo.firmware.changed", id);
+        return Err(StatusCode::UPGRADE_REQUIRED);
+    }
     check(a, s, &g, c)?;
     if !exchange {
         let (hash, tls) = transport::inspect(c).await.map_err(|_| BAD_GATEWAY)?;
@@ -332,6 +448,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
             }
             let value = serde_json::to_vec(&Trust {
                 auto: Automatic::default(),
+                access: Access::default(),
                 identity: c.identity.clone(),
                 hash: hash.clone(),
             })
@@ -346,20 +463,45 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         return Ok(Json(json!({"fingerprint":hash,"protocol":tls})));
     }
     let pin = pin.ok_or(STALE)?;
-    if trusted(a, c).map_err(|_| ERROR)?.as_ref() != Some(&pin) {
+    if trusted(a, c).map_err(|_| ERROR)?.map(|t| t.hash).as_ref() != Some(&pin) {
         return Err(STALE);
     }
+    if discover {
+        // A cancelled check must not trigger another probe on page reload.
+        record_access(a, &g, c, &pin, Mode::Unknown, true)?;
+        let mode = transport::discover(c, &pin)
+            .await
+            .map_err(|e| failed(c, e, &mut cooldown))?;
+        check(a, s, &g, c)?;
+        record_access(a, &g, c, &pin, mode, true)?;
+        log(
+            "tapo.compatibility",
+            &format!("{id} result={}", json!(mode).as_str().unwrap_or("unknown")),
+        );
+        return Ok(Json(json!({"access":mode})));
+    }
     log("credential.use", &format!("{id} purpose=tapo_local"));
-    let mut channel = Channel::open(c, &pin)
-        .await
-        .map_err(|e| failed(c, e, &mut cooldown))?;
+    let mut on_fault = |fault| {
+        let code = failed(c, fault, &mut cooldown);
+        let state = match fault {
+            Fault::Account => Mode::Denied,
+            Fault::Challenge => Mode::Challenge,
+            Fault::NewProtocol => Mode::Unsupported,
+            _ => return code,
+        };
+        match record_access(a, &g, c, &pin, state, true) {
+            Ok(()) => code,
+            Err(status) => status,
+        }
+    };
+    let mut channel = Channel::open(c, &pin).await.map_err(&mut on_fault)?;
     check(a, s, &g, c)?;
-    let mut values = channel
-        .read(c, &pin)
-        .await
-        .map_err(|e| failed(c, e, &mut cooldown))?;
+    let mut values = channel.read(c, &pin).await.map_err(&mut on_fault)?;
     check(a, s, &g, c)?;
     note(a, &g, c, &values)?;
+    if mode != Mode::Verified {
+        record_access(a, &g, c, &pin, Mode::Verified, false)?;
+    }
     if let Operation::Write {
         field,
         previous,
@@ -367,7 +509,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         ..
     } = op
     {
-        if values[&field] != previous || values["privacy"] == "on" {
+        if values[&field] != previous || values["privacy"] != "off" {
             return Err(CONFLICT);
         }
         let mut req = payload(c, "plan");
@@ -383,7 +525,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         let _ext = a.host.operations.try_lock().map_err(|_| CONFLICT)?;
         let _head = a.controls.reserve_idle(id)?;
         check(a, s, &g, c)?;
-        if trusted(a, c).map_err(|_| ERROR)?.as_ref() != Some(&pin) {
+        if trusted(a, c).map_err(|_| ERROR)?.map(|t| t.hash).as_ref() != Some(&pin) {
             return Err(STALE);
         }
         log("tapo.setting.request", &format!("{id} field={field}"));
@@ -393,11 +535,8 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         channel
             .write(c, &pin, &field, &value)
             .await
-            .map_err(|e| failed(c, e, &mut cooldown))?;
-        values = channel
-            .read(c, &pin)
-            .await
-            .map_err(|e| failed(c, e, &mut cooldown))?;
+            .map_err(&mut on_fault)?;
+        values = channel.read(c, &pin).await.map_err(on_fault)?;
         check(a, s, &g, c)?;
         note(a, &g, c, &values)?;
         if values[&field] != value {
@@ -412,10 +551,13 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
     if reviewed["values"] != values {
         return Err(BAD_GATEWAY);
     }
+    let editable = if writable && values["privacy"] == "off" {
+        &reviewed["editable"]
+    } else {
+        &json!([])
+    };
     log("tapo.settings.read", id);
-    Ok(Json(
-        json!({"values":values,"editable":reviewed["editable"]}),
-    ))
+    Ok(Json(json!({"values":values,"editable":editable})))
 }
 
 pub async fn handle(
@@ -431,6 +573,7 @@ pub async fn handle(
         Operation::Status => "profile",
         Operation::Probe => "probe",
         Operation::Inspect => "inspect",
+        Operation::Compatibility => "compatibility",
         Operation::Trust { .. } => "trust",
         Operation::Forget { .. } => "forget",
         Operation::Read => "read",

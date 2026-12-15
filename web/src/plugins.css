@@ -692,3 +692,20 @@
     padding: 7px;
   }
 }
+.recording-estimate {
+  background: var(--hover);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.recording-estimate small {
+  display: block;
+  margin-top: 6px;
+  line-height: 1.45;
+}
+.recording-estimate p {
+  margin: 6px 0;
+}

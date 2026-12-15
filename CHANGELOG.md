@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.19 · Development preview
+
+- Use **Manage camera → Check local connection** to verify identity, video, audio, position feedback and clock offset on the local network. Report firmware changes without interrupting a recording.
+- Compare two camera position readings after a local preset move. Check the picture even if the camera reports a match.
+- Check the Tapo settings protocol before trying the saved local Camera Account. Remember refused attempts across restarts and require a confirmed privacy-off reading before edits.
+- See continuous recording estimates per day and week from completed clips. Show missing samples, available space after the reserve and when local expiry is off.
+
 ## 0.1.0-dev.18 · Development preview
 
 - Preserve camera timing when packets arrive in bursts. Show incoming packet sequence gaps separately from preview drops in System health.

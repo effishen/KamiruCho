@@ -5,22 +5,45 @@ import type { Cam } from "./live";
 type Field = "indicator" | "night" | "tracking" | "privacy";
 type Values = Partial<Record<Field, string>>;
 type Reading = { values: Values; editable: Field[] };
+const accessNotes = {
+  unchecked:
+    "Check which settings protocol this camera offers before signing in.",
+  type3:
+    "The camera offers a compatible settings protocol. Read settings to try the saved Camera Account once.",
+  verified: "The last local settings sign-in succeeded.",
+  unknown:
+    "The camera did not advertise a compatible settings protocol. No settings sign-in was attempted.",
+  tpap: "The camera offers TPAP. This driver cannot use the local Camera Account for TPAP settings.",
+  unsupported:
+    "The camera requested a settings protocol this driver does not support.",
+  paused:
+    "The camera has paused sign-ins. Wait for it to clear the restriction.",
+  challenge:
+    "The camera’s sign-in challenge could not be verified with the saved Camera Account. Core stopped before sending a sign-in proof.",
+  denied:
+    "The camera refused the local settings sign-in. Its streaming account may have different permissions.",
+};
 type Profile = {
   supported: boolean;
   variant?: string;
   quality?: string;
   advice?: string;
   dailyGB?: number;
+  weeklyGB?: number;
   probed: boolean;
   writable: boolean;
   fingerprint?: string;
   automatic: boolean;
+  access: keyof typeof accessNotes;
+  nextCheck: number;
+  checkedAt: number;
   sources: {
     profile: number;
     codec: number;
     ageMs: number | null;
     bitrateKbps: number;
     audio: boolean;
+    fresh?: boolean;
   }[];
 };
 const labels = {
@@ -45,13 +68,70 @@ const reasons: Record<number, string> = {
   403: "Access denied. Check your role, assigned camera and driver settings.",
   409: "The camera is moving, its settings changed or the driver was updated. Check again.",
   412: "Certificate mismatch. Verify the camera and its certificate before trusting a replacement.",
-  422: "This camera did not accept a secure local Camera Account session. Live view and standard controls remain available.",
-  429: "Local checks are paused. After a failed sign-in, wait 15 minutes before trying again.",
+  422: "The settings session could not be established. No retry was made.",
+  426: "Camera firmware changed. Open Manage camera and refresh capabilities before checking local settings again.",
+  428: "Check settings compatibility and read the settings before making a change.",
+  429: "Local checks are paused. Wait before trying again.",
   501: "This firmware did not accept the requested local command.",
   502: "Could not verify the camera or the result. Read the current settings before trying again.",
   503: "The Tapo driver is unavailable. Check the driver and camera assignment.",
   504: "The camera took too long to respond. Check its settings again.",
 };
+function Compatibility({
+  profile,
+  run,
+}: {
+  profile: Profile;
+  run: (action: string) => void;
+}) {
+  const permitted = profile.access === "type3" || profile.access === "verified";
+  const [left, remain] = useState(profile.nextCheck);
+  useEffect(() => {
+    remain(profile.nextCheck);
+    if (!profile.nextCheck) return;
+    const until = Date.now() + profile.nextCheck * 1000;
+    const tick = window.setInterval(() => {
+      const seconds = Math.ceil((until - Date.now()) / 1000);
+      remain(Math.max(0, seconds));
+      if (seconds <= 0) clearInterval(tick);
+    }, 1000);
+    return () => clearInterval(tick);
+  }, [profile]);
+  return (
+    <>
+      <p role="status">{accessNotes[profile.access]}</p>
+      {!!profile.checkedAt && (
+        <small>
+          Last check · {new Date(profile.checkedAt * 1000).toLocaleString()}
+        </small>
+      )}
+      {!permitted && profile.access !== "unchecked" && (
+        <p>
+          Use <strong>Manage camera</strong> for standard image controls, local
+          presets and orientation. Some firmware limits third-party access.
+          KamiruCho does not use your TP-Link account.
+        </p>
+      )}
+      <div className="plugactions">
+        {permitted && (
+          <button className="primary" onClick={() => run("read")}>
+            Read camera settings
+          </button>
+        )}
+        <button disabled={left > 0} onClick={() => run("compatibility")}>
+          Check compatibility
+        </button>
+      </div>
+      <small>
+        {left > 0
+          ? "Another compatibility check is available in " +
+            Math.ceil(left / 60) +
+            " min."
+          : "This checks the settings protocol without sending a Tapo login or changing the device. Some cameras count this towards their sign-in limit."}
+      </small>
+    </>
+  );
+}
 
 export function Tapo({ cams }: { cams: Cam[] }) {
   const [selected, choose] = useState(cams[0]?.id);
@@ -125,6 +205,9 @@ function Device({ cam }: { cam: Cam }) {
         await request("forget", { fingerprint: profile?.fingerprint });
         display(undefined);
         say("Certificate removed.");
+      } else if (action === "compatibility") {
+        display(undefined);
+        await request("compatibility");
       } else if (action === "read" || action === "write") {
         display(undefined);
         const data = await request<Reading>(
@@ -145,6 +228,14 @@ function Device({ cam }: { cam: Cam }) {
     } catch (e) {
       fail(e instanceof Error ? e.message : "Camera unavailable.");
       show(undefined);
+      if (["compatibility", "read", "write"].includes(action)) {
+        // Retrieve cached state only. Do not contact a camera to retry.
+        try {
+          update(await request<Profile>("status"));
+        } catch {
+          update(undefined);
+        }
+      }
     } finally {
       work("");
     }
@@ -174,7 +265,10 @@ function Device({ cam }: { cam: Cam }) {
               {i === 0 ? "Main" : "Low"} · {p}
             </span>
             <small>
-              {input && input.ageMs != null && input.ageMs < 3000
+              {input &&
+              input.fresh !== false &&
+              input.ageMs != null &&
+              input.ageMs < 3000
                 ? (input.codec === 265
                     ? "HEVC"
                     : input.codec === 264
@@ -191,8 +285,8 @@ function Device({ cam }: { cam: Cam }) {
       })}
       {profile?.supported && (
         <small>
-          Check streams samples the camera for up to eight seconds. Nothing is
-          recorded.
+          Check streams samples the camera for up to eight seconds. This check
+          creates no recordings.
         </small>
       )}
       {profile?.probed && (
@@ -211,8 +305,10 @@ function Device({ cam }: { cam: Cam }) {
           </p>
           {profile.dailyGB != null && (
             <small>
-              About {profile.dailyGB} GB per day of continuous recording at the
-              sampled main bitrate. Actual storage varies.
+              About {profile.dailyGB} GB per day
+              {profile.weeklyGB != null &&
+                " · " + profile.weeklyGB + " GB per week"}{" "}
+              at the sampled main bitrate. Actual storage varies.
             </small>
           )}
         </div>
@@ -224,8 +320,9 @@ function Device({ cam }: { cam: Cam }) {
         </p>
       )}
       <p>
-        Use the picture menu for local presets and orientation. Speaker and
-        firmware updates are unavailable.
+        Use the picture menu for local presets and orientation. The driver can
+        show installed firmware. It cannot install updates or send your voice to
+        the speaker.
       </p>
       {profile && !profile.supported && (
         <p>This model is outside the supported Tapo family.</p>
@@ -264,10 +361,8 @@ function Device({ cam }: { cam: Cam }) {
             </>
           ) : (
             <>
+              <Compatibility profile={profile} run={run} />
               <div className="plugactions">
-                <button className="primary" onClick={() => run("read")}>
-                  Read camera settings
-                </button>
                 <button onClick={() => ask(true)}>Forget certificate</button>
               </div>
               {forget && (

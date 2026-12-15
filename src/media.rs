@@ -36,6 +36,50 @@ impl Monitor {
         self.0.is_closed()
     }
 }
+/// Observe timestamps on the existing receiver. No image or audio data
+/// is copied into the local connection report.
+pub struct Sample {
+    _subscription: Monitor,
+    stats: Arc<StreamStats>,
+    video: u64,
+    audio: u64,
+    generation: u64,
+    profile: u8,
+}
+impl Sample {
+    pub fn report(&mut self) -> serde_json::Value {
+        let s = &self.stats;
+        let generation = s.generation.load(Ordering::Acquire);
+        let video = s.video_pts.load(Ordering::Relaxed);
+        let audio = s.audio_pts.load(Ordering::Relaxed);
+        if generation != self.generation {
+            self.generation = generation;
+            self.video = video;
+            self.audio = audio;
+        }
+        if video < self.video {
+            self.video = video;
+        }
+        if audio < self.audio {
+            self.audio = audio;
+        }
+        let age = s
+            .last
+            .lock()
+            .unwrap()
+            .map(|last| last.elapsed().as_millis());
+        let codec = s.codec.load(Ordering::Relaxed);
+        let fresh = video.saturating_sub(self.video) >= 250
+            && matches!(codec, 264 | 265)
+            && age.is_some_and(|ms| ms <= 1000)
+            && s.fault.lock().unwrap().is_empty();
+        serde_json::json!({
+            "profile":self.profile,"codec":codec,"fresh":fresh,
+            "ageMs":age,"audio":audio>self.audio,
+            "bitrateKbps":s.bytes.load(Ordering::Relaxed)*8/(s.opened.elapsed().as_millis() as u64).max(1)
+        })
+    }
+}
 pub struct Feed {
     _keep_alive: broadcast::Receiver<Packet>,
     pub frames: broadcast::Receiver<Frame>,
@@ -133,6 +177,21 @@ impl Streams {
     pub fn monitor_profile(&self, c: &Camera, profile: u8) -> Monitor {
         Monitor(self.subscribe(c, profile).0)
     }
+    pub fn sample(&self, c: &Camera) -> Vec<Sample> {
+        (1..=c.formats.len().min(2) as u8)
+            .map(|profile| {
+                let (rx, stats) = self.subscribe(c, profile);
+                Sample {
+                    _subscription: Monitor(rx),
+                    generation: stats.generation.load(Ordering::Acquire),
+                    video: stats.video_pts.load(Ordering::Relaxed),
+                    audio: stats.audio_pts.load(Ordering::Relaxed),
+                    stats,
+                    profile,
+                }
+            })
+            .collect()
+    }
     pub fn record(&self, c: &Camera) -> Feed {
         self.feed(c, 1)
     }
@@ -222,7 +281,8 @@ impl Streams {
                         pump(&c, profile, &bus, capture.clone())
                     }
                     Ok(()) => break,
-                    Err(reason) => {
+                    Err(fault) => {
+                        let reason = fault.label();
                         *capture.fault.lock().unwrap() = reason;
                         log("stream.verify_failed", &format!("{id} reason={reason}"));
                         err("device")

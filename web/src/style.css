@@ -1186,6 +1186,31 @@ footer .account-link {
 .setup .capabilities p {
   margin: 6px 0;
 }
+.local-check {
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.local-check button {
+  background: var(--hover);
+  height: auto;
+  min-height: 36px;
+  white-space: normal;
+}
+.local-check [role="status"]:not(:empty) {
+  margin: 10px 0;
+  border-inline-start: 2px solid var(--accent);
+  padding-inline-start: 12px;
+  font-size: 13px;
+}
+.local-profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 0;
+}
+.local-profile b {
+  min-width: 42px;
+}
 .finder summary {
   cursor: pointer;
   font-weight: 600;

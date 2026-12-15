@@ -19,6 +19,13 @@ import { api, type Cam } from "./live";
 type Operation = { action: string; x?: number; y?: number; preset?: string };
 export type Position = { id: string; name: string };
 type State = { feedback?: [number, number]; presets: Position[] };
+const results = {
+  matched:
+    "The camera reports the saved position. Check the picture for a small offset.",
+  offset: "The camera stopped away from the saved position. Check the picture.",
+  unstable: "The camera position is still changing.",
+  unavailable: "The camera position could not be verified.",
+};
 
 const arrows = [
   ["up", 0, 1, ChevronUp],
@@ -177,24 +184,52 @@ export function Pad({
     [state, set] = useState<State>(),
     [failed, fail] = useState(false),
     [preset, choose] = useState(initial || "");
+  const target = useRef("");
+  const [check, report] = useState<{
+    id: string;
+    state: keyof typeof results;
+  }>();
   const cap = cam.capabilities;
   useEffect(() => {
-    if (!more || ptz.dir) return;
+    if (!more || ptz.dir) {
+      target.current = ptz.dir === "preset" && !cam.presetOnly ? preset : "";
+      report(undefined);
+      return;
+    }
+    const compare = ptz.error ? "" : target.current;
     let alive = true;
-    api("positions/" + cam.id)
-      .then((s) => {
-        if (alive) {
-          set(s);
-          fail(false);
-        }
-      })
-      .catch(() => {
-        if (alive) fail(true);
-      });
+    const timer = window.setTimeout(
+      () => {
+        api(
+          "positions/" +
+            cam.id +
+            (compare ? "?compare=" + encodeURIComponent(compare) : ""),
+        )
+          .then((s) => {
+            if (alive) {
+              target.current = "";
+              report(
+                s.comparison ? { id: compare, state: s.comparison } : undefined,
+              );
+              set(s);
+              fail(false);
+            }
+          })
+          .catch(() => {
+            if (alive) {
+              target.current = "";
+              report(undefined);
+              fail(true);
+            }
+          });
+      },
+      compare ? 350 : 0,
+    );
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
-  }, [more, cam.id, cam.capabilities?.presets, ptz.dir === ""]);
+  }, [more, cam.id, cam.capabilities?.presets, ptz.dir, ptz.error]);
   const release = {
     onPointerUp: ptz.stop,
     onPointerCancel: ptz.stop,
@@ -300,8 +335,12 @@ export function Pad({
             <div className="row">
               <select
                 aria-label="Named position"
+                disabled={!!ptz.dir}
                 value={state.presets.some((p) => p.id === preset) ? preset : ""}
-                onChange={(e) => choose(e.target.value)}
+                onChange={(e) => {
+                  report(undefined);
+                  choose(e.target.value);
+                }}
               >
                 <option value="">Presets</option>
                 {state.presets.map((p) => (
@@ -313,7 +352,9 @@ export function Pad({
               <button
                 title="Go to position"
                 disabled={
-                  !state.presets.some((p) => p.id === preset) || !cap?.absolute
+                  !!ptz.dir ||
+                  !state.presets.some((p) => p.id === preset) ||
+                  !cap?.absolute
                 }
                 aria-disabled={!!ptz.dir || !preset}
                 onClick={() =>
@@ -326,6 +367,9 @@ export function Pad({
           ) : (
             cam.presetOnly && state && <small>No available positions</small>
           )}
+          {!ptz.dir && !ptz.error && check?.id === preset && (
+            <small role="status">{results[check.state]}</small>
+          )}
           {admin && !ptz.dir && !cam.presetOnly && state && (
             <PresetEditor
               key={preset}
@@ -333,6 +377,7 @@ export function Pad({
               state={state}
               selected={preset}
               saved={(data) => {
+                report(undefined);
                 set({ ...data, feedback: data.feedback || state.feedback });
                 choose(data.selected);
                 fail(false);

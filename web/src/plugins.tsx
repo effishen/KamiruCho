@@ -739,21 +739,6 @@ export function Plugins({
                 <fieldset disabled={busy}>
                   <legend>Storage</legend>
                   <label className="plugline">
-                    <HardDrive />
-                    Local retention
-                    <input
-                      aria-label="Local retention hours"
-                      type="number"
-                      min="1"
-                      max="168"
-                      value={draft.hours || ""}
-                      onChange={(e) =>
-                        update({ hours: Number(e.target.value) })
-                      }
-                    />
-                    hours
-                  </label>
-                  <label className="plugline">
                     <Archive />
                     After recording
                     <select
@@ -769,6 +754,13 @@ export function Plugins({
                         update({
                           archive: e.target.value === "archive",
                           rolling: e.target.value === "rolling",
+                          hours:
+                            e.target.value === "hold" &&
+                            (!Number.isInteger(draft.hours) ||
+                              draft.hours < 1 ||
+                              draft.hours > 168)
+                              ? info.policy.hours
+                              : draft.hours,
                         })
                       }
                     >
@@ -781,16 +773,41 @@ export function Plugins({
                       </option>
                     </select>
                   </label>
-                  <p>
+                  <label className="plugline">
+                    <HardDrive />
+                    Local retention
+                    <input
+                      aria-label="Local retention hours"
+                      type="number"
+                      disabled={!draft.archive && !draft.rolling}
+                      min="1"
+                      max="168"
+                      value={draft.hours || ""}
+                      onChange={(e) =>
+                        update({ hours: Number(e.target.value) })
+                      }
+                    />
+                    hours{" "}
+                    {draft.hours >= 24 &&
+                    draft.hours <= 168 &&
+                    draft.hours % 24 === 0 &&
+                    (draft.rolling || draft.archive)
+                      ? "(" +
+                        draft.hours / 24 +
+                        (draft.hours === 24 ? " day)" : " days)")
+                      : ""}
+                  </label>
+                  <p className="retention-hint">
                     {draft.archive
-                      ? "Copies go to the granted archive. Local copies expire only after verification."
+                      ? "Copy to the selected archive. Local expiry waits for verification."
                       : draft.rolling
-                        ? "Unpinned recordings are permanently deleted after the retention period."
-                        : "Automatic deletion is off. Recording pauses if space runs low."}
+                        ? "KamiruCho permanently deletes unprotected clips when they reach the time or quota limit."
+                        : "Keep locally turns off automatic deletion. The retention hours and quotas do not apply. Recording pauses when space runs low."}
                   </p>
                   {installed.library && storage && (
                     <StorageTools
                       cams={cams}
+                      selected={draft.cameras}
                       storage={storage}
                       refresh={refresh}
                       enabled={info.policy.enabled}

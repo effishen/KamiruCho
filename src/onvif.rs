@@ -145,7 +145,26 @@ fn identity(info: &str) -> Result<String> {
         format!("{}:{serial}", field(d.root(), "Manufacturer")).as_bytes(),
     )))
 }
-pub async fn verify(c: &Camera) -> std::result::Result<(), &'static str> {
+pub enum Verification {
+    Credentials,
+    Unavailable,
+    Identity,
+}
+impl Verification {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Credentials => "Authentication failed",
+            Self::Unavailable => "Device unavailable",
+            Self::Identity => "Device identity changed",
+        }
+    }
+}
+pub async fn verify(c: &Camera) -> std::result::Result<(), Verification> {
+    verify_firmware(c).await.map(drop)
+}
+/// Verify the physical identity and report whether its firmware still
+/// matches the last capability check. Standard streaming accepts a change.
+pub async fn verify_firmware(c: &Camera) -> std::result::Result<bool, Verification> {
     let info = call(&c.login, "device", "GetDeviceInformation", "")
         .await
         .map_err(|e| {
@@ -153,15 +172,22 @@ pub async fn verify(c: &Camera) -> std::result::Result<(), &'static str> {
                 .and_then(|e| e.status())
                 .is_some_and(|s| matches!(s.as_u16(), 401 | 403))
             {
-                "Authentication failed"
+                Verification::Credentials
             } else {
-                "Device unavailable"
+                Verification::Unavailable
             }
         })?;
     if identity(&info).ok().as_ref() != Some(&c.identity) {
-        return Err("Device identity changed");
+        return Err(Verification::Identity);
     }
-    Ok(())
+    let d = Document::parse(&info).map_err(|_| Verification::Unavailable)?;
+    Ok(field(d.root(), "FirmwareVersion") == c.firmware)
+}
+pub(super) async fn clock(login: &Login) -> Option<i64> {
+    let reply = call(login, "device", "GetSystemDateAndTime", "")
+        .await
+        .ok()?;
+    clock_delta(&reply)
 }
 fn clock_delta(reply: &str) -> Option<i64> {
     let d = Document::parse(reply).ok()?;
@@ -298,11 +324,8 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         urls.push(checked(&login, &uri, "rtsp").ok_or("invalid stream destination")?);
         formats.push(description);
     }
-    let clock = call(&login, "device", "GetSystemDateAndTime", "")
-        .await
-        .unwrap_or_default();
     let mut capabilities = Capabilities {
-        clock_delta: clock_delta(&clock),
+        clock_delta: clock(&login).await,
         stream_discovery: true,
         ..Default::default()
     };

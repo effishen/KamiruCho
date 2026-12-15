@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   Plus,
   Radar,
+  Cable,
   RefreshCw,
   Trash2,
   Video,
@@ -173,6 +174,108 @@ function Capabilities({ cam }: { cam: Cam }) {
   );
 }
 
+type ConnectionReport = {
+  status: "ready" | "partial" | "identity" | "account" | "offline";
+  feedback?: boolean;
+  clockDelta?: number | null;
+  firmwareChanged?: boolean;
+  sources?: {
+    profile: number;
+    codec: number;
+    fresh: boolean;
+    audio: boolean;
+  }[];
+};
+const connectionLabel = {
+  ready: "Camera identity verified. All video streams are advancing.",
+  partial: "Camera identity verified. Check the streams below.",
+  account:
+    "The camera rejected its local account. Check the saved credentials.",
+  identity:
+    "A different device answered. Check the camera address before reconnecting.",
+  offline: "Could not reach the camera. Check its power and local network.",
+};
+function LocalConnection({ cam, disabled }: { cam: Cam; disabled: boolean }) {
+  const [report, show] = useState<ConnectionReport>(),
+    [busy, wait] = useState(false),
+    [error, warn] = useState("");
+  async function check() {
+    wait(true);
+    show(undefined);
+    warn("");
+    try {
+      show(await api("device/" + cam.id + "/local", {}));
+    } catch {
+      warn(
+        "Could not finish the check. Verify the camera connection and try again.",
+      );
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <div className="local-check">
+      <button type="button" disabled={busy || disabled} onClick={check}>
+        <Cable />
+        Check local connection
+      </button>
+      <div role="status" aria-live="polite">
+        {busy && <small>Checking the camera and sampling its streams…</small>}
+        {error && <p>{error}</p>}
+        {report && (
+          <>
+            <p>
+              <strong>{connectionLabel[report.status]}</strong>
+            </p>
+            {report.sources?.map((s) => (
+              <div key={s.profile} className="local-profile">
+                <b>{s.profile === 1 ? "Main" : "Low"}</b>
+                <span>
+                  {s.fresh
+                    ? (s.codec === 265 ? "H.265" : "H.264") + " video"
+                    : "No fresh video"}{" "}
+                  · {s.audio ? "Audio detected" : "No audio detected"}
+                </span>
+              </div>
+            ))}
+            {report.sources && (
+              <p>
+                Clock offset ·{" "}
+                {report.clockDelta == null
+                  ? "Unavailable"
+                  : report.clockDelta + " s"}
+                {cam.capabilities?.feedback && (
+                  <>
+                    <br />
+                    Position feedback ·{" "}
+                    {report.feedback ? "Received" : "Unavailable"}
+                  </>
+                )}
+              </p>
+            )}
+            {report.firmwareChanged && (
+              <p>
+                The camera reports different firmware. Use Refresh capabilities
+                to update the saved device information.
+              </p>
+            )}
+            {report.clockDelta != null && Math.abs(report.clockDelta) > 5 && (
+              <p>
+                Check the camera’s time source. Its clock differs from the
+                server by more than five seconds.
+              </p>
+            )}
+            <small>
+              This test uses the local network. Check your router to confirm
+              internet restrictions.
+            </small>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function Setup({
   close,
   saved,
@@ -302,6 +405,11 @@ export function Setup({
         ) : pane === "edit" && edit ? (
           <>
             <Capabilities cam={edit} />
+            <LocalConnection
+              key={edit.id + edit.firmware}
+              cam={edit}
+              disabled={busy}
+            />
             <OrientationEditor
               key={edit.id + edit.orientation}
               orientation={edit.orientation || "normal"}

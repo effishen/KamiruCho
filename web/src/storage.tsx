@@ -226,12 +226,14 @@ export function CameraRule({
 }
 export function StorageTools({
   cams,
+  selected,
   storage,
   refresh,
   enabled,
   archive,
 }: {
   cams: Cam[];
+  selected: string[];
   storage: Storage;
   refresh: () => Promise<void>;
   enabled: boolean;
@@ -242,7 +244,13 @@ export function StorageTools({
   const clips = storage.capacity || [];
   const rate = (c: Capacity) =>
     (c.totalBytes * 1000) / Math.max(1, c.durationMs);
-  const bps = clips.reduce((total, c) => total + rate(c), 0);
+  const measured = clips.filter(
+    (c) =>
+      c.durationMs > 0 &&
+      c.totalBytes > 0 &&
+      selected.some((id) => id.replaceAll("-", "") === c.camera),
+  );
+  const bps = measured.reduce((total, c) => total + rate(c), 0);
   const available = Math.max(0, storage.freeBytes - storage.reserveBytes);
   async function job(rebuild: boolean, remote = false) {
     work(true);
@@ -296,6 +304,31 @@ export function StorageTools({
           Low free space. Recording pauses before the reserved space is used.
         </p>
       )}
+      {selected.length > 0 && (
+        <div className="recording-estimate">
+          <strong>Continuous recording estimate</strong>
+          {bps > 0 && (
+            <p>
+              {space(bps * 86400)} per day · {space(bps * 604800)} per week
+            </p>
+          )}
+          {measured.length < selected.length && (
+            <small>
+              Completed clips available for {measured.length} of{" "}
+              {selected.length} selected cameras. Estimates exclude cameras
+              without samples.
+            </small>
+          )}
+          {bps > 0 && (
+            <small>
+              {space(available)} available after the reserve. At the measured
+              rates, free space would last{" "}
+              {(available / bps / 86400).toFixed(1)} days without expiry.
+              Activity, lighting, audio and schedules can change actual use.
+            </small>
+          )}
+        </div>
+      )}
       <details className="cam-rule">
         <summary>
           <HardDrive />
@@ -305,14 +338,6 @@ export function StorageTools({
           {space(available)} available after reserving{" "}
           {space(storage.reserveBytes)}.
         </p>
-        {bps > 0 && (
-          <p>
-            At the measured rates, all listed cameras together would use{" "}
-            {space(bps * 86400)} per day of continuous recording. Free space
-            would last about {(available / bps / 3600).toFixed(1)} hours without
-            expiry.
-          </p>
-        )}
         {clips.map((c) => (
           <div className="storage-row" key={c.camera}>
             <b>

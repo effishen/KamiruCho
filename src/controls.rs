@@ -2,7 +2,7 @@
 use crate::{BAD, Camera, ERROR, Reply, Shared, log, lookup, onvif, session};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
 };
 use serde_json::json;
@@ -162,7 +162,18 @@ pub(crate) fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Reply {
+#[derive(serde::Deserialize)]
+pub struct PositionQuery {
+    compare: Option<String>,
+}
+const POSITION_TOLERANCE: f32 = 0.002;
+
+pub async fn positions(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<PositionQuery>,
+) -> Reply {
     let s = session(&a, &h)?;
     let grant = s.permissions(&id);
     if !grant.moves() {
@@ -172,6 +183,9 @@ pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<Str
     if c.token.is_empty() {
         return Err(BAD);
     }
+    if query.compare.is_some() && !grant.preset_ids.is_empty() {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let feedback = if c.capabilities.feedback
         && grant.preset_ids.is_empty()
         && onvif::verify(&c).await.is_ok()
@@ -180,9 +194,45 @@ pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<Str
     } else {
         None
     };
+    // A command acknowledgement and even the camera's own coordinates
+    // cannot prove visual alignment. Never issue a corrective movement.
+    let mut comparison = None;
+    if let Some(target) = query.compare {
+        let saved = c
+            .positions
+            .iter()
+            .find(|p| p.id == target)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let mut state = "unavailable";
+        if let Some((x, y)) = feedback {
+            tokio::time::sleep(Duration::from_millis(240)).await;
+            if let Ok((u, v)) = onvif::feedback(&c).await {
+                let _idle = a.controls.reserve_idle(&id)?;
+                let current = lookup(&a, &id)?;
+                if current.identity != c.identity
+                    || current.login != c.login
+                    || !current.positions.iter().any(|p| p.id == target)
+                {
+                    return Err(StatusCode::CONFLICT);
+                }
+                state = if (x - u).hypot(y - v) > POSITION_TOLERANCE {
+                    "unstable"
+                } else if (saved.x - u).hypot(saved.y - v) <= POSITION_TOLERANCE {
+                    "matched"
+                } else {
+                    "offset"
+                };
+            }
+        }
+        log("ptz.preset.checked", &format!("{id} result={state}"));
+        comparison = Some(state);
+    }
+    if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() || !grant.moves() {
+        return Err(StatusCode::FORBIDDEN);
+    }
     log("ptz.read", &id);
     Ok(Json(
-        json!({"presets":list(&c,&grant.preset_ids),"feedback":feedback}),
+        json!({"presets":list(&c,&grant.preset_ids),"feedback":feedback,"comparison":comparison}),
     ))
 }
 
@@ -244,7 +294,7 @@ pub async fn edit_position(
             let (x, y) = onvif::feedback(&c)
                 .await
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
-            if (x - a).hypot(y - b) > 0.002 {
+            if (x - a).hypot(y - b) > POSITION_TOLERANCE {
                 log("ptz.preset.unstable", &id);
                 return Err(StatusCode::CONFLICT);
             }
