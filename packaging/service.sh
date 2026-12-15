@@ -195,6 +195,11 @@ service_remove(){
     verify_release "$active_dir"
     printf '%s\n' "${active_dir##*/}" > "$runtime/manual-release"
     sudo systemctl stop "$unit"
+    # Private segment files use mode 0600. Restore the operator's named
+    # ACL only on service-owned files when handing back to manual mode.
+    if [[ -d "$KAMIRU_RECORDINGS" ]];then
+        sudo find "$KAMIRU_RECORDINGS" -maxdepth 1 -type f -user kamirucho -exec setfacl -m "u:$(id -u):rw" -- {} +
+    fi
     sudo systemctl disable "$unit"
     sudo unlink "$registration"
     sudo systemctl daemon-reload
