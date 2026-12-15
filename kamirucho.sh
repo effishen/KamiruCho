@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+cd "$(dirname "$(realpath "$0")")"
+workspace="$(dirname "$PWD")"
+export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/runtime}"
+export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$HOME/.config/kamirucho}"
+export KAMIRU_WEB="$PWD/web/dist"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$workspace/build/rust}"
+export CARGO_HOME="${CARGO_HOME:-$workspace/tools/cargo}"
+export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/kamirucho/corepack}"
+export npm_config_cache="${npm_config_cache:-$HOME/.cache/kamirucho/npm}"
+export GST_DEBUG=0
+unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
+mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG"
+chmod 700 "$KAMIRU_STATE" "$KAMIRU_CONFIG"
+exec 9>"$KAMIRU_STATE/launcher.lock"
+flock -n 9 || { echo "Another launcher is busy"; exit 1; }
+log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
+bin="$CARGO_TARGET_DIR/debug/kamirucho"
+pidfile="$KAMIRU_STATE/core.pid"
+events="$KAMIRU_STATE/core.log"
+address="$KAMIRU_CONFIG/address"
+if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address"; fi
+export KAMIRU_ADDR="$(<"$address")"
+[[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
+url="https://$KAMIRU_ADDR"
+running(){
+    [[ -s "$pidfile" ]] && read -r pid stamp < "$pidfile" &&
+    [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] &&
+    { [[ "$(readlink "/proc/$pid/exe")" == "$bin" ]] || [[ "$(readlink "/proc/$pid/exe")" == "$bin (deleted)" ]]; }
+}
+ready(){ curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/ready"; }
+status(){
+    if ! running; then log "core stopped";return 1;fi
+    local version
+    if ! version=$(ready); then log "core running but not ready PID=$pid";return 1;fi
+    log "core ready version=$version mode=manual PID=$pid"
+    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+}
+stop(){
+    if ! running;then log "core stopped";return;fi
+    kill -TERM "$pid"
+    for _ in {1..100};do if ! running;then log "core stopped";return;fi;sleep .1;done
+    log "shutdown timed out";return 1
+}
+build(){
+    log "building Core"
+    cargo build --locked -j 2 --quiet
+    log "building web interface"
+    (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build)
+    log "build complete"
+}
+start(){
+    if running;then status;return;fi
+    if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" ]];then build;fi
+    if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$KAMIRU_CONFIG/tls.crt" 2>/dev/null
+    fi
+    if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
+    nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
+    pid=$!
+    printf '%s %s\n' "$pid" "$(awk '{print $22}' "/proc/$pid/stat")" > "$pidfile"
+    for _ in {1..80};do if running && ready >/dev/null;then status;return;fi;sleep .15;done
+    log "startup failed, inspect core.log";return 1
+}
+case "${1:-start}" in
+    build) build;;
+    start|--foreground) start "${1:-start}";;
+    status) status;;
+    stop) stop;;
+    restart) stop; start start;;
+    logs) exec 9>&-; tail -n 60 "${@:2}" "$events";;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|logs [-f]|--foreground]";exit 2;;
+esac

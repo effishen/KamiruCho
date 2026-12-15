@@ -1,0 +1,55 @@
+# KamiruCho
+
+KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
+
+**Development preview** · Single local administrator. Use only on a trusted private network. Recording, extensions, unattended service installation and signed releases are pending.
+
+## Build on Ubuntu
+
+Use a dedicated workspace containing this checkout. The development launcher writes its tools, build output and runtime state to sibling directories alongside the checkout. Configuration and keys default to `~/.config/kamirucho`.
+
+Install Git, curl, Rust 1.93 or later with Cargo, Node.js 22.13 or later with Corepack, a C toolchain, pkg-config, OpenSSL 3.5 with headers, and GStreamer. On Ubuntu 26.04 the media dependencies are available as follows.
+
+```sh
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+./kamirucho.sh build
+./kamirucho.sh start
+```
+
+Run as an ordinary user. The first build fetches dependencies. The built application starts locally without downloading web assets or checking for updates.
+
+The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` to a private IPv4 address and port on the VM **before first start**. The launcher saves the address and generates a local certificate. Verify the certificate fingerprint on the host before trusting it. Keep the HTTPS port and WebRTC media private.
+
+```sh
+./kamirucho.sh status
+openssl x509 -in ~/.config/kamirucho/tls.crt -noout -fingerprint -sha256
+```
+
+Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `~/.config/kamirucho/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
+
+## Live view
+
+1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account.
+2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**.
+3. Choose one, two or four tiles. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
+4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
+5. On supported heads, open the movement pad and hold an arrow. Release to stop. A focused tile also accepts arrow keys.
+
+The initial adapter expects ONVIF services on TCP 2020 and RTSP over TCP 554 with H.264 at `/stream1` and optionally `/stream2`. Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
+
+## Manual operation
+
+```sh
+./kamirucho.sh status
+./kamirucho.sh logs -f
+./kamirucho.sh stop
+./kamirucho.sh start
+./kamirucho.sh restart
+```
+
+Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
+
+## License
+
+GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.

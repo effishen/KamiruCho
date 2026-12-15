@@ -1,0 +1,252 @@
+//! One RTSP pipeline per active device/profile. Slow viewers drop old RTP.
+use crate::{Camera, Result, err, log};
+use gstreamer::{self as gst, prelude::*};
+use gstreamer_app::{AppSink, AppSinkCallbacks};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::broadcast;
+use webrtc::{
+    api::{
+        APIBuilder, interceptor_registry::register_default_interceptors, media_engine::MediaEngine,
+    },
+    interceptor::registry::Registry,
+    peer_connection::{
+        RTCPeerConnection, peer_connection_state::RTCPeerConnectionState as State,
+        sdp::session_description::RTCSessionDescription as Description,
+    },
+    rtp_transceiver::rtp_codec::RTCRtpCodecCapability,
+    track::track_local::{TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP},
+};
+
+type Packet = (bool, Arc<[u8]>);
+type Bus = broadcast::Sender<Packet>;
+#[derive(Default)]
+pub struct Streams(Mutex<HashMap<(String, u8), Weak<Bus>>>);
+
+impl Streams {
+    fn subscribe(&self, c: &Camera, profile: u8) -> broadcast::Receiver<Packet> {
+        let mut map = self.0.lock().unwrap();
+        let key = (c.id.clone(), profile);
+        if let Some(bus) = map.get(&key).and_then(Weak::upgrade) {
+            return bus.subscribe();
+        }
+        let (tx, rx) = broadcast::channel(512);
+        let bus = Arc::new(tx);
+        map.insert(key, Arc::downgrade(&bus));
+        let c = c.clone();
+        std::thread::spawn(move || {
+            let id = format!("{} profile={profile}", c.id);
+            let mut delay = 1;
+            loop {
+                log("stream.open", &id);
+                let start = Instant::now();
+                let result = pump(&c, profile, &bus);
+                if result.is_ok() || bus.receiver_count() == 0 {
+                    break;
+                }
+                if start.elapsed() > Duration::from_secs(30) {
+                    delay = 1
+                }
+                log("stream.retry", &format!("{id} wait_s={delay}"));
+                std::thread::sleep(Duration::from_secs(delay));
+                if bus.receiver_count() == 0 {
+                    break;
+                }
+                delay = (delay * 2).min(8);
+            }
+            log("stream.closed", &id);
+        });
+        rx
+    }
+}
+fn pump(c: &Camera, profile: u8, tx: &Bus) -> Result<()> {
+    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp latency=150 tcp-timeout=5000000 drop-on-latency=true \
+        src. ! application/x-rtp,media=video,encoding-name=H264 ! queue ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
+        src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
+    // Some cameras mark a standalone SEI after an already complete IDR. Browsers
+    // can treat this as a second picture and then reject dependent frames.
+    // Filter supplemental data and access unit delimiters on the browser path only, before RTP numbering.
+    let pad = pipeline
+        .by_name("nal")
+        .and_then(|n| n.static_pad("src"))
+        .ok_or("nal")?;
+    pad.add_probe(gst::PadProbeType::BUFFER, |_, info| {
+        if let Some(b) = info.buffer()
+            && let Ok(map) = b.map_readable()
+        {
+            let data = map.as_slice();
+            let payload = data
+                .strip_prefix(&[0, 0, 0, 1])
+                .or_else(|| data.strip_prefix(&[0, 0, 1]));
+            if payload
+                .and_then(|p| p.first())
+                .is_some_and(|x| matches!(x & 31, 6 | 9))
+            {
+                return gst::PadProbeReturn::Drop;
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+    let src = pipeline.by_name("src").ok_or("source")?;
+    src.set_property(
+        "location",
+        format!("rtsp://{}:554/stream{profile}", c.login.ip),
+    );
+    src.set_property("user-id", &c.login.user);
+    src.set_property("user-pw", &c.login.secret);
+    let fresh = Arc::new(AtomicBool::new(false));
+    for name in ["video", "audio"] {
+        let sink = pipeline
+            .by_name(name)
+            .ok_or("sink")?
+            .downcast::<AppSink>()
+            .map_err(|_| "sink")?;
+        let tx = tx.clone();
+        let fresh = fresh.clone();
+        sink.set_callbacks(
+            AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    let data = sample
+                        .buffer()
+                        .ok_or(gst::FlowError::Error)?
+                        .map_readable()
+                        .map_err(|_| gst::FlowError::Error)?;
+                    if name == "video" {
+                        fresh.store(true, Ordering::Relaxed)
+                    }
+                    let _ = tx.send((name == "video", Arc::from(data.as_slice())));
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+    }
+    let bus = pipeline.bus().ok_or("bus")?;
+    let mut last = Instant::now();
+    if pipeline.set_state(gst::State::Playing).is_ok() {
+        while tx.receiver_count() > 0 {
+            if bus
+                .timed_pop_filtered(
+                    gst::ClockTime::from_mseconds(400),
+                    &[gst::MessageType::Error, gst::MessageType::Eos],
+                )
+                .is_some()
+            {
+                break;
+            }
+            if fresh.swap(false, Ordering::Relaxed) {
+                last = Instant::now()
+            }
+            if last.elapsed() > Duration::from_secs(6) {
+                break;
+            }
+        }
+    }
+    let _ = pipeline.set_state(gst::State::Null);
+    if tx.receiver_count() > 0 {
+        return err("stream interrupted");
+    }
+    Ok(())
+}
+
+async fn track(pc: &RTCPeerConnection, mime: &str, clock: u32) -> Result<Arc<TrackLocalStaticRTP>> {
+    let video = clock == 90000;
+    let codec = RTCRtpCodecCapability {
+        mime_type: mime.into(),
+        clock_rate: clock,
+        channels: if video { 0 } else { 1 },
+        sdp_fmtp_line: if video {
+            "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".into()
+        } else {
+            String::new()
+        },
+        ..Default::default()
+    };
+    let track = Arc::new(TrackLocalStaticRTP::new(
+        codec,
+        if video { "image" } else { "sound" }.into(),
+        "live".into(),
+    ));
+    let sender = pc.add_track(track.clone()).await?;
+    tokio::spawn(async move {
+        let mut buf = [0; 1500];
+        while sender.read(&mut buf).await.is_ok() {}
+    });
+    Ok(track)
+}
+pub async fn answer(
+    streams: &Streams,
+    c: &Camera,
+    profile: u8,
+    offer: Description,
+    expires: Instant,
+    alive: Arc<AtomicBool>,
+) -> Result<Description> {
+    if !matches!(profile, 1 | 2) || profile as usize > c.formats.len() {
+        return err("profile");
+    }
+    let mut engine = MediaEngine::default();
+    engine.register_default_codecs()?;
+    let registry = register_default_interceptors(Registry::new(), &mut engine)?;
+    let api = APIBuilder::new()
+        .with_media_engine(engine)
+        .with_interceptor_registry(registry)
+        .build();
+    let pc = Arc::new(api.new_peer_connection(Default::default()).await?);
+    let negotiated = async {
+        let video = track(&pc, "video/H264", 90000).await?;
+        let audio = track(&pc, "audio/PCMA", 8000).await?;
+        pc.set_remote_description(offer).await?;
+        let answer = pc.create_answer(None).await?;
+        let mut gathering = pc.gathering_complete_promise().await;
+        pc.set_local_description(answer).await?;
+        tokio::time::timeout(Duration::from_secs(5), gathering.recv()).await?;
+        let desc = pc.local_description().await.ok_or("missing SDP")?;
+        Result::Ok((video, audio, desc))
+    }
+    .await;
+    let (video, audio, desc) = match negotiated {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = pc.close().await;
+            return Err(e);
+        }
+    };
+    let mut rx = streams.subscribe(c, profile);
+    let id = c.id.clone();
+    tokio::spawn(async move {
+        let started = Instant::now();
+        log("viewer.open", &id);
+        while Instant::now() < expires && alive.load(Ordering::Relaxed) {
+            let connected = match pc.connection_state() {
+                State::Connected => true,
+                State::New | State::Connecting if started.elapsed() < Duration::from_secs(15) => {
+                    false
+                }
+                _ => break,
+            };
+            match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                Ok(Ok((is_video, packet))) if connected => {
+                    let track = if is_video { &video } else { &audio };
+                    if track.write(&packet).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                    log("viewer.dropped", &format!("{id} packets={n}"))
+                }
+                _ => {}
+            }
+        }
+        let _ = pc.close().await;
+        log("viewer.closed", &id);
+    });
+    Ok(desc)
+}

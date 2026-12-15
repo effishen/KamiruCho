@@ -1,0 +1,391 @@
+mod media;
+mod onvif;
+mod store;
+use argon2::{
+    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
+    password_hash::{SaltString, rand_core::OsRng},
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+fn err<T>(msg: &'static str) -> Result<T> {
+    Err(msg.into())
+}
+fn log(action: &str, id: &str) {
+    println!(
+        "[{}] {action} {id}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    );
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Login {
+    name: String,
+    ip: Ipv4Addr,
+    user: String,
+    secret: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Camera {
+    id: String,
+    login: Login,
+    identity: String,
+    model: String,
+    firmware: String,
+    formats: Vec<String>,
+    token: String,
+}
+#[derive(Clone)]
+struct Session {
+    until: Instant,
+    alive: Arc<AtomicBool>,
+    id: String,
+}
+mod controls;
+use controls::Controls;
+struct App {
+    previews: Mutex<HashMap<String, (Instant, Camera)>>,
+    db: Mutex<store::Store>,
+    streams: media::Streams,
+    sessions: Mutex<HashMap<String, Session>>,
+    controls: Controls,
+    hash: String,
+    throttle: Mutex<Vec<Instant>>,
+    web: PathBuf,
+}
+type Shared = Arc<App>;
+type Reply = std::result::Result<Json<Value>, StatusCode>;
+const BAD: StatusCode = StatusCode::BAD_REQUEST;
+const DENIED: StatusCode = StatusCode::UNAUTHORIZED;
+const ERROR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+fn random() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+fn session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
+    if h.get("x-kamiru").and_then(|v| v.to_str().ok()) != Some("1") {
+        return Err(DENIED);
+    }
+    let key = h
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.split(';')
+                .find_map(|t| t.trim().strip_prefix("__Host-kamiru="))
+        })
+        .ok_or(DENIED)?;
+    let mut sessions = a.sessions.lock().unwrap();
+    a.previews
+        .lock()
+        .unwrap()
+        .retain(|_, (t, _)| t.elapsed() < Duration::from_secs(120));
+    sessions.retain(|_, s| s.until > Instant::now() && s.alive.load(Ordering::Relaxed));
+    sessions.get(key).cloned().ok_or(DENIED)
+}
+#[derive(Deserialize)]
+struct Password {
+    password: String,
+}
+async fn signin(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Json(p): Json<Password>,
+) -> std::result::Result<Response, StatusCode> {
+    if !h.contains_key("x-kamiru") {
+        return Err(DENIED);
+    }
+    {
+        let mut times = a.throttle.lock().unwrap();
+        times.retain(|t| t.elapsed() < Duration::from_secs(60));
+        if times.len() >= 10 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        times.push(Instant::now());
+    }
+    let hash = a.hash.clone();
+    if !tokio::task::spawn_blocking(move || {
+        PasswordHash::new(&hash).is_ok_and(|h| {
+            Argon2::default()
+                .verify_password(p.password.as_bytes(), &h)
+                .is_ok()
+        })
+    })
+    .await
+    .map_err(|_| ERROR)?
+    {
+        log("login.denied", "admin");
+        return Err(DENIED);
+    }
+    let key = random();
+    a.sessions.lock().unwrap().insert(
+        key.clone(),
+        Session {
+            until: Instant::now() + Duration::from_secs(28800),
+            alive: Arc::new(AtomicBool::new(true)),
+            id: random(),
+        },
+    );
+    log("login.ok", "admin");
+    Ok((
+        [(
+            header::SET_COOKIE,
+            format!(
+                "__Host-kamiru={key}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800"
+            ),
+        )],
+        Json(json!({})),
+    )
+        .into_response())
+}
+async fn logout(State(a): State<Shared>, h: HeaderMap) -> Reply {
+    let s = session(&a, &h)?;
+    s.alive.store(false, Ordering::Relaxed);
+    a.controls.stop(Some(&s.id)).await;
+    log("logout", "admin");
+    Ok(Json(json!({})))
+}
+fn overview(c: &Camera) -> Value {
+    json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty()})
+}
+async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
+    session(&a, &h)?;
+    let db = a.db.lock().unwrap();
+    let cameras = db.cameras().map_err(|_| ERROR)?;
+    Ok(Json(
+        json!({"cameras":cameras.iter().map(overview).collect::<Vec<_>>(),"layout":serde_json::from_str::<Value>(&db.layout()).ok(),"version":env!("CARGO_PKG_VERSION")}),
+    ))
+}
+#[derive(Deserialize)]
+struct Register {
+    #[serde(flatten)]
+    login: Login,
+    save: bool,
+    expected: Option<String>,
+}
+async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Register>) -> Reply {
+    let s = session(&a, &h)?;
+    log("camera.inspect", "admin");
+    let mut c = onvif::inspect(input.login).await.map_err(|_| {
+        log("camera.inspect.failed", "admin");
+        StatusCode::BAD_GATEWAY
+    })?;
+    let db = a.db.lock().unwrap();
+    let existing = db.cameras().map_err(|_| ERROR)?;
+    for other in &existing {
+        if other.identity == c.identity {
+            c.id = other.id.clone()
+        } else if other.login.ip == c.login.ip {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+    if input.expected.as_ref().is_some_and(|id| id != &c.id) {
+        return Err(StatusCode::CONFLICT);
+    }
+    if input.save {
+        db.save(&c).map_err(|_| ERROR)?;
+        a.previews.lock().unwrap().remove(&s.id);
+        log("camera.saved", &c.id);
+    } else {
+        c.id = random();
+        a.previews
+            .lock()
+            .unwrap()
+            .insert(s.id, (Instant::now(), c.clone()));
+        log("camera.inspect.ok", "admin")
+    }
+    Ok(Json(overview(&c)))
+}
+#[derive(Serialize, Deserialize)]
+struct Layout {
+    count: usize,
+    slots: Vec<String>,
+}
+async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) -> Reply {
+    session(&a, &h)?;
+    let db = a.db.lock().unwrap();
+    let cameras = db.cameras().map_err(|_| ERROR)?;
+    if !matches!(l.count, 1 | 2 | 4)
+        || l.slots.len() != 4
+        || l.slots
+            .iter()
+            .any(|id| !id.is_empty() && !cameras.iter().any(|c| c.id == *id))
+    {
+        return Err(BAD);
+    }
+    db.save_layout(&serde_json::to_string(&l).map_err(|_| BAD)?)
+        .map_err(|_| ERROR)?;
+    log("layout.saved", "admin");
+    Ok(Json(json!({})))
+}
+fn lookup(a: &App, id: &str) -> std::result::Result<Camera, StatusCode> {
+    a.db.lock()
+        .unwrap()
+        .cameras()
+        .map_err(|_| ERROR)?
+        .into_iter()
+        .find(|c| c.id == id)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+async fn offer(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Path((id, profile)): Path<(String, u8)>,
+    Json(offer): Json<webrtc::peer_connection::sdp::session_description::RTCSessionDescription>,
+) -> Reply {
+    let s = session(&a, &h)?;
+    let c = match lookup(&a, &id) {
+        Err(StatusCode::NOT_FOUND) => a
+            .previews
+            .lock()
+            .unwrap()
+            .get(&s.id)
+            .filter(|(t, c)| t.elapsed() < Duration::from_secs(120) && c.id == id)
+            .map(|(_, c)| c.clone())
+            .ok_or(StatusCode::NOT_FOUND)?,
+        other => other?,
+    };
+    let response = media::answer(&a.streams, &c, profile, offer, s.until, s.alive)
+        .await
+        .map_err(|_| {
+            log("viewer.failed", &c.id);
+            BAD
+        })?;
+    Ok(Json(json!(response)))
+}
+
+async fn asset(
+    State(a): State<Shared>,
+    Path(name): Path<String>,
+) -> std::result::Result<Response, StatusCode> {
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err(BAD);
+    }
+    let mime = if name.ends_with(".js") {
+        "text/javascript"
+    } else if name.ends_with(".css") {
+        "text/css"
+    } else {
+        return Err(BAD);
+    };
+    let data = tokio::fs::read(a.web.join("assets").join(name))
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    Ok(([(header::CONTENT_TYPE, mime)], data).into_response())
+}
+fn admin(conf: &std::path::Path) -> Result<String> {
+    let hash = conf.join("admin.hash");
+    if !hash.exists() {
+        use std::io::Write;
+        let pw = random();
+        let encoded = Argon2::default()
+            .hash_password(pw.as_bytes(), &SaltString::generate(&mut OsRng))
+            .map_err(|_| "hash failed")?
+            .to_string();
+        std::fs::File::create_new(conf.join("admin.initial"))?.write_all(pw.as_bytes())?;
+        std::fs::File::create_new(&hash)?.write_all(encoded.as_bytes())?;
+        log(
+            "admin.created",
+            "read admin.initial in the protected configuration directory",
+        );
+    }
+    Ok(std::fs::read_to_string(hash)?)
+}
+#[tokio::main]
+async fn main() {
+    std::panic::set_hook(Box::new(|_| log("internal.panic", "core")));
+    if run().await.is_err() {
+        log(
+            "startup.failed",
+            "check files, bind address, certificates and database",
+        );
+        std::process::exit(1)
+    }
+}
+async fn run() -> Result<()> {
+    use axum_server::tls_openssl::OpenSSLConfig;
+    use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod, SslVersion};
+    let root = PathBuf::from(std::env::var("KAMIRU_STATE")?);
+    let conf = PathBuf::from(std::env::var("KAMIRU_CONFIG")?);
+    let addr: SocketAddr = std::env::var("KAMIRU_ADDR")?.parse()?;
+    if !matches!(addr.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {
+        return err("nonlocal");
+    }
+    let lock = std::fs::File::create(root.join("instance.lock"))?;
+    lock.try_lock()?;
+    gstreamer::init()?;
+    let mut tls = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
+    tls.set_min_proto_version(Some(SslVersion::TLS1_3))?;
+    tls.set_groups_list("X25519MLKEM768:X25519:P-256")?;
+    tls.set_certificate_file(conf.join("tls.crt"), SslFiletype::PEM)?;
+    tls.set_private_key_file(conf.join("tls.key"), SslFiletype::PEM)?;
+    tls.check_private_key()?;
+    let config = OpenSSLConfig::from_acceptor(Arc::new(tls.build()));
+    let db = store::Store::open(&root, &conf)?;
+    db.cameras()?;
+    let app = Arc::new(App {
+        previews: Default::default(),
+        db: Mutex::new(db),
+        streams: Default::default(),
+        controls: Default::default(),
+        sessions: Default::default(),
+        hash: admin(&conf)?,
+        throttle: Default::default(),
+        web: PathBuf::from(std::env::var("KAMIRU_WEB")?),
+    });
+    let index = std::fs::read_to_string(app.web.join("index.html"))?;
+    let router=Router::new().route("/",get(move||async{Html(index)})).route("/assets/{name}",get(asset))
+        .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
+        .route("/api/login",post(signin))
+        .route("/api/logout",post(logout))
+        .route("/api/site",get(list)).route("/api/cameras",post(register))
+        .route("/api/layout",post(layout))
+        .route("/api/offer/{id}/{profile}",post(offer))
+        .route("/api/controllers",get(controls::owners))
+        .route("/api/move/{id}/{dir}",post(controls::motion))
+        .layer(DefaultBodyLimit::max(65536))
+        .layer(axum::middleware::from_fn(|req:axum::extract::Request,next:axum::middleware::Next|async move{
+            let mut r=next.run(req).await;
+            for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
+                r.headers_mut().insert(k,axum::http::HeaderValue::from_static(v));
+            }
+            r
+        })).with_state(app.clone());
+    let handle = axum_server::Handle::new();
+    let shutdown = handle.clone();
+    tokio::spawn(async move {
+        let mut term =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}}
+        log("shutdown.requested", "core");
+        shutdown.graceful_shutdown(Some(Duration::from_secs(4)));
+    });
+    log("startup.bind", env!("CARGO_PKG_VERSION"));
+    axum_server::bind_openssl(addr, config)
+        .handle(handle)
+        .serve(router.into_make_service())
+        .await?;
+    app.controls.stop(None).await;
+    log("shutdown.complete", "core");
+    Ok(())
+}

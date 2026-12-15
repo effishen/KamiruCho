@@ -1,0 +1,12 @@
+/target/
+/web/dist/
+node_modules/
+.env*
+*.log
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.crt
+/runtime/
+/secrets/
