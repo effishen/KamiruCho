@@ -15,6 +15,8 @@ impl Session {
     pub fn actor(&self) -> String {
         if self.admin() {
             "admin".into()
+        } else if self.id.starts_with("game:") {
+            format!("game-{}", &exports::digest(self.id.as_bytes())[..12])
         } else {
             format!("viewer-{}", &exports::digest(self.name.as_bytes())[..12])
         }

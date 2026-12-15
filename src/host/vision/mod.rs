@@ -507,3 +507,32 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
     log("vision.indexed", &format!("{camera} samples={count}"));
     Ok(json!({"count":count,"startMs":start,"endMs":end,"partial":end-start>60000}))
 }
+
+/// Never answer a game from a full-frame index. A fresh replay job runs on
+/// the approved crop without touching live tracks or writing observations.
+pub(super) async fn game_ready(a: &App, camera: &str) -> bool {
+    let Ok(g) = a.host.grant(ID, Some("models.local"), Some(camera)) else {
+        return false;
+    };
+    g.call(a, json!({"op":"engine"}))
+        .await
+        .is_ok_and(|v| v["engine"] == "ready")
+}
+pub(super) async fn game_objects(
+    a: &App,
+    camera: &str,
+    jpeg: &[u8],
+    stamp: i64,
+) -> Http<(Grant, Value)> {
+    let g = a.host.grant(ID, Some("models.local"), Some(camera))?;
+    let _slot = REPLAY
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let reply=g.call(a,json!({"op":"replay","camera":camera,"job":random(),"jpeg":STANDARD.encode(jpeg),"stamp":stamp})).await?;
+    if reply["engine"] != "ready" || reply["sampled"] != true {
+        return Err(UNAVAILABLE);
+    }
+    let objects=reply["objects"].as_array().ok_or(UNAVAILABLE)?.iter()
+        .map(|o|json!({"label":o["label"],"box":o["box"],"score":o["score"],"color":o["color"],"state":o["state"]})).collect::<Vec<_>>();
+    Ok((g, Value::Array(objects)))
+}

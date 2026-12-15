@@ -123,6 +123,7 @@ struct App {
     frames: frames::Pool,
     recording: recording::Manager,
     host: host::Host,
+    public_cert: String,
     sessions: Mutex<HashMap<String, Session>>,
     controls: Controls,
     hash: String,
@@ -547,7 +548,8 @@ async fn run() -> Result<()> {
     let mut tls = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
     tls.set_min_proto_version(Some(SslVersion::TLS1_3))?;
     tls.set_groups_list("X25519MLKEM768:X25519:P-256")?;
-    tls.set_certificate_file(conf.join("tls.crt"), SslFiletype::PEM)?;
+    let leaf = openssl::x509::X509::from_pem(&std::fs::read(conf.join("tls.crt"))?)?;
+    tls.set_certificate(&leaf)?;
     tls.set_private_key_file(conf.join("tls.key"), SslFiletype::PEM)?;
     tls.check_private_key()?;
     let config = OpenSSLConfig::from_acceptor(Arc::new(tls.build()));
@@ -557,6 +559,7 @@ async fn run() -> Result<()> {
     let app = Arc::new(App {
         started: Instant::now(),
         host: Default::default(),
+        public_cert: String::from_utf8(leaf.to_pem()?)?,
         recording: recording::Manager::load(&db, &root),
         state: root,
         previews: Default::default(),
@@ -577,6 +580,8 @@ async fn run() -> Result<()> {
         .route("/api/login",post(signin))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
+        .route("/api/kurokoro",post(host::kurokoro::admin).layer(DefaultBodyLimit::max(16384)))
+        .route("/api/kurokoro/v1",post(host::kurokoro::game).layer(DefaultBodyLimit::max(4096)))
         .route("/api/intelligence",post(host::intelligence::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/automation",post(host::automation::handle).get(host::automation::unread).layer(DefaultBodyLimit::max(800000)))
         .route("/api/vision",post(host::vision::handle).layer(DefaultBodyLimit::max(800000)))
@@ -629,6 +634,7 @@ async fn run() -> Result<()> {
     launcher::status(&app)?;
     app.host.boot(&app.db).await?;
     recording::boot(&app);
+    host::kurokoro::start(&app);
     host::vision::start(&app);
     host::automation::start(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));

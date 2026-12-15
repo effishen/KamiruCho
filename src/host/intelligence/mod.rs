@@ -315,3 +315,45 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
     }
     Ok(Json(result))
 }
+
+pub(super) fn game_models(a: &App) -> Http<Value> {
+    if a.host.grant(ID, Some("frames.still"), None).is_err() {
+        return Ok(json!([]));
+    }
+    Ok(Value::Array(
+        provider::list(a)?
+            .as_array()
+            .ok_or(ERROR)?
+            .iter()
+            .filter(|m| m["allowFrame"] == true)
+            .map(|m| json!({"id":m["id"],"revision":m["revision"],"name":m["name"]}))
+            .collect(),
+    ))
+}
+pub(super) fn game_model(a: &App, camera: &str, id: &str, revision: &str) -> Http<()> {
+    let grant = a.host.grant(ID, Some("model.prompt"), Some(camera))?;
+    if !permits(&grant, "frames.still")
+        || !game_models(a)?
+            .as_array()
+            .ok_or(ERROR)?
+            .iter()
+            .any(|p| p["id"] == id && p["revision"] == revision)
+    {
+        return Err(FORBIDDEN);
+    }
+    Ok(())
+}
+pub(super) async fn game_ask(
+    a: &App,
+    camera: &str,
+    id: &str,
+    revision: &str,
+    text: &str,
+    jpeg: &[u8],
+) -> Http<String> {
+    game_model(a, camera, id, revision)?;
+    if !text_ok(text, 600) {
+        return Err(BAD);
+    }
+    provider::game(a, camera, id, revision, text, jpeg).await
+}

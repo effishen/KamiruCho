@@ -25,6 +25,8 @@ type Metrics = {
   memoryKiB: number | null;
   freeBytes: number | null;
   sessions: number;
+  games: number;
+  eyes: number;
   cameras: number;
   sampledAt: number;
   streams: Sample[];
@@ -136,6 +138,11 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                 </b>
               </div>
             </div>
+            {data.games > 0 && (
+              <p>
+                KuroKoro · {data.games} paired games · {data.eyes} active eyes
+              </p>
+            )}
             <p>
               Extension workers · {data.extensions.running} active of{" "}
               {data.extensions.installed} installed · {data.extensions.faults}{" "}

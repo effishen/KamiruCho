@@ -95,6 +95,8 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
                         id.clone(),
                         if l.owner == s.id {
                             "You"
+                        } else if l.owner.starts_with("game:") {
+                            "KuroKoro"
                         } else {
                             "Other session"
                         },
@@ -152,7 +154,7 @@ pub struct Position {
     y: f32,
 }
 
-fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
+pub(crate) fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
     c.positions
         .iter()
         .filter(|p| allowed.is_empty() || allowed.contains(&p.id))
@@ -372,6 +374,31 @@ pub async fn motion(
     Ok(Json(json!({})))
 }
 
+pub(crate) async fn game(
+    a: &Shared,
+    s: &crate::Session,
+    id: &str,
+    action: &str,
+    preset: String,
+) -> Result<(), StatusCode> {
+    if !s.id.starts_with("game:")
+        || s.permissions(id).preset_ids.is_empty()
+        || !matches!(action, "preset" | "renew" | "stop")
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    perform(
+        a,
+        s,
+        id,
+        Command {
+            action: action.to_owned(),
+            preset,
+            ..Default::default()
+        },
+    )
+    .await
+}
 async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Result<(), StatusCode> {
     let issued = Instant::now();
     let grant = s.permissions(id);
@@ -405,6 +432,9 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             return Err(StatusCode::CONFLICT);
         }
         if matches!(action, "stop" | "override") {
+            if s.id.starts_with("game:") && lease.is_none() {
+                return Ok(());
+            }
             let target = lease.take().map(|l| l.camera).unwrap_or(c);
             if !halt(&target).await {
                 return Err(StatusCode::BAD_GATEWAY);

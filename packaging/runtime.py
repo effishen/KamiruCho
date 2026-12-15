@@ -15,6 +15,8 @@ def activity(root):
         data = sock.makefile("rb").read(4096)
     result = json.loads(data)
     fields = ["uptime", "users", "sessions", "cameras", "subscriptions", "recordings", "plugins", "jobs", "faults"]
+    if "games" in result:
+        fields.insert(5, "games")
     if any(type(result.get(k)) is not int or result[k] < 0 for k in fields):
         raise ValueError("invalid status")
     print(f"[{int(time.time())}] activity", *(f"{k}={result[k]}" for k in fields))

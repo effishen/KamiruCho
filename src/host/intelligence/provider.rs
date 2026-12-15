@@ -326,3 +326,58 @@ pub(super) async fn ask(a: &App, user: &Session, g: &Grant, req: Request) -> Htt
         }
     }
 }
+
+/// A game can address only the specific approved revision. No endpoint,
+/// stored prompt, search context or uncropped still comes from the client.
+pub(super) async fn game(
+    a: &App,
+    camera: &str,
+    id: &str,
+    revision: &str,
+    prompt: &str,
+    jpeg: &[u8],
+) -> Http<String> {
+    let g = a.host.grant(ID, Some("frames.still"), Some(camera))?;
+    let _slot = ACTIVE
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let engine = &a.host.intelligence;
+    let epoch = engine.epoch.load(Ordering::Acquire);
+    let p = {
+        let db = a.db.lock().unwrap();
+        let p = load(&db)
+            .map_err(|_| ERROR)?
+            .into_iter()
+            .find(|p| p.id == id && p.revision == revision && p.allow_frame)
+            .ok_or(FORBIDDEN)?;
+        p.validate(&db).map_err(|_| FORBIDDEN)?;
+        p
+    };
+    let valid = || {
+        permits(&g, "model.prompt") && g.valid(a) && epoch == engine.epoch.load(Ordering::Acquire)
+    };
+    if !valid() {
+        return Err(CONFLICT);
+    }
+    log("game.model_request", camera);
+    let reply = complete(&p, prompt, Some(jpeg));
+    tokio::pin!(reply);
+    let result = loop {
+        tokio::select! {
+            result=&mut reply=>break result,
+            _=tokio::time::sleep(Duration::from_millis(80))=>if !valid(){return Err(CONFLICT)}
+        }
+    };
+    if !valid() {
+        return Err(CONFLICT);
+    }
+    log(
+        if result.is_ok() {
+            "game.model_complete"
+        } else {
+            "game.model_failed"
+        },
+        camera,
+    );
+    result.map_err(|_| UNAVAILABLE)
+}

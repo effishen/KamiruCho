@@ -108,3 +108,9 @@ The signed Recording worker can add `stream.h265` to its ordered permissions aft
 The official `effishen.tapo` driver uses `camera.status`, `tapo.read` and `tapo.control`. Core supplies the model, firmware and selected stream counters. Device read access requires an assigned camera, an authenticated administrator and a trusted local certificate. A write also requires enabled changes, explicit confirmation, an unchanged supported value and an idle head. Core validates the worker's proposal against a fixed set of allowed operations.
 
 Core connects directly to the registered camera on HTTPS port 443 with certificate pinning. The type 3 device protocol requires a SHA-256 challenge, a tagged encrypted request and TLS. Core offers hybrid key exchange where supported. A camera may negotiate conventional TLS and its own device protocol. The driver receives no session tokens or raw replies. Removing an assignment clears its saved trust.
+
+## KuroKoro game access
+
+The official `effishen.kurokoro` plugin uses `eyes.pair`, `eyes.live`, `eyes.observe`, `eyes.objects`, `eyes.question`, `eyes.recent`, `eyes.audio`, `eyes.archive` and `eyes.preset`. The worker classifies approved views and observations. It cannot open a camera, authenticate games, access a microphone or recording, or send movement commands directly.
+
+Core handles ephemeral game sessions and enforces per-eye grants. It rounds crop boundaries inward before forwarding images. It requires independent camera assignments for optional services and a matching approved model revision for questions. The [game protocol](https://github.com/effishen/KamiruCho-Plugin-KuroKoro/blob/main/API.md) has its own version and rejects cookies. Speaker access is unavailable.

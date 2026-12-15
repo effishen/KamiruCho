@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.18 · Development preview
+
+- Pair local games through the optional KuroKoro plugin. Give each game an independent expiry, camera aliases, crops and frame limits.
+- Manage game access in **Eyes**. Allow recent clips, audio, archive access, local model questions and movement to selected presets separately.
+- Keep game sessions in memory, cancel work after revocation and preserve other eyes during camera removal. Report active games in System health and launcher status.
+
 ## 0.1.0-dev.17 · Development preview
 
 - Add support for the optional Tapo family driver. Check profile codecs and estimate storage without saving video.

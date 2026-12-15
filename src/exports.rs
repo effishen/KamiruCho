@@ -425,3 +425,77 @@ pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8
     }
     Ok(frames)
 }
+
+/// Always produce a separate, bounded copy. The source may have a display
+/// matrix. FFmpeg applies it before fitting to the same raster as live Eyes.
+pub(crate) async fn game_clip(
+    bytes: Vec<u8>,
+    [l, t, r, b]: [u16; 4],
+    fps: u8,
+    audio: bool,
+) -> Http<Vec<u8>> {
+    if !(1..=6).contains(&fps) || l >= r || r > 640 || t >= b || b > 360 {
+        return Err(BAD);
+    }
+    let _permit = FILTERS
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let filter = format!(
+        "fps={fps},scale=640:360:flags=bilinear,format=yuv420p,crop={}:{}:{l}:{t}:exact=1,setsar=1",
+        r - l,
+        b - t
+    );
+    let mut cmd = sandbox();
+    cmd.args([
+        "/usr/bin/ffmpeg",
+        "-nostdin",
+        "-v",
+        "error",
+        "-xerror",
+        "-protocol_whitelist",
+        "pipe",
+        "-filter_threads",
+        "1",
+        "-threads",
+        "2",
+        "-f",
+        "mov",
+        "-i",
+        "pipe:0",
+        "-map",
+        "0:v:0",
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+        "-sn",
+        "-dn",
+        "-t",
+        "60",
+        "-vf",
+        &filter,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "22",
+        "-g",
+        "12",
+        "-threads",
+        "1",
+    ]);
+    if audio {
+        cmd.args(["-map", "0:a:0?", "-c:a", "aac", "-ac", "1", "-b:a", "64k"]);
+    } else {
+        cmd.arg("-an");
+    }
+    cmd.args([
+        "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof",
+        "-f",
+        "mp4",
+        "pipe:1",
+    ]);
+    transform(cmd, vec![bytes], 16 * 1024 * 1024).await
+}

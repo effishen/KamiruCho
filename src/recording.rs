@@ -66,6 +66,28 @@ pub struct Manager {
     reads: Semaphore,
 }
 impl Manager {
+    pub(crate) fn recent_enabled(&self, id: &str) -> bool {
+        let s = self.state.lock().unwrap();
+        s.policy.enabled
+            && s.policy.cameras.iter().any(|v| v == id)
+            && s.current.as_ref().is_some_and(|p| p.library)
+    }
+    pub(crate) async fn recent(
+        &self,
+        id: &str,
+        since: i64,
+    ) -> std::result::Result<Value, StatusCode> {
+        if !self.recent_enabled(id) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let pkg = self.current()?;
+        self.rpc(
+            &pkg,
+            json!({"op":"list","camera":id,"allowed":[id],"since":since/1000,"limit":128}),
+            false,
+        )
+        .await
+    }
     pub fn activity(&self) -> (usize, usize, usize, usize) {
         let s = self.state.lock().unwrap();
         let recording = s
@@ -315,6 +337,7 @@ pub async fn reorient(a: &Shared, c: &Camera) -> std::result::Result<usize, Stat
             .collect::<Vec<_>>()
     };
     let paused = host::reorient(a, c).map_err(|_| ERROR)?;
+    host::kurokoro::forget_camera(a, &c.id);
     a.frames.invalidate(&c.id);
     a.controls.clear(&c.id).await;
     m.drain(&keep).await;
@@ -921,6 +944,16 @@ pub async fn read(
     id: &str,
     export: bool,
 ) -> std::result::Result<(Value, Vec<u8>, access::Grant), StatusCode> {
+    read_scoped(a, s, id, export, true).await
+}
+
+pub(crate) async fn read_scoped(
+    a: &App,
+    s: &Session,
+    id: &str,
+    export: bool,
+    allow_archive: bool,
+) -> std::result::Result<(Value, Vec<u8>, access::Grant), StatusCode> {
     if !s.admin()
         && !s
             .grants
@@ -942,7 +975,11 @@ pub async fn read(
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let query = json!({"op":"open","id":id});
-    let archive = m.archive.current();
+    let archive = if allow_archive {
+        m.archive.current()
+    } else {
+        None
+    };
     let meta = match pkg.call(&m.media, None, query.clone()).await {
         Ok(local) => local,
         Err(_) if archive.is_some() => pkg

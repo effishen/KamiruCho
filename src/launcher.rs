@@ -68,7 +68,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
         })
         .count();
     Ok(
-        json!({"version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),"cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,"recordings":recording,"plugins":installed+additional,"jobs":jobs+workers,"faults":bad+failed+faults}),
+        json!({"version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),"cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,"games":a.host.games().0,"recordings":recording,"plugins":installed+additional,"jobs":jobs+workers,"faults":bad+failed+faults}),
     )
 }
 

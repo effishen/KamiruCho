@@ -186,12 +186,18 @@ The index holds local observations and image features. Protect it like recording
 
 No model server is required. An optional private server receives only explicit requests. Stills require a separate permission and a reviewed send. Clips and audio cannot be submitted to the model. Read the [model setup and privacy instructions](https://github.com/effishen/KamiruCho-Plugin-Intelligence#optional-model-servers) before use.
 
-## License
-
-GNU GPL version 3. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md). Dependencies retain their respective licenses.
-
 ## Local alerts
 
 [Automation](https://github.com/effishen/KamiruCho-Plugin-Automation) handles schedules and camera outages. Install it, assign cameras and enable it. Choose **New rule** or open an Intelligence draft with **Review in Automation**. Set the conditions and action, select **Test history**, review the evidence, then select **Enable rule**. Use **Save paused** to keep it inactive.
 
 Visual rules need Vision on the same camera. Recording actions require Event mode on that camera. The bell opens the shared administrator inbox. Check recording availability at the alert time. See [triggers and limits](https://github.com/effishen/KamiruCho-Plugin-Automation#triggers) for timing, history and reference matching.
+
+## Game access
+
+Use `./kamirucho.sh --prepare kurokoro` and install the signed [KuroKoro plugin](https://github.com/effishen/KamiruCho-Plugin-KuroKoro). Assign cameras and enable the plugin. Under **Installed → KuroKoro → Eyes → Pair a game**, set the time limit, select cameras and draw the allowed areas. Pair only trusted games. **Revoke** ends access. A new game gets silent, rate-limited views. Enable additional permissions separately.
+
+A crop follows the image if someone moves the camera. Changing orientation removes the affected game views. Stopping or restarting the plugin or Core ends all games. The [game API](https://github.com/effishen/KamiruCho-Plugin-KuroKoro/blob/main/API.md) is independent of browser sign-in.
+
+## License
+
+GNU GPL version 3. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md). Dependencies retain their respective licenses.
