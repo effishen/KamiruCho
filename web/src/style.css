@@ -836,3 +836,31 @@ input {
     justify-content: center;
   }
 }
+.accounts table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+}
+.accounts th,
+.accounts td {
+  padding: 9px 4px;
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.accounts tr :first-child {
+  text-align: left;
+}
+.accounts input[type="checkbox"] {
+  height: 19px;
+  width: 19px;
+  margin: 0;
+  accent-color: #3ecaa8;
+}
+.accounts label,
+.signin label {
+  display: block;
+  margin-top: 12px;
+}
+.accounts form .spread {
+  margin-top: 10px;
+}

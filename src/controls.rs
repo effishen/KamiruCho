@@ -50,6 +50,9 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let s = session(&a, &h)?;
     let mut out = HashMap::new();
     for (id, head) in a.controls.0.lock().unwrap().iter() {
+        if !s.permissions(id).view {
+            continue;
+        }
         match head.try_lock() {
             Ok(l) => {
                 if let Some(l) = l.as_ref() {
@@ -105,6 +108,9 @@ pub async fn motion(
     Path((id, dir)): Path<(String, String)>,
 ) -> Reply {
     let s = session(&a, &h)?;
+    if !s.permissions(&id).pan {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let c = lookup(&a, &id)?;
     if c.token.is_empty() || !matches!(dir.as_str(), "left" | "right" | "up" | "down" | "stop") {
         return Err(BAD);

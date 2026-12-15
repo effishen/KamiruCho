@@ -28,11 +28,21 @@ export KAMIRU_ADDR="$(<"$address")"
 url="https://$KAMIRU_ADDR"
 running(){
     [[ -s "$pidfile" ]] && read -r pid stamp < "$pidfile" &&
-    [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] &&
-    { [[ "$(readlink "/proc/$pid/exe")" == "$bin" ]] || [[ "$(readlink "/proc/$pid/exe")" == "$bin (deleted)" ]]; }
+    [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] || return 1
+    local actual
+    actual=$(readlink "/proc/$pid/exe") || return 1
+    [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" =~ ^/opt/kamirucho/releases/[a-f0-9]{64}/kamirucho$ ]]
 }
+source "$PWD/packaging/service.sh"
+if ! managed && [[ -s "$KAMIRU_STATE/manual-release" ]];then
+    release=$(<"$KAMIRU_STATE/manual-release")
+    [[ "$release" =~ ^/opt/kamirucho/releases/[a-f0-9]{64}$ ]] && verify_release "$release" || exit 1
+    bin="$release/kamirucho"
+    export KAMIRU_WEB="$release/web"
+fi
 ready(){ curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/ready"; }
 status(){
+    if managed;then service_status;return;fi
     if ! running; then log "core stopped";return 1;fi
     local version
     if ! version=$(ready); then log "core running but not ready PID=$pid";return 1;fi
@@ -40,12 +50,14 @@ status(){
     if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
 }
 stop(){
+    if managed;then service_privileges;sudo systemctl stop "$unit";log "service stopped";return;fi
     if ! running;then log "core stopped";return;fi
     kill -TERM "$pid"
     for _ in {1..100};do if ! running;then log "core stopped";return;fi;sleep .1;done
     log "shutdown timed out";return 1
 }
 build(){
+    if managed;then prepare_service;return;fi
     log "building Core"
     cargo build --locked -j 2 --quiet
     log "building web interface"
@@ -55,9 +67,21 @@ build(){
     else
         : > "$KAMIRU_STATE/built-revision"
     fi
+    if [[ -f "$KAMIRU_STATE/manual-release" ]];then unlink "$KAMIRU_STATE/manual-release";fi
+    bin="$CARGO_TARGET_DIR/debug/kamirucho"
+    export KAMIRU_WEB="$PWD/web/dist"
     log "build complete"
 }
+restart_core(){
+    if managed;then service_privileges;activate restart;else stop;start start;fi
+}
 start(){
+    if managed;then
+        if ! systemctl is-active --quiet "$unit";then
+            service_privileges;sudo systemctl start "$unit"; service_ready
+        fi
+        service_status;return
+    fi
     if running;then status;return;fi
     if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" ]];then build;fi
     if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
@@ -111,17 +135,16 @@ update_source(){
         build
         log "build prepared, restart to activate"
     fi
-    if [[ "$mode" == restart ]];then stop; start start;fi
+    if [[ "$mode" == restart ]];then restart_core;fi
 }
 case "$*" in
     "")
-        if ! running;then start start;exit;fi
-        status
+        if managed;then start start;elif ! running;then start start;exit;else status;fi
         if [[ -t 0 ]];then
             read -r -p "[U]pdate source, [R]estart, or Enter to keep running: " choice || exit 0
             case "$choice" in
                 u|U) update_source prepare;;
-                r|R) if confirm "Restart and disconnect active viewers?";then stop;start start;fi;;
+                r|R) if confirm "Restart and disconnect active viewers?";then restart_core;fi;;
             esac
         fi;;
     build) build;;
@@ -131,7 +154,19 @@ case "$*" in
     "--update --force-restart"|"--force-restart --update") update_source restart;;
     status) status;;
     stop) stop;;
-    restart|--force-restart) stop; start start;;
-    logs|"logs -f") exec 9>&-; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    restart|--force-restart) restart_core;;
+    --install-service) service_install;;
+    --uninstall-service) service_remove;;
+    --rollback) managed || { log "no managed release";exit 1; };service_privileges;activate rollback;;
+    doctor)
+        for component in rtspsrc rtph264depay h264parse rtph264pay appsink;do
+            gst-inspect-1.0 "$component" >/dev/null || { log "missing GStreamer component $component";exit 1; }
+        done
+        log "media components present"
+        openssl x509 -checkend 86400 -in "$KAMIRU_CONFIG/tls.crt" -noout >/dev/null
+        log "local certificate valid for at least one day"
+        if managed;then verify_release "$(readlink "$appdir/current")";log "installed release checksums verified";fi
+        status;;
+    logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

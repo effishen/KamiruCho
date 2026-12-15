@@ -2,7 +2,7 @@
 
 KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
 
-**Development preview** · Single local administrator. Use only on a trusted private network. Recording, extensions, unattended service installation and signed releases are pending.
+**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Recording, extensions and signed releases are pending.
 
 ## Build on Ubuntu
 
@@ -47,7 +47,25 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 - Double-click to maximise or restore. When digitally zoomed, drag the picture to pan and use the header to reposition the window.
 - Use **+** below the workspace for another window, up to four. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes and stacking order.
 
-## Manual operation
+## Users and access
+
+Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen and Move for each camera. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layout.
+
+## Optional Ubuntu service
+
+Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. Keep this checkout and its sibling runtime directory for administration.
+
+```sh
+./kamirucho.sh --install-service
+./kamirucho.sh doctor
+./kamirucho.sh status
+```
+
+The launcher builds an optimised release, transfers the encrypted database and keys, and enables a non-root systemd service. Installed builds live under `/opt/kamirucho`, configuration under `/etc/kamirucho`, and service state under `/var/lib/kamirucho`. Startup does not require a build, GitHub or a user session. The system journal holds service logs.
+
+Use `./kamirucho.sh --uninstall-service` to disable and remove registration and copy current state back for manual use. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
+
+## Operation
 
 ```sh
 ./kamirucho.sh status
@@ -63,7 +81,7 @@ When Core is already running, start `./kamirucho.sh` in an interactive terminal 
 - `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
 
-These commands operate on the source checkout. Signed package updates and automatic rollback are pending.
+These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Back up data before migrations. Signed package updates are pending.
 
 Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
 

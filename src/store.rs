@@ -8,13 +8,13 @@ use rusqlite::{Connection, params};
 use std::{fs, io::Write, path::Path};
 
 pub struct Store {
-    db: Connection,
+    pub(crate) db: Connection,
     key: [u8; 32],
 }
 impl Store {
     pub fn open(root: &Path, conf: &Path) -> Result<Self> {
         let db = Connection::open(root.join("core.sqlite"))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
         let path = conf.join("vault.key");
         if !path.exists()
             && db.query_row("SELECT count(*) FROM cameras", [], |r| r.get::<_, i64>(0))? == 0
@@ -71,16 +71,14 @@ impl Store {
         )?;
         Ok(())
     }
-    pub fn layout(&self) -> String {
+    pub fn layout(&self, key: &str) -> String {
         self.db
-            .query_row("SELECT v FROM settings WHERE k='layout'", [], |r| r.get(0))
+            .query_row("SELECT v FROM settings WHERE k=?1", [key], |r| r.get(0))
             .unwrap_or_default()
     }
-    pub fn save_layout(&self, data: &str) -> Result<()> {
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings VALUES('layout',?1)",
-            [data],
-        )?;
+    pub fn save_layout(&self, key: &str, data: &str) -> Result<()> {
+        self.db
+            .execute("INSERT OR REPLACE INTO settings VALUES(?1,?2)", [key, data])?;
         Ok(())
     }
 }

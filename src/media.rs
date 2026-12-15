@@ -187,6 +187,7 @@ pub async fn answer(
     offer: Description,
     expires: Instant,
     alive: Arc<AtomicBool>,
+    listen: bool,
 ) -> Result<Description> {
     if !matches!(profile, 1 | 2) || profile as usize > c.formats.len() {
         return err("profile");
@@ -201,7 +202,11 @@ pub async fn answer(
     let pc = Arc::new(api.new_peer_connection(Default::default()).await?);
     let negotiated = async {
         let video = track(&pc, "video/H264", 90000).await?;
-        let audio = track(&pc, "audio/PCMA", 8000).await?;
+        let audio = if listen {
+            Some(track(&pc, "audio/PCMA", 8000).await?)
+        } else {
+            None
+        };
         pc.set_remote_description(offer).await?;
         let answer = pc.create_answer(None).await?;
         let mut gathering = pc.gathering_complete_promise().await;
@@ -233,7 +238,13 @@ pub async fn answer(
             };
             match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
                 Ok(Ok((is_video, packet))) if connected => {
-                    let track = if is_video { &video } else { &audio };
+                    let track = if is_video {
+                        &video
+                    } else if let Some(audio) = &audio {
+                        audio
+                    } else {
+                        continue;
+                    };
                     if track.write(&packet).await.is_err() {
                         break;
                     }

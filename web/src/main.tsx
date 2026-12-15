@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  UsersRound,
   LayoutGrid,
   PanelsTopLeft,
   Columns2,
@@ -22,7 +23,14 @@ import { Tile, api, type Cam } from "./live";
 import "./style.css";
 
 import { useWindows, type Layout } from "./windows";
-type Site = { cameras: Cam[]; layout: Layout | null; version: string };
+import { Users } from "./users";
+type Site = {
+  admin: boolean;
+  username: string;
+  cameras: Cam[];
+  layout: Layout | null;
+  version: string;
+};
 function Logo() {
   return (
     <strong>
@@ -53,7 +61,16 @@ function Login({ done }: { done: () => void }) {
       >
         <Logo />
         <h1>Sign in</h1>
-        <p>Local administrator</p>
+        <p>Local account</p>
+        <label>
+          Username
+          <input
+            name="username"
+            defaultValue="admin"
+            autoComplete="username"
+            required
+          />
+        </label>
         <label>
           Password
           <input
@@ -276,16 +293,24 @@ function Dashboard({ site }: { site: Site }) {
       <header>
         <Logo />
         <div className="row">
-          <button
-            title="Manage Kamirus"
-            onClick={() => {
-              setTarget(-1);
-              open("manage");
-            }}
-          >
-            <Settings2 />
-            <span>Kamirus</span>
-          </button>
+          {site.admin && (
+            <>
+              <button title="Users" onClick={() => open("users")}>
+                <UsersRound />
+                <span>Users</span>
+              </button>
+              <button
+                title="Manage Kamirus"
+                onClick={() => {
+                  setTarget(-1);
+                  open("manage");
+                }}
+              >
+                <Settings2 />
+                <span>Kamirus</span>
+              </button>
+            </>
+          )}
           <button
             title="Theme"
             onClick={() => {
@@ -366,10 +391,16 @@ function Dashboard({ site }: { site: Site }) {
           >
             <Expand />
           </button>
-          <button title="Add Kamiru" className="primary" onClick={() => add()}>
-            <Plus />
-            <span>Add Kamiru</span>
-          </button>
+          {site.admin && (
+            <button
+              title="Add Kamiru"
+              className="primary"
+              onClick={() => add()}
+            >
+              <Plus />
+              <span>Add Kamiru</span>
+            </button>
+          )}
         </div>
       </div>
       <div
@@ -404,7 +435,7 @@ function Dashboard({ site }: { site: Site }) {
               options={cams}
               assign={(id) => assign(i, id)}
               drop={(from) => swap(from, i)}
-              add={() => add(i)}
+              add={site.admin ? () => add(i) : undefined}
             />
             {windows.handles(i)}
           </div>
@@ -415,7 +446,7 @@ function Dashboard({ site }: { site: Site }) {
       <footer>
         <span>
           <i />
-          Local session
+          {site.username} · Local session
         </span>
         <span>KamiruCho {site.version}</span>
       </footer>
@@ -425,7 +456,8 @@ function Dashboard({ site }: { site: Site }) {
           {notice}
         </div>
       )}
-      {dialog && (
+      {dialog === "users" && <Users cams={cams} close={() => open("")} />}
+      {site.admin && (dialog === "add" || dialog === "manage") && (
         <Setup
           cams={cams}
           manage={dialog === "manage"}

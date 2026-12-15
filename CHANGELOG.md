@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-dev.3 · Unreleased
+
+- Install or remove an optional systemd service through the launcher, prepare builds and check readiness.
+- Add local viewers, per-camera access, individual layouts and session revocation.
 
 ## 0.1.0-dev.2 · Unreleased
 

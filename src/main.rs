@@ -1,3 +1,4 @@
+mod access;
 mod media;
 mod onvif;
 mod store;
@@ -56,6 +57,8 @@ struct Camera {
 }
 #[derive(Clone)]
 struct Session {
+    name: String,
+    grants: access::Grants,
     until: Instant,
     alive: Arc<AtomicBool>,
     id: String,
@@ -102,6 +105,8 @@ fn session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
 }
 #[derive(Deserialize)]
 struct Password {
+    #[serde(default)]
+    username: String,
     password: String,
 }
 async fn signin(
@@ -120,7 +125,20 @@ async fn signin(
         }
         times.push(Instant::now());
     }
-    let hash = a.hash.clone();
+    let name = if p.username.trim().is_empty() {
+        String::from("admin")
+    } else {
+        p.username.trim().to_ascii_lowercase()
+    };
+    let record = if name == "admin" {
+        Some((a.hash.clone(), access::Grants::new()))
+    } else {
+        a.db.lock().unwrap().login_record(&name).ok()
+    };
+    let hash = record
+        .as_ref()
+        .map(|r| r.0.clone())
+        .unwrap_or_else(|| a.hash.clone());
     if !tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash).is_ok_and(|h| {
             Argon2::default()
@@ -131,19 +149,33 @@ async fn signin(
     .await
     .map_err(|_| ERROR)?
     {
-        log("login.denied", "admin");
+        log("login.denied", "local");
         return Err(DENIED);
     }
+    let (checked_hash, _) = record.ok_or(DENIED)?;
+    // Serialize the final grant read and session insertion against revocation.
+    let db = a.db.lock().unwrap();
+    let grants = if name == "admin" {
+        Default::default()
+    } else {
+        let (current, grants) = db.login_record(&name).map_err(|_| DENIED)?;
+        if current != checked_hash {
+            return Err(DENIED);
+        }
+        grants
+    };
     let key = random();
     a.sessions.lock().unwrap().insert(
         key.clone(),
         Session {
+            name: name.clone(),
+            grants,
             until: Instant::now() + Duration::from_secs(28800),
             alive: Arc::new(AtomicBool::new(true)),
             id: random(),
         },
     );
-    log("login.ok", "admin");
+    log("login.ok", if name == "admin" { "admin" } else { "viewer" });
     Ok((
         [(
             header::SET_COOKIE,
@@ -159,18 +191,39 @@ async fn logout(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let s = session(&a, &h)?;
     s.alive.store(false, Ordering::Relaxed);
     a.controls.stop(Some(&s.id)).await;
-    log("logout", "admin");
+    log("logout", if s.admin() { "admin" } else { "viewer" });
     Ok(Json(json!({})))
 }
 fn overview(c: &Camera) -> Value {
     json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty()})
 }
 async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
-    session(&a, &h)?;
+    let user = session(&a, &h)?;
     let db = a.db.lock().unwrap();
     let cameras = db.cameras().map_err(|_| ERROR)?;
+    let visible = cameras
+        .iter()
+        .filter_map(|cam| {
+            let grant = user.permissions(&cam.id);
+            if !grant.view {
+                return None;
+            }
+            let mut item = overview(cam);
+            item["ptz"] = json!(grant.pan && !cam.token.is_empty());
+            item["listen"] = json!(grant.listen);
+            Some(item)
+        })
+        .collect::<Vec<_>>();
+    let mut layout = serde_json::from_str::<Layout>(&db.layout(&user.layout_key())).ok();
+    if let Some(ref mut layout) = layout {
+        for slot in &mut layout.slots {
+            if !user.permissions(slot).view {
+                slot.clear();
+            }
+        }
+    }
     Ok(Json(
-        json!({"cameras":cameras.iter().map(overview).collect::<Vec<_>>(),"layout":serde_json::from_str::<Value>(&db.layout()).ok(),"version":env!("CARGO_PKG_VERSION")}),
+        json!({"admin":user.admin(),"username":user.name,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
     ))
 }
 #[derive(Deserialize)]
@@ -182,6 +235,7 @@ struct Register {
 }
 async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Register>) -> Reply {
     let s = session(&a, &h)?;
+    s.require_admin()?;
     log("camera.inspect", "admin");
     let mut c = onvif::inspect(input.login).await.map_err(|_| {
         log("camera.inspect.failed", "admin");
@@ -242,7 +296,7 @@ struct Layout {
     windows: Option<[WindowRect; 4]>,
 }
 async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) -> Reply {
-    session(&a, &h)?;
+    let user = session(&a, &h)?;
     let db = a.db.lock().unwrap();
     let cameras = db.cameras().map_err(|_| ERROR)?;
     if !matches!(l.count, 1 | 2 | 4)
@@ -257,15 +311,21 @@ async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) ->
                     .fold(0, |a, b| a | b)
                     != 15
         })
-        || l.slots
-            .iter()
-            .any(|id| !id.is_empty() && !cameras.iter().any(|c| c.id == *id))
+        || l.slots.iter().any(|id| {
+            !id.is_empty() && (!user.permissions(id).view || !cameras.iter().any(|c| c.id == *id))
+        })
     {
         return Err(BAD);
     }
-    db.save_layout(&serde_json::to_string(&l).map_err(|_| BAD)?)
-        .map_err(|_| ERROR)?;
-    log("layout.saved", "admin");
+    db.save_layout(
+        &user.layout_key(),
+        &serde_json::to_string(&l).map_err(|_| BAD)?,
+    )
+    .map_err(|_| ERROR)?;
+    log(
+        "layout.saved",
+        if user.admin() { "admin" } else { "viewer" },
+    );
     Ok(Json(json!({})))
 }
 fn lookup(a: &App, id: &str) -> std::result::Result<Camera, StatusCode> {
@@ -284,6 +344,10 @@ async fn offer(
     Json(offer): Json<webrtc::peer_connection::sdp::session_description::RTCSessionDescription>,
 ) -> Reply {
     let s = session(&a, &h)?;
+    let grant = s.permissions(&id);
+    if !grant.view {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let c = match lookup(&a, &id) {
         Err(StatusCode::NOT_FOUND) => a
             .previews
@@ -295,12 +359,20 @@ async fn offer(
             .ok_or(StatusCode::NOT_FOUND)?,
         other => other?,
     };
-    let response = media::answer(&a.streams, &c, profile, offer, s.until, s.alive)
-        .await
-        .map_err(|_| {
-            log("viewer.failed", &c.id);
-            BAD
-        })?;
+    let response = media::answer(
+        &a.streams,
+        &c,
+        profile,
+        offer,
+        s.until,
+        s.alive,
+        grant.listen,
+    )
+    .await
+    .map_err(|_| {
+        log("viewer.failed", &c.id);
+        BAD
+    })?;
     Ok(Json(json!(response)))
 }
 
@@ -391,6 +463,7 @@ async fn run() -> Result<()> {
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
         .route("/api/logout",post(logout))
+        .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
         .route("/api/layout",post(layout))
         .route("/api/offer/{id}/{profile}",post(offer))

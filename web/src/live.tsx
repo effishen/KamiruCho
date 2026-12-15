@@ -25,6 +25,7 @@ export type Cam = {
   profiles: string[];
   firmware: string;
   ptz: boolean;
+  listen?: boolean;
 };
 export async function api(path: string, body?: unknown) {
   const r = await fetch("/api/" + path, {
@@ -47,7 +48,7 @@ export async function api(path: string, body?: unknown) {
     );
   return r.json();
 }
-function useStream(id: string | undefined, profile: number) {
+function useStream(id: string | undefined, profile: number, listen: boolean) {
   const video = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState("Connecting");
   useEffect(() => {
@@ -127,7 +128,7 @@ function useStream(id: string | undefined, profile: number) {
           return;
         }
         transceiver.setCodecPreferences(codecs);
-        peer.addTransceiver("audio", { direction: "recvonly" });
+        if (listen) peer.addTransceiver("audio", { direction: "recvonly" });
         await peer.setLocalDescription(await peer.createOffer());
         if (peer.iceGatheringState !== "complete")
           await new Promise<void>((resolve) => {
@@ -154,7 +155,7 @@ function useStream(id: string | undefined, profile: number) {
       alive = false;
       dispose();
     };
-  }, [id, profile]);
+  }, [id, profile, listen]);
   return { video, status };
 }
 const directions = {
@@ -243,7 +244,7 @@ export function Tile({
     [pan, setPan] = useState([0, 0]);
   const [controls, toggle] = useState(false);
   const profile = quality || (large || cam?.profiles.length === 1 ? 1 : 2);
-  const { video, status } = useStream(cam?.id, profile);
+  const { video, status } = useStream(cam?.id, profile, cam?.listen !== false);
   const live = status === "Live";
   useEffect(() => onReady?.(live), [live, onReady]);
   const ptz = usePTZ(cam?.ptz && live && !preview ? cam.id : undefined);
@@ -298,10 +299,16 @@ export function Tile({
   if (!cam)
     return (
       <article className="empty" {...drag}>
-        <button onClick={add}>
-          <Plus />
-          Add Kamiru
-        </button>
+        {add ? (
+          <button onClick={add}>
+            <Plus />
+            Add Kamiru
+          </button>
+        ) : (
+          <span>
+            {options?.length ? "Select a Kamiru" : "No cameras assigned"}
+          </span>
+        )}
         {!!options?.length && select}
       </article>
     );
@@ -410,12 +417,14 @@ export function Tile({
             ))}
           </select>
           <div className="row">
-            <button
-              title={muted ? "Listen" : "Mute"}
-              onClick={() => setMuted(!muted)}
-            >
-              {muted ? <VolumeX /> : <Volume2 />}
-            </button>
+            {cam.listen !== false && (
+              <button
+                title={muted ? "Listen" : "Mute"}
+                onClick={() => setMuted(!muted)}
+              >
+                {muted ? <VolumeX /> : <Volume2 />}
+              </button>
+            )}
             <button title="Snapshot" disabled={!live} onClick={snapshot}>
               <Camera />
             </button>
