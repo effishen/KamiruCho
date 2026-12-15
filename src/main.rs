@@ -13,6 +13,7 @@ mod media;
 mod onvif;
 mod package;
 mod recording;
+mod rtp;
 mod schedule;
 mod store;
 use argon2::{

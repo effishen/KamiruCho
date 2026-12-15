@@ -43,6 +43,7 @@ struct StreamStats {
     stop: AtomicBool,
     fault: Mutex<&'static str>,
     drift_ms: std::sync::atomic::AtomicI64,
+    rtp: [Mutex<crate::rtp::Clock>; 2],
     video_pts: AtomicU64,
     audio_pts: AtomicU64,
 }
@@ -134,6 +135,7 @@ impl Streams {
             stop: Default::default(),
             fault: Mutex::new(""),
             drift_ms: Default::default(),
+            rtp: Default::default(),
             video_pts: Default::default(),
             audio_pts: Default::default(),
         });
@@ -151,6 +153,7 @@ impl Streams {
                     break;
                 }
                 log("credential.use", &format!("{id} purpose=stream"));
+                let before = capture.packets.load(Ordering::Relaxed);
                 let result = match runtime.block_on(crate::onvif::verify(&c)) {
                     Ok(()) if !capture.stop.load(Ordering::Acquire) => {
                         pump(&c, profile, &bus, capture.clone())
@@ -170,6 +173,11 @@ impl Streams {
                 }
                 if start.elapsed() > Duration::from_secs(30) {
                     delay = 1
+                }
+                if capture.packets.load(Ordering::Relaxed) > before
+                    && capture.recorder.receiver_count() > 0
+                {
+                    let _ = capture.recorder.send((2, 0, gst::Buffer::new()));
                 }
                 capture.retries.fetch_add(1, Ordering::Relaxed);
                 log("stream.retry", &format!("{id} wait_s={delay}"));
@@ -245,6 +253,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
     src.set_property("user-id", &c.login.user);
     src.set_property("user-pw", &c.login.secret);
     let fresh = Arc::new(AtomicBool::new(false));
+    let epoch = stats.retries.load(Ordering::Relaxed);
     for name in ["video", "audio"] {
         let sink = pipeline
             .by_name(name)
@@ -292,7 +301,14 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
                         stats.packets.fetch_add(1, Ordering::Relaxed);
                         fresh.store(true, Ordering::Relaxed)
                     }
-                    let _ = tx.send((name == "video", Arc::from(data.as_slice())));
+                    let video = name == "video";
+                    let packet = stats.rtp[usize::from(!video)].lock().unwrap().packet(
+                        data.as_slice(),
+                        epoch,
+                        if video { 90000 } else { 8000 },
+                        Instant::now(),
+                    );
+                    let _ = tx.send((video, packet));
                     Ok(gst::FlowSuccess::Ok)
                 })
                 .build(),

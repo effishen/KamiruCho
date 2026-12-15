@@ -417,7 +417,12 @@ async fn supervise(
             break;
         }
         a.recording.report(&c.id, "Retrying");
-        tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(Duration::from_secs(4))=>{}}
+        let retry = if result.is_ok() {
+            Duration::from_millis(350)
+        } else {
+            Duration::from_secs(4)
+        };
+        tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(retry)=>{}}
     }
 }
 async fn capture(
@@ -456,6 +461,8 @@ async fn capture(
             }
             frame=timeout(Duration::from_secs(7),feed.frames.recv())=>{
                 let Ok(Ok((kind,pts,buf)))=frame else{log("recording.source_gap",&c.id);healthy=false;break};
+                // Close before a new source session so a gap remains a gap.
+                if kind==2 {log("recording.source_restart",&c.id);break;}
                 // Codec headers often carry no PTS. They belong to the current GOP.
                 let pts=if pts==u64::MAX{pts_video}else{pts};
                 if last.elapsed()>Duration::from_secs(7) || (kind==0 && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}

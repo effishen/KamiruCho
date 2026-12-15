@@ -1,0 +1,41 @@
+//! Keep the browser's RTP clock continuous across independent RTSP sessions.
+//! The recorder and other compressed-media subscribers use the original input.
+use std::{sync::Arc, time::Instant};
+
+#[derive(Default)]
+pub struct Clock {
+    last: Option<(u64, u16, u32, Instant)>,
+    add_seq: u16,
+    add_time: u32,
+}
+impl Clock {
+    pub fn packet(&mut self, bytes: &[u8], epoch: u64, rate: u32, now: Instant) -> Arc<[u8]> {
+        let mut packet = Arc::<[u8]>::from(bytes);
+        if bytes.len() < 12 || bytes[0] >> 6 != 2 {
+            return packet;
+        }
+        let seq = u16::from_be_bytes([bytes[2], bytes[3]]);
+        let stamp = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        if let Some((previous, number, ts, when)) = self.last
+            && epoch != previous
+        {
+            // Start a sequence immediately after the last forwarded packet.
+            // Carry the actual interruption into media time without a clock reset.
+            let ticks = (now.saturating_duration_since(when).as_nanos() * u128::from(rate)
+                / 1_000_000_000)
+                .max(1) as u32;
+            self.add_seq = number.wrapping_add(1).wrapping_sub(seq);
+            self.add_time = ts.wrapping_add(ticks).wrapping_sub(stamp);
+        }
+        let n = seq.wrapping_add(self.add_seq);
+        let t = stamp.wrapping_add(self.add_time);
+        self.last = Some((epoch, n, t, now));
+        if (self.add_time != 0 || self.add_seq != 0)
+            && let Some(out) = Arc::get_mut(&mut packet)
+        {
+            out[2..4].copy_from_slice(&n.to_be_bytes());
+            out[4..8].copy_from_slice(&t.to_be_bytes());
+        }
+        packet
+    }
+}
