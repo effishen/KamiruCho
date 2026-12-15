@@ -111,8 +111,6 @@ impl Package {
                 "/lib64",
                 "--dev",
                 "/dev",
-                "--proc",
-                "/proc",
                 "--tmpfs",
                 "/tmp",
                 "--dir",
@@ -191,7 +189,9 @@ impl Package {
             child.wait_with_output(),
         )
         .await??;
-        let reply: Value = serde_json::from_slice(&result.stdout)?;
+        let reply: Value = serde_json::from_slice(&result.stdout).inspect_err(|_| {
+            crate::log("plugin.no_reply", "check sandbox and dependencies");
+        })?;
         if !result.status.success() || reply["api"] != 1 || reply["ok"] != true {
             let code = reply["error"].as_str().unwrap_or("worker");
             crate::log(
