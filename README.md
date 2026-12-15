@@ -6,12 +6,12 @@ KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. 
 
 ## Build on Ubuntu
 
-Use a dedicated workspace containing this checkout. The development launcher writes its tools, build output and runtime state to sibling directories alongside the checkout. Configuration and keys default to `~/.config/kamirucho`.
+The checkout is the default workspace. To keep multiple checkouts together, put this checkout in a private parent directory and run `ln -s KamiruCho/kamirucho.sh kamirucho.sh` from that parent **before first use**. Launch from the parent thereafter. Both modes keep application files under one workspace. Keep that directory private. Never publish or share it as a whole.
 
 Install Git, curl, Rust 1.93 or later with Cargo, Node.js 22.13 or later with Corepack, a C toolchain, pkg-config, OpenSSL 3.5 with headers, and GStreamer. On Ubuntu 26.04 the media dependencies are available as follows.
 
 ```sh
-sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+sudo apt install acl libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
 ./kamirucho.sh build
 ./kamirucho.sh start
@@ -23,10 +23,10 @@ The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` 
 
 ```sh
 ./kamirucho.sh status
-openssl x509 -in ~/.config/kamirucho/tls.crt -noout -fingerprint -sha256
+openssl x509 -in certificates/tls.crt -noout -fingerprint -sha256
 ```
 
-Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `~/.config/kamirucho/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
+Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `secrets/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
 
 ## Live view
 
@@ -57,7 +57,7 @@ Open **Health** as administrator to check uptime, memory, free disk space, signe
 
 ## Optional Ubuntu service
 
-Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. Keep this checkout and its sibling runtime directory for administration.
+Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. Keep the workspace at a stable path on a filesystem available at boot. The service needs Linux file ACLs.
 
 ```sh
 ./kamirucho.sh --install-service
@@ -65,9 +65,18 @@ Start in manual mode once to initialise the configuration. Run the launcher from
 ./kamirucho.sh status
 ```
 
-The launcher builds an optimised release, transfers the encrypted database and keys, and enables a non-root systemd service. Installed builds live under `/opt/kamirucho`, configuration under `/etc/kamirucho`, and service state under `/var/lib/kamirucho`. Startup does not require a build, GitHub or a user session. The system journal holds service logs.
+The launcher builds an optimised release and enables a non-root systemd service. Manual and service modes share the same database and keys. The service only sees selected workspace directories through temporary mounts. Startup works without a build, GitHub or a user session. Linux manages the service registration, service account, transient runtime mounts and journal.
 
-Use `./kamirucho.sh --uninstall-service` to disable and remove registration and copy current state back for manual use. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
+| Workspace path | Contents |
+|---|---|
+| `config/`, `certificates/`, `secrets/` | Local settings, public certificate, keys and administrator credentials |
+| `data/` | SQLite database with encrypted camera credentials and saved views |
+| `releases/`, `runtime/`, `logs/` | Application builds, launcher state and manual logs |
+| `tools/`, `build/`, `cache/` | Build tools, output and caches |
+
+For a consistent backup, stop Core first. Protect the backup like the live workspace. To move the workspace, remove service registration first, move the entire directory with its permissions and symlinks, then reinstall from the new location.
+
+Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registration. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
 
 ## Operation
 

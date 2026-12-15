@@ -1,37 +1,40 @@
 [Unit]
 Description=KamiruCho local camera manager
 After=network.target
+RequiresMountsFor=@ROOT@
 StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 User=kamirucho
 Group=kamirucho
-WorkingDirectory=/var/lib/kamirucho
-Environment=KAMIRU_CONFIG=/etc/kamirucho
-Environment=KAMIRU_STATE=/var/lib/kamirucho
-Environment=KAMIRU_WEB=/opt/kamirucho/current/web
+# KamiruCho workspace @ROOT@
+WorkingDirectory=/run/kamirucho/data
+Environment=KAMIRU_CONFIG=/run/kamirucho/secrets
+Environment=KAMIRU_STATE=/run/kamirucho/data
+Environment=KAMIRU_WEB=/run/kamirucho/releases/current/web
 Environment=KAMIRU_SERVICE=1
 Environment=GST_DEBUG=0
-Environment=HOME=/var/lib/kamirucho
-Environment=XDG_CACHE_HOME=/var/cache/kamirucho
-EnvironmentFile=/etc/kamirucho/service.env
-ExecStart=/opt/kamirucho/current/kamirucho
+Environment=HOME=/run/kamirucho/data
+Environment=XDG_CACHE_HOME=/run/kamirucho/cache
+EnvironmentFile=@ROOT@/config/service.env
+ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho
 Restart=on-failure
 RestartSec=4
 TimeoutStopSec=20
 UMask=0077
 LimitCORE=0
 RuntimeDirectory=kamirucho
-StateDirectory=kamirucho
-CacheDirectory=kamirucho
 RuntimeDirectoryMode=0700
-StateDirectoryMode=0700
-CacheDirectoryMode=0700
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ProtectHome=yes
+ProtectHome=tmpfs
+BindReadOnlyPaths=@ROOT@/releases:/run/kamirucho/releases
+BindReadOnlyPaths=@ROOT@/secrets:/run/kamirucho/secrets
+BindReadOnlyPaths=@ROOT@/certificates:/run/kamirucho/certificates
+BindPaths=@ROOT@/data:/run/kamirucho/data
+BindPaths=@ROOT@/cache/service:/run/kamirucho/cache
 ProtectSystem=strict
 ProtectControlGroups=yes
 ProtectKernelModules=yes

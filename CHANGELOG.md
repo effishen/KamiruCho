@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.5 · Unreleased
+
+- Keep manual and systemd installations in one workspace with shared state and protected keys.
+- Isolate the service from home directories and expose only required workspace paths.
+
 ## 0.1.0-dev.4 · Unreleased
 
 - Add administrator health monitoring, per-profile counters and a sanitised JSON download.

@@ -3,25 +3,33 @@ set -euo pipefail
 umask 077
 ulimit -c 0
 cd "$(dirname "$(realpath "$0")")"
-workspace="$(dirname "$PWD")"
-export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/runtime}"
-export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$HOME/.config/kamirucho}"
+workspace="$PWD"
+# A sibling checkout workspace can expose this same entry point via a symlink.
+if [[ -L ../kamirucho.sh && ../kamirucho.sh -ef ./kamirucho.sh ]];then workspace=$(dirname "$PWD");fi
+export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/data}"
+export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$workspace/secrets}"
 export KAMIRU_WEB="$PWD/web/dist"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$workspace/build/rust}"
 export CARGO_HOME="${CARGO_HOME:-$workspace/tools/cargo}"
-export COREPACK_HOME="${COREPACK_HOME:-$HOME/.cache/kamirucho/corepack}"
-export npm_config_cache="${npm_config_cache:-$HOME/.cache/kamirucho/npm}"
+export COREPACK_HOME="${COREPACK_HOME:-$workspace/cache/corepack}"
+export npm_config_cache="${npm_config_cache:-$workspace/cache/npm}"
+export XDG_CACHE_HOME="$workspace/cache"
 export GST_DEBUG=0
 unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
-mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG"
-chmod 700 "$KAMIRU_STATE" "$KAMIRU_CONFIG"
-exec 9>"$KAMIRU_STATE/launcher.lock"
+runtime="$workspace/runtime"
+settings="$workspace/config"
+certs="$workspace/certificates"
+mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
+if [[ ! -e "$KAMIRU_CONFIG/tls.crt" && ! -L "$KAMIRU_CONFIG/tls.crt" ]];then
+    ln -s "$(realpath --relative-to="$KAMIRU_CONFIG" "$certs")/tls.crt" "$KAMIRU_CONFIG/tls.crt"
+fi
+exec 9>"$runtime/launcher.lock"
 flock -n 9 || { echo "Another launcher is busy"; exit 1; }
 log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 bin="$CARGO_TARGET_DIR/debug/kamirucho"
-pidfile="$KAMIRU_STATE/core.pid"
-events="$KAMIRU_STATE/core.log"
-address="$KAMIRU_CONFIG/address"
+pidfile="$runtime/core.pid"
+events="$workspace/logs/core.log"
+address="$settings/address"
 if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address"; fi
 export KAMIRU_ADDR="$(<"$address")"
 [[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
@@ -31,12 +39,12 @@ running(){
     [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] || return 1
     local actual
     actual=$(readlink "/proc/$pid/exe") || return 1
-    [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" =~ ^/opt/kamirucho/releases/[a-f0-9]{64}/kamirucho$ ]]
+    [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" == "$workspace"/releases/*/kamirucho ]]
 }
 source "$PWD/packaging/service.sh"
-if ! managed && [[ -s "$KAMIRU_STATE/manual-release" ]];then
-    release=$(<"$KAMIRU_STATE/manual-release")
-    [[ "$release" =~ ^/opt/kamirucho/releases/[a-f0-9]{64}$ ]] && verify_release "$release" || exit 1
+if ! managed && [[ -s "$runtime/manual-release" ]];then
+    release="$workspace/releases/$(<"$runtime/manual-release")"
+    verify_release "$release" || exit 1
     bin="$release/kamirucho"
     export KAMIRU_WEB="$release/web"
 fi
@@ -63,11 +71,11 @@ build(){
     log "building web interface"
     (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build -- --emptyOutDir false)
     if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain)" ]]; then
-        git rev-parse HEAD > "$KAMIRU_STATE/built-revision"
+        git rev-parse HEAD > "$runtime/built-revision"
     else
-        : > "$KAMIRU_STATE/built-revision"
+        : > "$runtime/built-revision"
     fi
-    if [[ -f "$KAMIRU_STATE/manual-release" ]];then unlink "$KAMIRU_STATE/manual-release";fi
+    if [[ -f "$runtime/manual-release" ]];then unlink "$runtime/manual-release";fi
     bin="$CARGO_TARGET_DIR/debug/kamirucho"
     export KAMIRU_WEB="$PWD/web/dist"
     log "build complete"
@@ -85,7 +93,7 @@ start(){
     if running;then status;return;fi
     if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" ]];then build;fi
     if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$KAMIRU_CONFIG/tls.crt" 2>/dev/null
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$certs/tls.crt" 2>/dev/null
     fi
     if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
     nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
@@ -130,8 +138,8 @@ update_source(){
         return
     fi
     log "source is current"
-    if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" || ! -f "$KAMIRU_STATE/built-revision" ]] ||
-        [[ "$(<"$KAMIRU_STATE/built-revision")" != "$current" ]]; then
+    if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" || ! -f "$runtime/built-revision" ]] ||
+        [[ "$(<"$runtime/built-revision")" != "$current" ]]; then
         build
         log "build prepared, restart to activate"
     fi
@@ -165,7 +173,7 @@ case "$*" in
         log "media components present"
         openssl x509 -checkend 86400 -in "$KAMIRU_CONFIG/tls.crt" -noout >/dev/null
         log "local certificate valid for at least one day"
-        if managed;then verify_release "$(readlink "$appdir/current")";log "installed release checksums verified";fi
+        if managed;then verify_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
     *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
