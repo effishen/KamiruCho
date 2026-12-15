@@ -352,14 +352,14 @@ export function Pad({
               <button
                 title="Go to position"
                 disabled={
-                  !!ptz.dir ||
-                  !state.presets.some((p) => p.id === preset) ||
-                  !cap?.absolute
+                  !state.presets.some((p) => p.id === preset) || !cap?.absolute
                 }
                 aria-disabled={!!ptz.dir || !preset}
-                onClick={() =>
-                  ptz.start("preset", { action: "preset", preset })
-                }
+                onClick={() => {
+                  // Keep focus until the move ends. Blurring the tile sends Stop.
+                  if (!ptz.dir && preset)
+                    ptz.start("preset", { action: "preset", preset });
+                }}
               >
                 Go
               </button>
