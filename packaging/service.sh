@@ -60,7 +60,7 @@ prepare_service(){
     grant_release "$appdir/$sum"
     printf '%s\n' "$sum" > "$prepared.tmp"
     mv -T "$prepared.tmp" "$prepared"
-    git rev-parse HEAD > "$runtime/built-revision"
+    git rev-parse HEAD > "$runtime/built-revision" 2>/dev/null || : > "$runtime/built-revision"
     log "prepared build ${sum:0:12}"
 }
 verify_release(){
@@ -92,6 +92,10 @@ activate(){
     local previous next
     previous=$(realpath -e "$appdir/current")
     if [[ "$1" == rollback ]];then
+        if "$previous/kamirucho" --inspect-plugins "$workspace/plugins" "$KAMIRU_STATE/core.sqlite" 2>/dev/null | grep 'plugin.installed .*enabled=true' >/dev/null;then
+            log "stop active recording in Plugins before rolling back Core"
+            return 1
+        fi
         next=$(realpath -e "$appdir/previous" 2>/dev/null) || { log "no earlier release available";return 1; }
     elif [[ -s "$prepared" ]];then
         stage_release
@@ -139,8 +143,20 @@ service_install(){
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
     setfacl -m u:kamirucho:rwx "$workspace/cache/service"
+    setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_RECORDINGS"
+    setfacl -m "u:kamirucho:rx,d:u:kamirucho:rx,d:g::---,d:o::---" "$KAMIRU_UPDATES"
+    for file in "$KAMIRU_RECORDINGS"/* "$KAMIRU_RECORDINGS"/.[!.]*;do
+        if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
+    done
+    for file in "$KAMIRU_UPDATES"/*.kcp;do
+        if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
+    done
     printf 'KAMIRU_ADDR=%s\n' "$KAMIRU_ADDR" > "$settings/service.env"
     sed "s|@ROOT@|$workspace|g" "packaging/$unit" > "$settings/$unit"
+    if [[ -n "${KAMIRU_ARCHIVE:-}" ]];then
+        [[ "$KAMIRU_ARCHIVE" =~ ^/[a-zA-Z0-9._/-]+$ ]] || return 1
+        printf '\n[Service]\nEnvironment=KAMIRU_ARCHIVE=/run/kamirucho/archive\nBindPaths=-%s:/run/kamirucho/archive\n' "$KAMIRU_ARCHIVE" >> "$settings/$unit"
+    fi
     systemd-analyze verify "$settings/$unit"
     local manual=no old=
     if [[ -L "$appdir/current" ]];then old=$(realpath -e "$appdir/current"); verify_release "$old";fi

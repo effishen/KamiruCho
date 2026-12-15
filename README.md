@@ -2,7 +2,7 @@
 
 KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
 
-**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Recording, extensions and signed releases are pending.
+**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous recording is available through an optional signed plugin.
 
 ## Build on Ubuntu
 
@@ -94,14 +94,28 @@ When Core is already running, start `./kamirucho.sh` in an interactive terminal 
 - `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
 
-These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Back up data before migrations. Signed package updates are pending.
+These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Back up data before migrations. Core updates from source require a trusted checkout.
 
 Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
+
+## Plugins and recordings
+
+The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
+
+1. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
+2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled publisher keys and checks API compatibility. This preview supports the Recording adapter only. Source checkouts in `plugins/` are never run directly.
+3. Select cameras in **Installed** and choose audio and retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
+4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Only administrators have access. Clips normally close after about 20 seconds.
+5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
+
+Run `./kamirucho.sh plugins` for the local source inventory and verified installed version. The running service uses the installed signed copy. It grants the worker access to the recording buffer in `media/recordings/` and passes assigned streams through a local pipe. Workers have no network access or camera credentials.
+
+### Optional archive
+
+Choose a dedicated, empty directory outside the workspace on a local disk or mounted filesystem. It must support hard links, durable sync and write access by the service account. Confirm that the intended volume is mounted. Run `./kamirucho.sh --grant-archive DIR` as the operator. For systemd apply the new mount grant with `./kamirucho.sh --uninstall-service` and `./kamirucho.sh --install-service`. Manual mode needs a restart. These commands interrupt active sessions.
+
+Select **Copy to archive** in the plugin settings. The first start pairs the granted directory. Loss of that volume preserves unarchived files and can extend local retention. After pairing, local-only expiry is blocked. Protect storage at the filesystem level. MP4 files and their metadata are plaintext.
 
 ## License
 
 GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.
-
-## Plugin source inspection
-
-Run `./kamirucho.sh plugins` to inspect source directories in `plugins/`. Core reads each `kamirucho.json` and reports the declared ID, version, API and platform compatibility, and requested permissions. Compatibility is a metadata check only. Source remains unverified and inactive. Installation and process supervision are pending.

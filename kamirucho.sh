@@ -14,12 +14,17 @@ export CARGO_HOME="${CARGO_HOME:-$workspace/tools/cargo}"
 export COREPACK_HOME="${COREPACK_HOME:-$workspace/cache/corepack}"
 export npm_config_cache="${npm_config_cache:-$workspace/cache/npm}"
 export XDG_CACHE_HOME="$workspace/cache"
+export KAMIRU_RECORDINGS="$workspace/media/recordings"
+export KAMIRU_UPDATES="$workspace/updates"
+unset KAMIRU_ARCHIVE
 export GST_DEBUG=0
 unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
 runtime="$workspace/runtime"
 settings="$workspace/config"
 certs="$workspace/certificates"
 mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
+mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES"
+if [[ -s "$settings/archive" ]];then export KAMIRU_ARCHIVE="$(<"$settings/archive")";fi
 if [[ ! -e "$KAMIRU_CONFIG/tls.crt" && ! -L "$KAMIRU_CONFIG/tls.crt" ]];then
     ln -s "$(realpath --relative-to="$KAMIRU_CONFIG" "$certs")/tls.crt" "$KAMIRU_CONFIG/tls.crt"
 fi
@@ -145,6 +150,22 @@ update_source(){
     fi
     if [[ "$mode" == restart ]];then restart_core;fi
 }
+if [[ "${1:-}" == --grant-archive && $# == 2 ]];then
+    archive=$(realpath -e "$2")
+    [[ -d "$archive" && "$archive" =~ ^/[a-zA-Z0-9._/-]+$ && "$archive" != "$workspace" &&
+        "$archive" != "$workspace/"* && "$workspace" != "$archive/"* ]] ||
+        { log "use a separate dedicated directory outside the workspace";exit 1; }
+    [[ -f "$archive/.kamirucho-volume" || -z "$(find "$archive" -mindepth 1 -maxdepth 1 -print -quit)" ]] ||
+        { log "archive destination must be empty or already paired"; exit 1; }
+    confirm "Grant the recorder access to this local directory?" || exit 1
+    if managed;then
+        service_privileges
+        sudo -u kamirucho test -w "$archive" || { log "service account needs write access first";exit 1; }
+    fi
+    printf '%s\n' "$archive" > "$settings/archive"
+    log "grant saved, reinstall service or restart manual mode to apply it"
+    exit 0
+fi
 case "$*" in
     "")
         if managed;then start start;elif ! running;then start start;exit;else status;fi
@@ -169,7 +190,7 @@ case "$*" in
     plugins)
         if managed;then bin="$appdir/current/kamirucho";fi
         [[ -x "$bin" ]] || { log "build Core before inspecting plugins";exit 1; }
-        "$bin" --inspect-plugins "$workspace/plugins";;
+        "$bin" --inspect-plugins "$workspace/plugins" "$KAMIRU_STATE/core.sqlite";;
     doctor)
         for component in rtspsrc rtph264depay h264parse rtph264pay appsink;do
             gst-inspect-1.0 "$component" >/dev/null || { log "missing GStreamer component $component";exit 1; }
@@ -180,5 +201,5 @@ case "$*" in
         if managed;then verify_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|plugins|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|plugins|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

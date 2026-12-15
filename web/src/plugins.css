@@ -1,0 +1,337 @@
+.plugins {
+  width: min(650px, 96vw);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 22px 90px #0008;
+  max-height: 94dvh;
+  overscroll-behavior: contain;
+}
+.plugins::backdrop {
+  background: #04080dc9;
+  backdrop-filter: blur(5px);
+}
+.plugins.wide {
+  width: min(1110px, 96vw);
+}
+.plugtop,
+.plugins nav,
+.plugline,
+.trust,
+.plugactions,
+.plugtitle,
+.plugicon,
+.space,
+.filters,
+.export,
+.recordcount {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.plugtop {
+  padding: 15px 20px 10px;
+  justify-content: space-between;
+}
+.plugins nav {
+  padding: 0 18px 12px;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.plugins nav button {
+  color: var(--muted);
+}
+.plugins nav button.active,
+.trust {
+  color: var(--accent);
+}
+.plugbody {
+  padding: 19px 24px 24px;
+}
+.plugbody h2 {
+  margin: 0;
+  letter-spacing: -0.5px;
+}
+.plugtitle {
+  gap: 13px;
+}
+.plugicon,
+.blank > svg {
+  width: 46px;
+  height: 46px;
+  justify-content: center;
+  background: #1b3934;
+  color: var(--accent);
+  border-radius: 13px;
+}
+.plugicon svg {
+  width: 23px;
+  height: 23px;
+}
+.badge {
+  margin-left: auto;
+  background: var(--hover);
+  color: var(--muted);
+  border-radius: 14px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.badge.on,
+.trust {
+  background: #153e34;
+  color: #89f6cf;
+}
+.trust {
+  font-size: 13px;
+  padding: 9px;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.space {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 16px 0;
+}
+.plugbox,
+.plugins fieldset {
+  background: var(--base);
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 16px 0;
+  min-width: 0;
+}
+.plugins legend {
+  font-weight: 600;
+  margin-left: -4px;
+  padding: 0 6px;
+}
+.plugline {
+  min-height: 40px;
+  font-size: 14px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.plugline small,
+.plugline input[type="number"],
+.plugline select {
+  margin-left: auto;
+}
+.plugins input[type="checkbox"] {
+  height: 17px;
+  width: 17px;
+  accent-color: var(--accent);
+  margin: 0;
+  flex-shrink: 0;
+}
+.plugins input[type="number"] {
+  height: 33px;
+  width: 76px;
+  margin-top: 0;
+}
+.plugins select,
+.filters input {
+  height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  max-width: 100%;
+}
+.plugins option {
+  background: var(--surface);
+}
+.plugline + .plugline {
+  border-top: 1px solid var(--line);
+}
+.plugins fieldset p {
+  margin: 8px 0;
+  font-size: 13px;
+}
+.plugactions,
+.filters {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.plugactions button[title="Remove Recording"] {
+  margin-left: auto;
+  color: #ef968d;
+}
+.plugins .blank {
+  text-align: center;
+  padding: 42px 5px;
+}
+.blank > svg {
+  padding: 11px;
+  margin-bottom: 12px;
+}
+.blank button {
+  margin: auto;
+}
+.filters {
+  margin: 14px 0;
+}
+.filters input {
+  width: auto;
+  margin-top: 0;
+  color-scheme: dark;
+}
+.light .filters input {
+  color-scheme: light;
+}
+.library {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 275px;
+  gap: 18px;
+}
+.screen {
+  background: #07090c;
+  aspect-ratio: 16/9;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 11px;
+}
+.screen video {
+  pointer-events: auto;
+  max-width: 100%;
+  min-height: 0;
+  aspect-ratio: 16/9;
+}
+.clipmeta {
+  margin: 12px 0;
+}
+.clipmeta small,
+.cliplist small {
+  display: block;
+  margin-top: 3px;
+}
+.export {
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--accent);
+  color: #10312b;
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-left: auto;
+}
+.cliprows {
+  max-height: min(46vh, 445px);
+  overflow: auto;
+  display: grid;
+  gap: 5px;
+}
+.cliprows button {
+  height: auto;
+  min-height: 72px;
+  justify-content: space-between;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--base);
+  overflow-wrap: anywhere;
+}
+.cliprows button.active {
+  background: #193932;
+}
+.cliprows button:hover {
+  background: var(--hover);
+}
+.cliprows button svg {
+  flex-shrink: 0;
+  width: 16px;
+}
+.recordcount,
+.recactive {
+  color: #ff9086;
+}
+.recordcount {
+  font-weight: 600;
+  font-size: 12px;
+  gap: 4px;
+}
+@media (max-width: 1060px) {
+  header button span {
+    display: none;
+  }
+}
+@media (max-width: 750px) {
+  .library {
+    grid-template-columns: 1fr;
+  }
+  .plugtop {
+    padding: 9px 10px;
+  }
+  .plugbody {
+    padding: 14px;
+  }
+  .cliprows {
+    max-height: 220px;
+  }
+  .plugins nav {
+    padding: 0 8px 9px;
+    gap: 2px;
+  }
+  .plugins nav button {
+    padding: 0 7px;
+    font-size: 13px;
+  }
+  .plugline {
+    font-size: 13px;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 0;
+  }
+  .filters select {
+    max-width: 45%;
+  }
+  .plugins fieldset {
+    padding: 10px;
+  }
+  .plugins .plugactions {
+    gap: 4px;
+  }
+  .export {
+    margin: 4px 0;
+  }
+  .recordcount {
+    font-size: 0;
+  }
+}
+@media (max-width: 430px) {
+  header {
+    padding: 8px 6px;
+  }
+  header .row {
+    gap: 1px;
+  }
+  header button {
+    width: 27px;
+  }
+  header strong {
+    font-size: 15px;
+  }
+  header strong svg {
+    width: 19px;
+  }
+  .plugtop button {
+    padding: 0 6px;
+  }
+  .plugtop strong {
+    font-size: 16px;
+  }
+  .plugtop strong svg {
+    width: 20px;
+  }
+}
+@media (max-width: 355px) {
+  header strong svg {
+    display: none;
+  }
+  header button {
+    width: 25px;
+  }
+  .plugline select {
+    margin-left: 0;
+  }
+}

@@ -26,8 +26,13 @@ use webrtc::{
 
 type Packet = (bool, Arc<[u8]>);
 type Bus = broadcast::Sender<Packet>;
-#[derive(Default)]
+pub type Frame = (u8, u64, gst::Buffer);
+pub struct Feed {
+    _keep_alive: broadcast::Receiver<Packet>,
+    pub frames: broadcast::Receiver<Frame>,
+}
 struct StreamStats {
+    recorder: broadcast::Sender<Frame>,
     bus: Weak<Bus>,
     last: Mutex<Option<Instant>>,
     retries: AtomicU64,
@@ -38,6 +43,13 @@ struct StreamStats {
 pub struct Streams(Mutex<HashMap<(String, u8), Arc<StreamStats>>>);
 
 impl Streams {
+    pub fn record(&self, c: &Camera) -> Feed {
+        let (rx, stats) = self.subscribe(c, 1);
+        Feed {
+            _keep_alive: rx,
+            frames: stats.recorder.subscribe(),
+        }
+    }
     pub fn metrics(&self, cameras: &[Camera]) -> Vec<serde_json::Value> {
         let map = self.0.lock().unwrap();
         let mut streams = vec![];
@@ -76,7 +88,11 @@ impl Streams {
         let bus = Arc::new(tx);
         let stats = Arc::new(StreamStats {
             bus: Arc::downgrade(&bus),
-            ..Default::default()
+            recorder: broadcast::channel(256).0,
+            last: Default::default(),
+            retries: Default::default(),
+            dropped: Default::default(),
+            packets: Default::default(),
         });
         map.insert(key, stats.clone());
         let capture = stats.clone();
@@ -118,7 +134,13 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
         .by_name("nal")
         .and_then(|n| n.static_pad("src"))
         .ok_or("nal")?;
-    pad.add_probe(gst::PadProbeType::BUFFER, |_, info| {
+    let recorder = stats.recorder.clone();
+    pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+        if recorder.receiver_count() > 0
+            && let Some(buf) = info.buffer()
+        {
+            let _ = recorder.send((0, buf.pts().map_or(u64::MAX, |t| t.nseconds()), buf.clone()));
+        }
         if let Some(b) = info.buffer()
             && let Ok(map) = b.map_readable()
         {
@@ -156,6 +178,16 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
             AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
                     let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    if name == "audio"
+                        && stats.recorder.receiver_count() > 0
+                        && let Some(buf) = sample.buffer()
+                    {
+                        let _ = stats.recorder.send((
+                            1,
+                            buf.pts().map_or(u64::MAX, |t| t.nseconds()),
+                            buf.to_owned(),
+                        ));
+                    }
                     let data = sample
                         .buffer()
                         .ok_or(gst::FlowError::Error)?

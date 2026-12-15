@@ -114,13 +114,36 @@ pub fn inventory(root: &Path) -> Result<()> {
     }
     log(
         "plugins.scan",
-        &format!(
-            "api={API} sources={} invalid={errors} running=0",
-            entries.len()
-        ),
+        &format!("api={API} sources={} invalid={errors}", entries.len()),
     );
     if errors > 0 {
         return err("invalid manifest");
     }
     Ok(())
+}
+
+pub fn recording(data: &str) -> Result<String> {
+    let m: Manifest = serde_json::from_str(data)?;
+    if m.id != "effishen.recording"
+        || m.publisher != "effishen"
+        || m.package_type != "plugin"
+        || m.api_min == 0
+        || !(m.api_min..=m.api_max).contains(&API)
+        || !m
+            .platforms
+            .contains(&format!("linux-{}", std::env::consts::ARCH))
+        || m.entry_point != "worker.py"
+        || !token(&m.version)
+        || m.capabilities
+            != [
+                "stream.h264",
+                "stream.pcma",
+                "recordings.write",
+                "archive.write",
+            ]
+        || m.update_source != "https://github.com/effishen/KamiruCho-Plugin-Recording"
+    {
+        return err("unsupported extension");
+    }
+    Ok(m.version)
 }

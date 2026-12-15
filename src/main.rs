@@ -3,6 +3,8 @@ mod extensions;
 mod health;
 mod media;
 mod onvif;
+mod package;
+mod recording;
 mod store;
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -73,6 +75,7 @@ struct App {
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
     streams: media::Streams,
+    recording: recording::Manager,
     sessions: Mutex<HashMap<String, Session>>,
     controls: Controls,
     hash: String,
@@ -427,7 +430,11 @@ async fn main() {
         let Some(root) = std::env::args_os().nth(2) else {
             std::process::exit(2)
         };
-        if extensions::inventory(std::path::Path::new(&root)).is_err() {
+        if extensions::inventory(std::path::Path::new(&root)).is_err()
+            || std::env::args_os()
+                .nth(3)
+                .is_some_and(|p| recording::summary(std::path::Path::new(&p)).is_err())
+        {
             log("plugins.failed", "check manifest fields and duplicate IDs");
             std::process::exit(1);
         }
@@ -464,6 +471,7 @@ async fn run() -> Result<()> {
     db.cameras()?;
     let app = Arc::new(App {
         started: Instant::now(),
+        recording: recording::Manager::load(&db, &root),
         state: root,
         previews: Default::default(),
         db: Mutex::new(db),
@@ -479,6 +487,9 @@ async fn run() -> Result<()> {
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
         .route("/api/logout",post(logout))
+        .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
+        .route("/api/recordings",post(recording::library))
+        .route("/api/recordings/{id}",get(recording::file))
         .route("/api/health",get(health::report))
         .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
@@ -489,7 +500,7 @@ async fn run() -> Result<()> {
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(|req:axum::extract::Request,next:axum::middleware::Next|async move{
             let mut r=next.run(req).await;
-            for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
+            for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
                 r.headers_mut().insert(k,axum::http::HeaderValue::from_static(v));
             }
             r
@@ -503,12 +514,14 @@ async fn run() -> Result<()> {
         log("shutdown.requested", "core");
         shutdown.graceful_shutdown(Some(Duration::from_secs(4)));
     });
+    recording::boot(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));
     axum_server::bind_openssl(addr, config)
         .handle(handle)
         .serve(router.into_make_service())
         .await?;
     app.controls.stop(None).await;
+    app.recording.shutdown().await;
     log("shutdown.complete", "core");
     Ok(())
 }

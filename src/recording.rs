@@ -1,0 +1,593 @@
+//! Core owns assignments, supervision and the authenticated media boundary.
+//! The signed extension owns recording, indexing and retention.
+use crate::{package::Package, *};
+use std::{collections::BTreeMap, path::Path as FsPath};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    sync::{Semaphore, watch},
+    time::timeout,
+};
+const KEY: &str = "plugin.recording.v1";
+const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    enabled: bool,
+    cameras: Vec<String>,
+    audio: bool,
+    hours: u16,
+    archive: bool,
+    rolling: bool,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            cameras: vec![],
+            audio: false,
+            hours: 48,
+            archive: false,
+            rolling: true,
+        }
+    }
+}
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    current: Option<String>,
+    previous: Option<String>,
+    policy: Policy,
+}
+struct Task {
+    stop: watch::Sender<bool>,
+    done: tokio::task::JoinHandle<()>,
+}
+#[derive(Default)]
+struct StateData {
+    current: Option<Package>,
+    previous: Option<Package>,
+    policy: Policy,
+    jobs: BTreeMap<String, Task>,
+    status: BTreeMap<String, String>,
+    fault: String,
+}
+pub struct Manager {
+    media: PathBuf,
+    updates: Option<PathBuf>,
+    archive: Option<PathBuf>,
+    state: Mutex<StateData>,
+    operations: tokio::sync::Mutex<()>,
+    maintenance: tokio::sync::Mutex<()>,
+    closing: AtomicBool,
+    reads: Semaphore,
+}
+impl Manager {
+    pub fn load(db: &store::Store, root: &FsPath) -> Self {
+        let saved = serde_json::from_str::<Saved>(&db.layout(KEY)).unwrap_or_default();
+        let expected = saved.current.is_some();
+        let current = saved.current.and_then(|s| Package::verify(s).ok());
+        let mut state = StateData {
+            current,
+            previous: saved.previous.and_then(|s| Package::verify(s).ok()),
+            policy: saved.policy,
+            ..Default::default()
+        };
+        if expected && state.current.is_none() {
+            state.fault = "Package verification failed".into();
+            state.policy.enabled = false;
+        }
+        Self {
+            media: std::env::var_os("KAMIRU_RECORDINGS")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("recordings")),
+            updates: std::env::var_os("KAMIRU_UPDATES").map(PathBuf::from),
+            archive: std::env::var_os("KAMIRU_ARCHIVE").map(PathBuf::from),
+            state: Mutex::new(state),
+            operations: Default::default(),
+            maintenance: Default::default(),
+            closing: AtomicBool::new(false),
+            reads: Semaphore::new(3),
+        }
+    }
+    fn current(&self) -> std::result::Result<Package, StatusCode> {
+        self.state
+            .lock()
+            .unwrap()
+            .current
+            .clone()
+            .ok_or(StatusCode::NOT_FOUND)
+    }
+    fn report(&self, cam: &str, status: &str) {
+        let mut s = self.state.lock().unwrap();
+        if s.status.get(cam).is_none_or(|old| old != status) {
+            log("recording.state", &format!("{cam} state={status}"));
+            s.status.insert(cam.to_string(), status.to_string());
+        }
+    }
+    async fn rpc(
+        &self,
+        pkg: &Package,
+        param: Value,
+        grant: bool,
+    ) -> std::result::Result<Value, StatusCode> {
+        let _slot = self
+            .reads
+            .try_acquire()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        let arch = if grant { self.archive.as_deref() } else { None };
+        pkg.call(&self.media, arch, param)
+            .await
+            .map_err(|_| UNAVAILABLE)
+    }
+    async fn drain(&self, keep: &[String]) {
+        let jobs = {
+            let mut s = self.state.lock().unwrap();
+            let ids: Vec<_> = s
+                .jobs
+                .keys()
+                .filter(|id| !keep.contains(id))
+                .cloned()
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| s.jobs.remove(&id))
+                .collect::<Vec<_>>()
+        };
+        for job in &jobs {
+            let _ = job.stop.send(true);
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        for mut job in jobs {
+            if tokio::time::timeout_at(deadline, &mut job.done)
+                .await
+                .is_err()
+            {
+                job.done.abort();
+                log("recording.close_timeout", "worker");
+            }
+        }
+        self.state
+            .lock()
+            .unwrap()
+            .status
+            .retain(|k, _| keep.contains(k));
+    }
+    pub async fn shutdown(&self) {
+        self.closing.store(true, Ordering::SeqCst);
+        let _guard = self.operations.lock().await;
+        self.drain(&[]).await;
+    }
+}
+
+fn start(a: &Shared) {
+    let m = &a.recording;
+    if m.closing.load(Ordering::SeqCst) {
+        return;
+    }
+    let cameras = a.db.lock().unwrap().cameras().unwrap_or_default();
+    let mut s = m.state.lock().unwrap();
+    let Some(pkg) = s.current.clone() else { return };
+    if !s.policy.enabled {
+        return;
+    }
+    for c in cameras {
+        if !s.policy.cameras.contains(&c.id) || s.jobs.contains_key(&c.id) {
+            continue;
+        }
+        let (stop, rx) = watch::channel(false);
+        let id = c.id.clone();
+        let done = tokio::spawn(supervise(a.clone(), pkg.clone(), c, s.policy.audio, rx));
+        s.jobs.insert(id, Task { stop, done });
+    }
+}
+pub fn boot(a: &Shared) {
+    start(a);
+    let weak = Arc::downgrade(a);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(25)).await;
+            let Some(app) = weak.upgrade() else { break };
+            let m = &app.recording;
+            if m.closing.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(_guard) = m.maintenance.try_lock() else {
+                continue;
+            };
+            let (pkg, policy) = {
+                let s = m.state.lock().unwrap();
+                (s.current.clone(), s.policy.clone())
+            };
+            let Some(pkg) = pkg else { continue };
+            if !policy.enabled || (!policy.archive && !policy.rolling) {
+                continue;
+            }
+            let result = maintain(m, &pkg, &policy).await;
+            if result.is_err() {
+                log("recording.maintenance_failed", "worker");
+            }
+        }
+    });
+}
+async fn maintain(m: &Manager, pkg: &Package, policy: &Policy) -> Reply {
+    let param = if policy.archive {
+        json!({"op":"sweep","limit":32})
+    } else if policy.rolling {
+        json!({"op":"rotate","localOnly":true})
+    } else {
+        return Err(BAD);
+    };
+    let result = m.rpc(pkg, param, policy.archive).await;
+    m.state.lock().unwrap().fault = if result.is_err() {
+        "Storage unavailable. Unarchived clips retained.".into()
+    } else {
+        String::new()
+    };
+    result.map(Json)
+}
+async fn supervise(
+    a: Shared,
+    pkg: Package,
+    c: Camera,
+    audio: bool,
+    mut stop: watch::Receiver<bool>,
+) {
+    while !*stop.borrow() {
+        a.recording.report(&c.id, "Connecting");
+        let result = capture(&a, &pkg, &c, audio, &mut stop).await;
+        if result.is_err() {
+            log("recording.interrupted", &c.id);
+        }
+        if *stop.borrow() {
+            break;
+        }
+        a.recording.report(&c.id, "Retrying");
+        tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(Duration::from_secs(4))=>{}}
+    }
+}
+async fn capture(
+    a: &App,
+    pkg: &Package,
+    c: &Camera,
+    audio: bool,
+    stop: &mut watch::Receiver<bool>,
+) -> Result<()> {
+    let mut child = pkg
+        .launch(&a.recording.media, None, Some((&c.id, audio)))
+        .await?;
+    let mut input = child.stdin.take().ok_or("pipe")?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("worker")?).lines();
+    let mut feed = a.streams.record(c);
+    let mut last = Instant::now();
+    let mut pts_video = 0;
+    let mut healthy = true;
+    let mut writing = false;
+    loop {
+        tokio::select! {
+            biased;
+            _=stop.changed()=>break,
+            line=lines.next_line()=>{
+                let Some(line)=line? else{healthy=false;break};
+                let data:Value=serde_json::from_str(&line)?;
+                match data["event"].as_str(){
+                    Some("writing")=>{writing=true;a.recording.report(&c.id,"Recording");},
+                    Some("committed")=>log("recording.saved",&c.id),
+                    Some("recovered")=>log("recording.recovered",&c.id),
+                    Some("incomplete")=>log("recording.incomplete",&c.id),
+                    _=>{let code=data["reason"].as_str().unwrap_or("unknown");
+                    if code.len()<80 && code.bytes().all(|ch|ch.is_ascii_alphanumeric()||ch==b'_') {log("recording.worker_failed",code);}
+                    a.recording.report(&c.id,if code=="space_low"{"Low space"}else{"Worker error"});healthy=false;break;}
+                }
+            }
+            frame=timeout(Duration::from_secs(7),feed.frames.recv())=>{
+                let Ok(Ok((kind,pts,buf)))=frame else{log("recording.source_gap",&c.id);healthy=false;break};
+                // Codec headers often carry no PTS. They belong to the current GOP.
+                let pts=if pts==u64::MAX{pts_video}else{pts};
+                if last.elapsed()>Duration::from_secs(7) || (kind==0 && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}
+                if kind==1 && !audio{continue;}
+                if kind==0{last=Instant::now();pts_video=pts;}
+                let data=buf.map_readable()?;
+                let mut header=[0u8;13];header[0]=kind;
+                header[1..9].copy_from_slice(&pts.to_be_bytes());
+                header[9..].copy_from_slice(&(data.len() as u32).to_be_bytes());
+                timeout(Duration::from_secs(4),async{
+                    input.write_all(&header).await?;
+                    input.write_all(&data).await
+                }).await??;
+            }
+        }
+    }
+    drop(feed);
+    drop(input);
+    a.recording.report(&c.id, "Finalising");
+    let status = timeout(Duration::from_secs(9), child.wait()).await??;
+    if !status.success() || !healthy {
+        return err("capture");
+    }
+    if !writing {
+        log("recording.no_frames", &c.id);
+    }
+    log("recording.closed", &c.id);
+    Ok(())
+}
+
+fn snapshot(m: &Manager) -> Json<Value> {
+    let candidates = package::discover(m.updates.as_ref())
+        .iter()
+        .map(Package::info)
+        .collect::<Vec<_>>();
+    let s = m.state.lock().unwrap();
+    Json(
+        json!({"installed":s.current.as_ref().map(Package::info),"previous":s.previous.as_ref().map(Package::info),
+    "policy":s.policy,"streams":s.status,"fault":s.fault,"available":candidates,
+    "destination":m.archive.is_some()}),
+    )
+}
+pub async fn status(State(a): State<Shared>, h: HeaderMap) -> Reply {
+    session(&a, &h)?.require_admin()?;
+    Ok(snapshot(&a.recording))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Change {
+    action: String,
+    digest: Option<String>,
+    package: Option<String>,
+    policy: Option<Policy>,
+}
+
+pub async fn edit(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Change>) -> Reply {
+    session(&a, &h)?.require_admin()?;
+    if req.action == "github" {
+        let _slot = a
+            .recording
+            .reads
+            .try_acquire()
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        log("plugin.discovery", "github");
+        return package::github(req.package.as_deref().ok_or(BAD)?)
+            .await
+            .map(Json)
+            .map_err(|_| BAD);
+    }
+    // Do not leave the service in a partially stopped state if the browser disconnects.
+    tokio::spawn(change(a, req)).await.map_err(|_| ERROR)?
+}
+async fn change(a: Shared, req: Change) -> Reply {
+    let m = &a.recording;
+    let _guard = m.operations.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if m.closing.load(Ordering::SeqCst) {
+        return Err(UNAVAILABLE);
+    }
+    // A slow archive must never prevent a stop.
+    let stopping = req.action == "save"
+        && req.policy.as_ref().is_some_and(|p| !p.enabled)
+        && m.state.lock().unwrap().policy.enabled;
+    let _maint = if stopping {
+        None
+    } else {
+        Some(m.maintenance.try_lock().map_err(|_| StatusCode::CONFLICT)?)
+    };
+
+    let (mut pkg, mut prev, mut policy) = {
+        let s = m.state.lock().unwrap();
+        (s.current.clone(), s.previous.clone(), s.policy.clone())
+    };
+    let mut restart = true;
+    let mut keep = vec![];
+    match req.action.as_str() {
+        "preview" | "install" => {
+            let new = if let Some(raw) = req.package {
+                Package::verify(raw).map_err(|_| BAD)?
+            } else {
+                package::discover(m.updates.as_ref())
+                    .into_iter()
+                    .find(|x| Some(&x.digest) == req.digest.as_ref())
+                    .ok_or(BAD)?
+            };
+            if req.action == "preview" {
+                return Ok(Json(new.info()));
+            }
+            if req.digest.as_ref() != Some(&new.digest)
+                || policy.enabled
+                || pkg.as_ref().is_some_and(|p| p.digest == new.digest)
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            prev = pkg.replace(new);
+        }
+        "rollback" => {
+            if policy.enabled || prev.is_none() {
+                return Err(StatusCode::CONFLICT);
+            }
+            std::mem::swap(&mut pkg, &mut prev);
+        }
+        "remove" => {
+            if policy.enabled {
+                return Err(StatusCode::CONFLICT);
+            }
+            pkg = None;
+            prev = None;
+            policy = Policy::default();
+        }
+        "save" => {
+            if pkg.is_none() {
+                return Err(BAD);
+            }
+            let next = req.policy.ok_or(BAD)?;
+            let cams = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
+            if !(1..=168).contains(&next.hours)
+                || next.cameras.len() > cams.len()
+                || next.cameras.iter().enumerate().any(|(i, id)| {
+                    next.cameras[..i].contains(id) || !cams.iter().any(|c| c.id == *id)
+                })
+                || (next.enabled && next.archive && m.archive.is_none())
+                || (next.rolling && next.archive)
+            {
+                return Err(BAD);
+            }
+            if next.enabled && policy.audio == next.audio {
+                keep = next.cameras.clone();
+            }
+            restart = false;
+            policy = next;
+        }
+        "restart" if policy.enabled => {}
+        _ => return Err(BAD),
+    }
+    if let Some(p) = &pkg
+        && !stopping
+    {
+        if matches!(req.action.as_str(), "install" | "rollback") {
+            m.rpc(p, json!({"op":"check"}), false).await?;
+        }
+        let reply = m.rpc(p, json!({"op":"status"}), false).await?;
+        if prev.is_none() && req.action == "install" && reply["paired"] == true {
+            policy.rolling = false;
+        }
+        if policy.rolling && reply["paired"] == true {
+            return Err(StatusCode::CONFLICT);
+        }
+        if policy.archive && policy.enabled && reply["paired"] != true {
+            m.rpc(p, json!({"op":"pair"}), true).await?;
+        }
+        m.rpc(p, json!({"op":"configure","hours":policy.hours}), false)
+            .await?;
+    }
+    let saved = Saved {
+        current: pkg.as_ref().map(|p| p.raw.clone()),
+        previous: prev.as_ref().map(|p| p.raw.clone()),
+        policy: policy.clone(),
+    };
+    let data = serde_json::to_string(&saved).map_err(|_| ERROR)?;
+    a.db.lock()
+        .unwrap()
+        .save_layout(KEY, &data)
+        .map_err(|_| ERROR)?;
+    m.drain(if restart { &[] } else { &keep }).await;
+    {
+        let mut s = m.state.lock().unwrap();
+        s.current = pkg;
+        s.previous = prev;
+        s.policy = policy;
+        s.fault.clear();
+    }
+    start(&a);
+    log("plugin.changed", &req.action);
+    Ok(snapshot(m))
+}
+
+pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<Value>) -> Reply {
+    session(&a, &h)?.require_admin()?;
+    let m = &a.recording;
+    let pkg = m.current()?;
+    match req["op"].as_str() {
+        Some("sweep") => {
+            let _lock = m.maintenance.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+            let policy = m.state.lock().unwrap().policy.clone();
+            if !policy.enabled {
+                return Err(BAD);
+            }
+            return maintain(m, &pkg, &policy).await;
+        }
+        Some("pin") => {
+            log("recording.pin", "admin");
+        }
+        Some("list") => {
+            req["limit"] = json!(30);
+        }
+        Some("status") => {}
+        _ => return Err(BAD),
+    }
+    Ok(Json(m.rpc(&pkg, req, false).await?))
+}
+
+pub async fn file(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> std::result::Result<Response, StatusCode> {
+    let s = session(&a, &h)?;
+    s.require_admin()?;
+    if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(BAD);
+    }
+    let m = &a.recording;
+    let pkg = m.current()?;
+    let _slot = m
+        .reads
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let query = json!({"op":"open","id":id});
+    let meta = match pkg.call(&m.media, None, query.clone()).await {
+        Ok(local) => local,
+        Err(_) if m.archive.is_some() => pkg
+            .call(&m.media, m.archive.as_deref(), query)
+            .await
+            .map_err(|_| UNAVAILABLE)?,
+        _ => return Err(UNAVAILABLE),
+    };
+    let root = if meta["remote"] == true {
+        m.archive.as_ref().ok_or(UNAVAILABLE)?
+    } else {
+        &m.media
+    };
+    let path = root.join(format!("{id}.mp4"));
+    let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        use std::{io::Read, os::unix::fs::OpenOptionsExt};
+        let f = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let size = meta["bytes"].as_u64().ok_or("size")?;
+        if !f.metadata()?.is_file() || size > 96 * 1024 * 1024 || size != f.metadata()?.len() {
+            return err("size");
+        }
+        let mut bytes = Vec::with_capacity(size as usize);
+        f.take(size).read_to_end(&mut bytes)?;
+        let digest: String = openssl::sha::sha256(&bytes)
+            .iter()
+            .map(|v| format!("{v:02x}"))
+            .collect();
+        if digest != meta["digest"] {
+            return err("integrity");
+        }
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| ERROR)?
+    .map_err(|_| UNAVAILABLE)?;
+    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
+        return Err(DENIED);
+    }
+    log("recording.access", &id);
+    Ok(([(header::CONTENT_TYPE, "video/mp4")], bytes).into_response())
+}
+
+pub fn summary(path: &FsPath) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let result = db.query_row("SELECT v FROM settings WHERE k=?1", [KEY], |row| {
+        row.get::<_, String>(0)
+    });
+    if matches!(result, Err(rusqlite::Error::QueryReturnedNoRows)) {
+        return Ok(());
+    }
+    let saved: Saved = serde_json::from_str(&result?)?;
+    if let Some(raw) = saved.current {
+        let pkg = Package::verify(raw)?;
+        log(
+            "plugin.installed",
+            &format!(
+                "effishen.recording version={} enabled={} assignments={} archive={}",
+                pkg.version,
+                saved.policy.enabled,
+                saved.policy.cameras.len(),
+                saved.policy.archive
+            ),
+        );
+    }
+    Ok(())
+}

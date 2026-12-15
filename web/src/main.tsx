@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  Puzzle,
+  Library,
   Activity,
   UsersRound,
   LayoutGrid,
@@ -22,6 +24,7 @@ import {
 } from "lucide-react";
 import { Tile, api, type Cam } from "./live";
 import "./style.css";
+import { Plugins } from "./plugins";
 import { Health } from "./health";
 
 import { useWindows, type Layout } from "./windows";
@@ -238,6 +241,22 @@ function Setup({
 }
 
 function Dashboard({ site }: { site: Site }) {
+  const [writers, showWriters] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!site.admin) return;
+    const check = () => {
+      if (!document.hidden)
+        api("plugins")
+          .then((v) => showWriters(v.streams))
+          .catch(() => showWriters({}));
+    };
+    check();
+    const t = setInterval(check, 6000);
+    return () => clearInterval(t);
+  }, [site.admin]);
+  const recording = Object.values(writers).filter(
+    (s) => s === "Recording",
+  ).length;
   const [owners, setOwners] = useState<Record<string, string>>({});
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -297,6 +316,20 @@ function Dashboard({ site }: { site: Site }) {
         <div className="row">
           {site.admin && (
             <>
+              <button title="Recordings" onClick={() => open("library")}>
+                <Library />
+                <span>Recordings</span>
+                {recording > 0 && (
+                  <b className="recordcount">
+                    <i />
+                    {recording}
+                  </b>
+                )}
+              </button>
+              <button title="Plugins" onClick={() => open("plugins")}>
+                <Puzzle />
+                <span>Plugins</span>
+              </button>
               <button title="System health" onClick={() => open("health")}>
                 <Activity />
                 <span>Health</span>
@@ -461,6 +494,14 @@ function Dashboard({ site }: { site: Site }) {
           <Check />
           {notice}
         </div>
+      )}
+      {site.admin && (dialog === "plugins" || dialog === "library") && (
+        <Plugins
+          cams={cams}
+          close={() => open("")}
+          library={dialog === "library"}
+          onChange={showWriters}
+        />
       )}
       {site.admin && dialog === "health" && (
         <Health cams={cams} close={() => open("")} />

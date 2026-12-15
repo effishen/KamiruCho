@@ -25,3 +25,8 @@ node_modules/
 /releases/
 /tools/
 /updates/
+
+*.kcp
+*.mp4
+*.partial
+*.repair
