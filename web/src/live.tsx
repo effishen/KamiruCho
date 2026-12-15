@@ -213,6 +213,7 @@ function usePTZ(id?: string) {
 export function Tile({
   cam,
   large = false,
+  floating = false,
   expand,
   assign,
   options,
@@ -225,6 +226,7 @@ export function Tile({
 }: {
   cam?: Cam;
   large?: boolean;
+  floating?: boolean;
   expand?: () => void;
   assign?: (id: string) => void;
   options?: Cam[];
@@ -325,7 +327,7 @@ export function Tile({
     >
       <div
         className={zoom > 1 ? "picture zoomed" : "picture"}
-        onDoubleClick={expand}
+        onDoubleClick={floating && !large ? undefined : expand}
         onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
         onPointerDown={(e) => {
           if (zoom > 1) e.currentTarget.setPointerCapture(e.pointerId);
@@ -372,7 +374,7 @@ export function Tile({
           ) : (
             <>
               <span
-                draggable
+                draggable={!floating}
                 onDragStart={(e) =>
                   e.dataTransfer.setData("application/x-tile", String(index))
                 }

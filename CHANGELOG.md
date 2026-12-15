@@ -1,5 +1,11 @@
 # Changelog
 
+
+## 0.1.0-dev.2 · Unreleased
+
+- Move, resize and snap live camera windows and save their stacking order.
+- Offer interactive source updates and separate restarts in the manual launcher.
+
 ## 0.1.0-dev.1 · Unreleased
 
 - Add the manual Linux launcher and local HTTPS administration.

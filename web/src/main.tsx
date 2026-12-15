@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   Aperture,
   LayoutGrid,
+  PanelsTopLeft,
   Columns2,
   Square,
   Sun,
@@ -20,7 +21,7 @@ import {
 import { Tile, api, type Cam } from "./live";
 import "./style.css";
 
-type Layout = { count: number; slots: string[] };
+import { useWindows, type Layout } from "./windows";
 type Site = { cameras: Cam[]; layout: Layout | null; version: string };
 function Logo() {
   return (
@@ -239,6 +240,7 @@ function Dashboard({ site }: { site: Site }) {
     [dialog, open] = useState(""),
     [notice, notify] = useState(""),
     [light, theme] = useState(localStorage.theme === "light");
+  const windows = useWindows(view, setView, focus, setFocus);
   const [target, setTarget] = useState(-1);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -257,6 +259,7 @@ function Dashboard({ site }: { site: Site }) {
   function assign(i: number, id: string) {
     const slots = view.slots.slice();
     slots[i] = id;
+    if (!id && focus === i) setFocus(-1);
     setView({ ...view, slots });
   }
   function swap(from: number, to: number) {
@@ -317,16 +320,27 @@ function Dashboard({ site }: { site: Site }) {
                 key={i}
                 title={[1, 2, 4][i] + " tiles"}
                 className={
-                  view.count === [1, 2, 4][i] && focus < 0 ? "active" : ""
+                  !view.floating && view.count === [1, 2, 4][i] && focus < 0
+                    ? "active"
+                    : ""
                 }
                 onClick={() => {
                   setFocus(-1);
-                  setView({ ...view, count: [1, 2, 4][i] });
+                  setView({ ...view, floating: false, count: [1, 2, 4][i] });
                 }}
               >
                 <Icon />
               </button>
             ))}
+            <button
+              title="Window layout"
+              aria-pressed={!!view.floating}
+              className={view.floating ? "active" : ""}
+              onClick={windows.open}
+            >
+              <PanelsTopLeft />
+              <span>Windows</span>
+            </button>
           </div>
           <button
             title="Save view"
@@ -358,19 +372,31 @@ function Dashboard({ site }: { site: Site }) {
           </button>
         </div>
       </div>
-      <div className={"grid g" + (focus >= 0 ? 1 : view.count)}>
-        {view.slots.slice(0, view.count).map((id, i) => (
+      <div
+        ref={windows.area}
+        className={
+          view.floating ? "desktop" : "grid g" + (focus >= 0 ? 1 : view.count)
+        }
+      >
+        {view.slots.slice(0, view.floating ? 4 : view.count).map((id, i) => (
           <div
-            className={focus >= 0 && focus !== i ? "hidden" : "slot"}
+            className={
+              (focus >= 0 && focus !== i) ||
+              (view.floating && !windows.visible(i))
+                ? "hidden"
+                : "slot"
+            }
+            {...windows.props(i)}
             key={i}
           >
             <Tile
               key={id}
               owner={owners[id]}
               cam={cams.find((c) => c.id === id)}
-              large={focus === i || view.count === 1}
+              floating={view.floating}
+              large={focus === i || (!view.floating && view.count === 1)}
               expand={
-                view.count === 1
+                !view.floating && view.count === 1
                   ? undefined
                   : () => setFocus(focus === i ? -1 : i)
               }
@@ -380,9 +406,12 @@ function Dashboard({ site }: { site: Site }) {
               drop={(from) => swap(from, i)}
               add={() => add(i)}
             />
+            {windows.handles(i)}
           </div>
         ))}
+        {view.floating && windows.overlay}
       </div>
+      {view.floating && windows.dock(cams)}
       <footer>
         <span>
           <i />

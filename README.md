@@ -38,6 +38,15 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 
 The initial adapter expects ONVIF services on TCP 2020 and RTSP over TCP 554 with H.264 at `/stream1` and optionally `/stream2`. Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
 
+## Windows layout
+
+Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top grip to move it. Drag a border or corner to resize. Release at an edge for half the workspace or in a corner for a quarter. The highlight previews the result. Press Escape to cancel a drag.
+
+- Select a camera name below the workspace to bring it forward and choose a snap position.
+- Focus a window and use Shift + arrow keys to snap. Unmodified arrows still control physical movement.
+- Double-click to maximise or restore. When digitally zoomed, drag the picture to pan and use the header to reposition the window.
+- Use **+** below the workspace for another window, up to four. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes and stacking order.
+
 ## Manual operation
 
 ```sh
@@ -47,6 +56,14 @@ The initial adapter expects ONVIF services on TCP 2020 and RTSP over TCP 554 wit
 ./kamirucho.sh start
 ./kamirucho.sh restart
 ```
+
+When Core is already running, start `./kamirucho.sh` in an interactive terminal and choose U to check for updates or R to restart. Press Enter to leave it running. When stopped, the launcher starts Core without checking GitHub.
+
+- `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. Use a clean checkout. Non-interactive runs defer new commits.
+- `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
+- `./kamirucho.sh --no-update` starts or reports status without a remote check.
+
+These commands operate on the source checkout. Signed package updates and automatic rollback are pending.
 
 Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
 

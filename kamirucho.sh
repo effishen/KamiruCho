@@ -49,7 +49,12 @@ build(){
     log "building Core"
     cargo build --locked -j 2 --quiet
     log "building web interface"
-    (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build)
+    (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build -- --emptyOutDir false)
+    if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain)" ]]; then
+        git rev-parse HEAD > "$KAMIRU_STATE/built-revision"
+    else
+        : > "$KAMIRU_STATE/built-revision"
+    fi
     log "build complete"
 }
 start(){
@@ -65,12 +70,68 @@ start(){
     for _ in {1..80};do if running && ready >/dev/null;then status;return;fi;sleep .15;done
     log "startup failed, inspect core.log";return 1
 }
-case "${1:-start}" in
+confirm(){
+    local reply
+    [[ -t 0 ]] || return 1
+    read -r -p "$1 [y/N] " reply && [[ "$reply" == y || "$reply" == Y ]]
+}
+update_source(){
+    local mode=$1 current next
+    [[ "$(git branch --show-current)" == main && "$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)" == origin/main ]] ||
+        { log "update requires main tracking origin/main"; return 1; }
+    [[ -z "$(git status --porcelain)" ]] ||
+        { log "local changes detected, leaving the checkout untouched"; return 1; }
+    log "checking origin/main for source updates"
+    GIT_TERMINAL_PROMPT=0 timeout 30 git fetch --quiet --no-tags origin main 2>/dev/null ||
+        { log "update check failed, check Git access and connectivity"; return 1; }
+    current=$(git rev-parse HEAD)
+    next=$(git rev-parse FETCH_HEAD)
+    git merge-base --is-ancestor "$current" "$next" ||
+        { log "cannot fast-forward, leaving local commits untouched"; return 1; }
+    if [[ "$current" != "$next" ]]; then
+        log "available update ${current:0:12} to ${next:0:12}"
+        git diff --shortstat "$current" "$next"
+        confirm "Fast-forward this checkout and prepare the build?" ||
+            { log "update deferred"; return 0; }
+        [[ "$(git rev-parse HEAD)" == "$current" && -z "$(git status --porcelain)" ]] ||
+            { log "checkout changed during review, aborting"; return 1; }
+        git merge --quiet --ff-only "$next"
+        # Re-enter through the new launcher so changes to the build steps apply.
+        exec 9>&-
+        if [[ "$mode" == restart ]];then
+            ./kamirucho.sh build && exec ./kamirucho.sh --force-restart
+        else
+            ./kamirucho.sh build && log "update prepared, restart to activate"
+        fi
+        return
+    fi
+    log "source is current"
+    if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" || ! -f "$KAMIRU_STATE/built-revision" ]] ||
+        [[ "$(<"$KAMIRU_STATE/built-revision")" != "$current" ]]; then
+        build
+        log "build prepared, restart to activate"
+    fi
+    if [[ "$mode" == restart ]];then stop; start start;fi
+}
+case "$*" in
+    "")
+        if ! running;then start start;exit;fi
+        status
+        if [[ -t 0 ]];then
+            read -r -p "[U]pdate source, [R]estart, or Enter to keep running: " choice || exit 0
+            case "$choice" in
+                u|U) update_source prepare;;
+                r|R) if confirm "Restart and disconnect active viewers?";then stop;start start;fi;;
+            esac
+        fi;;
     build) build;;
-    start|--foreground) start "${1:-start}";;
+    start|--foreground) start "$1";;
+    --no-update) start start;;
+    --update) update_source prepare;;
+    "--update --force-restart"|"--force-restart --update") update_source restart;;
     status) status;;
     stop) stop;;
-    restart) stop; start start;;
-    logs) exec 9>&-; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|logs [-f]|--foreground]";exit 2;;
+    restart|--force-restart) stop; start start;;
+    logs|"logs -f") exec 9>&-; tail -n 60 "${@:2}" "$events";;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

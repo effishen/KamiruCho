@@ -214,9 +214,32 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
     Ok(Json(overview(&c)))
 }
 #[derive(Serialize, Deserialize)]
+struct WindowRect {
+    // Ten-thousandths of the live workspace. Never store client pixels.
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+    z: u8,
+}
+impl WindowRect {
+    fn valid(&self) -> bool {
+        self.w >= 500
+            && self.h >= 500
+            && self.x.saturating_add(self.w) <= 10_000
+            && self.y.saturating_add(self.h) <= 10_000
+            && self.z < 4
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 struct Layout {
     count: usize,
     slots: Vec<String>,
+    #[serde(default)]
+    floating: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    windows: Option<[WindowRect; 4]>,
 }
 async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) -> Reply {
     session(&a, &h)?;
@@ -224,6 +247,16 @@ async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) ->
     let cameras = db.cameras().map_err(|_| ERROR)?;
     if !matches!(l.count, 1 | 2 | 4)
         || l.slots.len() != 4
+        || (l.floating && l.windows.is_none())
+        || l.windows.as_ref().is_some_and(|windows| {
+            windows.iter().any(|w| !w.valid())
+                || windows
+                    .each_ref()
+                    .map(|r| 1u8 << r.z)
+                    .into_iter()
+                    .fold(0, |a, b| a | b)
+                    != 15
+        })
         || l.slots
             .iter()
             .any(|id| !id.is_empty() && !cameras.iter().any(|c| c.id == *id))
