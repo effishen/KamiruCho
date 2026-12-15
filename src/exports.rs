@@ -313,7 +313,7 @@ pub async fn download(
         "evidence.export",
         &format!(
             "actor={} count={} signed={} redacted={}",
-            s.name,
+            s.actor(),
             req.ids.len(),
             req.evidence,
             req.redact.is_some()

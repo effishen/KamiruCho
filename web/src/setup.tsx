@@ -1,0 +1,408 @@
+import { useState } from "react";
+import {
+  ArrowRight,
+  ChevronLeft,
+  Plus,
+  Radar,
+  RefreshCw,
+  Trash2,
+  Video,
+  X,
+} from "lucide-react";
+import { api, Tile, type Cam } from "./live";
+
+type Address = { ip: string; port: number };
+
+function Search({ choose }: { choose: (address: Address) => void }) {
+  const [busy, wait] = useState(false),
+    [note, message] = useState(""),
+    [found, show] = useState<Address[]>([]),
+    [targets, type] = useState("");
+  async function search(multicast: boolean) {
+    const list = targets.trim().split(/[\s,]+/);
+    if (!multicast && (!targets.trim() || list.length > 8)) {
+      message("Enter between one and eight private IPv4 addresses.");
+      return;
+    }
+    if (
+      multicast &&
+      !confirm(
+        "Send one ONVIF discovery request to the local network? Other devices can see the request. No account details are sent.",
+      )
+    )
+      return;
+    wait(true);
+    message("");
+    show([]);
+    try {
+      const result = await api(
+        "discover",
+        multicast ? { multicast } : { targets: list },
+      );
+      show(result);
+      message(
+        result.length
+          ? "Select an address. Check the device before entering credentials."
+          : "No replies. You can still enter the address below.",
+      );
+    } catch {
+      message("Discovery failed. Check the addresses and network interface.");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <details className="finder">
+      <summary>Discover cameras</summary>
+      <p>
+        Check up to eight private IPv4 addresses separated by spaces. Local
+        discovery sends a multicast request on the server’s interface.
+      </p>
+      <label>
+        Addresses to check
+        <input
+          autoComplete="off"
+          maxLength={144}
+          value={targets}
+          onChange={(e) => type(e.target.value)}
+        />
+      </label>
+      <div className="device-actions">
+        <button
+          disabled={busy || !targets.trim()}
+          onClick={() => search(false)}
+        >
+          Check addresses
+        </button>
+        <button disabled={busy} onClick={() => search(true)}>
+          <Radar /> Discover locally
+        </button>
+      </div>
+      <p role="status">{busy ? "Waiting for camera replies…" : note}</p>
+      <div className="device-actions">
+        {found.map((v) => (
+          <button key={v.ip + ":" + v.port} onClick={() => choose(v)}>
+            {v.ip}:{v.port}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function Capabilities({ cam }: { cam: Cam }) {
+  const c = cam.capabilities;
+  if (!c?.streamDiscovery)
+    return <p>Refresh to check profiles and motion controls.</p>;
+  return (
+    <div className="capabilities">
+      <b>{cam.model}</b>
+      <p>{cam.firmware}</p>
+      {cam.profiles.map((item, i) => (
+        <small key={i}>
+          {i ? "Low" : "Main"} · {item}
+        </small>
+      ))}
+      <p>
+        {[
+          c.continuous && "Continuous pan and tilt",
+          c.relative && "Relative moves",
+          c.absolute && "Absolute moves",
+          c.feedback && "Position feedback",
+          c.home && "Home",
+          c.presets > 0 &&
+            c.presets + (c.presets === 1 ? " preset" : " presets"),
+        ]
+          .filter(Boolean)
+          .join(" · ") || "No supported pan or tilt controls"}
+      </p>
+      <small>
+        Clock offset at last check ·{" "}
+        {c.clockDelta == null ? "Unavailable" : c.clockDelta + " s"}
+      </small>
+    </div>
+  );
+}
+
+export function Setup({
+  close,
+  saved,
+  removed,
+  cams,
+  manage,
+}: {
+  close: () => void;
+  saved: (c: Cam) => void;
+  removed: (c: Cam) => void;
+  cams: Cam[];
+  manage: boolean;
+}) {
+  const [preview, setPreview] = useState<Cam>(),
+    [ready, setReady] = useState(false),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  const [pane, go] = useState<"list" | "edit" | "connect">(
+      manage ? "list" : "connect",
+    ),
+    [edit, setEdit] = useState<Cam>(),
+    [name, rename] = useState(""),
+    [address, setAddress] = useState<Address>(),
+    [tip, notify] = useState("");
+  function reset() {
+    setPreview(undefined);
+    setError("");
+    setReady(false);
+    notify("");
+  }
+  function change(c?: Cam) {
+    reset();
+    setAddress(undefined);
+    setEdit(c);
+    rename(c?.name || "");
+    go(c ? "edit" : "connect");
+  }
+  async function operate(action: string) {
+    if (!edit) return;
+    if (
+      action === "remove" &&
+      !confirm(
+        "Disconnect this camera and clear its live access and assignments? Existing recordings and their retention settings remain.",
+      )
+    )
+      return;
+    setBusy(true);
+    reset();
+    try {
+      const c = await api("device/" + edit.id, {
+        action,
+        name: action === "rename" ? name : undefined,
+        confirm: action === "remove",
+      });
+      if (action === "remove") removed(edit);
+      else {
+        saved(c);
+        setEdit(c);
+        rename(c.name);
+        notify(action === "rename" ? "Name saved" : "Capabilities refreshed");
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const title =
+    pane === "list"
+      ? "Kamirus"
+      : pane === "edit"
+        ? "Manage Kamiru"
+        : edit
+          ? "Update Kamiru"
+          : "Add Kamiru";
+  return (
+    <div className="shade">
+      <section className="card setup" role="dialog" aria-label={title}>
+        <div className="spread">
+          {pane !== "list" && manage && (
+            <button
+              disabled={busy}
+              title="Back"
+              onClick={() => {
+                reset();
+                go(pane === "connect" && edit ? "edit" : "list");
+              }}
+            >
+              <ChevronLeft />
+            </button>
+          )}
+          <h2>{title}</h2>
+          <button title="Close" disabled={busy} onClick={close}>
+            <X />
+          </button>
+        </div>
+        {pane === "list" ? (
+          <>
+            {cams.map((c) => (
+              <div key={c.id} className="device">
+                <Video />
+                <div>
+                  <b>{c.name}</b>
+                  <p>
+                    {c.model} · {c.firmware}
+                  </p>
+                  <small>{c.profiles.join(" / ")}</small>
+                </div>
+                <button onClick={() => change(c)}>Edit</button>
+              </div>
+            ))}
+            <button className="primary" onClick={() => change()}>
+              <Plus />
+              Add Kamiru
+            </button>
+          </>
+        ) : pane === "edit" && edit ? (
+          <>
+            <Capabilities cam={edit} />
+            <label>
+              Name
+              <input
+                maxLength={60}
+                value={name}
+                onChange={(e) => {
+                  rename(e.target.value);
+                  notify("");
+                }}
+              />
+            </label>
+            <div className="device-actions">
+              <button
+                disabled={busy || !name.trim() || name.trim() === edit.name}
+                onClick={() => operate("rename")}
+              >
+                Save name
+              </button>
+              <button disabled={busy} onClick={() => operate("refresh")}>
+                <RefreshCw />
+                Refresh capabilities
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  reset();
+                  go("connect");
+                }}
+              >
+                Change address or credentials
+              </button>
+            </div>
+            <p role="status">{busy ? "Checking camera…" : tip}</p>
+            <p>
+              New stream profiles or credentials can briefly interrupt live view
+              and recording for this camera.
+            </p>
+            <button
+              disabled={busy}
+              className="danger"
+              onClick={() => operate("remove")}
+            >
+              <Trash2 />
+              Remove camera
+            </button>
+          </>
+        ) : (
+          <>
+            <p>
+              {edit
+                ? "Test the same camera with its new address or account."
+                : "Connect using the local ONVIF camera account."}
+            </p>
+            <Search
+              choose={(v) => {
+                reset();
+                setAddress(v);
+              }}
+            />
+            <form
+              autoComplete="off"
+              onChange={reset}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const fields = Object.fromEntries(
+                  new FormData(e.currentTarget),
+                );
+                setBusy(true);
+                setError("");
+                try {
+                  const c = await api("cameras", {
+                    ...fields,
+                    port: Number(fields.port),
+                    save: !!preview,
+                    expected: edit?.id,
+                  });
+                  if (preview) {
+                    saved(c);
+                    close();
+                  } else setPreview(c);
+                } catch (e) {
+                  setError((e as Error).message);
+                  setPreview(undefined);
+                  setReady(false);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <fieldset disabled={busy} className="fields">
+                <label className="wide">
+                  Name
+                  <input
+                    name="name"
+                    defaultValue={edit?.name}
+                    required
+                    maxLength={60}
+                    autoFocus
+                  />
+                </label>
+                <label>
+                  Private IPv4 address
+                  <input
+                    key={address?.ip}
+                    name="ip"
+                    inputMode="decimal"
+                    defaultValue={address?.ip}
+                    required
+                  />
+                </label>
+                <label>
+                  ONVIF port
+                  <input
+                    key={address?.port}
+                    name="port"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    defaultValue={address?.port || 2020}
+                    required
+                  />
+                </label>
+                <label>
+                  Camera username
+                  <input name="user" autoComplete="off" required />
+                </label>
+                <label>
+                  Camera password
+                  <input
+                    name="secret"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                  />
+                </label>
+              </fieldset>
+              {preview && (
+                <>
+                  <div className="preview">
+                    <Tile cam={preview} preview onReady={setReady} />
+                  </div>
+                  <Capabilities cam={preview} />
+                </>
+              )}
+              <button
+                className="primary"
+                disabled={busy || (!!preview && !ready)}
+              >
+                {busy
+                  ? "Connecting…"
+                  : preview
+                    ? "Save Kamiru"
+                    : "Test connection"}
+                <ArrowRight />
+              </button>
+            </form>
+          </>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </div>
+  );
+}

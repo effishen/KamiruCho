@@ -1,0 +1,450 @@
+import { useState, useRef, useCallback, useEffect } from "react";
+import {
+  ChevronUp,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Home,
+  Square,
+  LocateFixed,
+  SlidersHorizontal,
+  Move,
+  X,
+} from "lucide-react";
+import { api, type Cam } from "./live";
+
+type Operation = { action: string; x?: number; y?: number; preset?: string };
+export type Position = { id: string; name: string };
+type State = { feedback?: [number, number]; presets: Position[] };
+
+const arrows = [
+  ["up", 0, 1, ChevronUp],
+  ["left", -1, 0, ChevronLeft],
+  ["right", 1, 0, ChevronRight],
+  ["down", 0, -1, ChevronDown],
+] as const;
+async function command(id: string, op: Operation) {
+  const res = await api("control", { ids: [id], ...op });
+  if (res[id] !== "Acknowledged") throw new Error(res[id] || "Unconfirmed");
+}
+export function usePTZ(id?: string) {
+  const hold = useRef(""),
+    generation = useRef(0),
+    timer = useRef(0),
+    limit = useRef(0),
+    vector = useRef([0, 0]);
+  const [error, warn] = useState(""),
+    [dir, setDir] = useState(""),
+    [speed, setSpeed] = useState(0.35),
+    [aim, point] = useState(false);
+  const stop = useCallback(() => {
+    clearInterval(timer.current);
+    clearTimeout(limit.current);
+    generation.current++;
+    if (!hold.current || !id) return;
+    hold.current = "";
+    setDir("");
+    api("move/" + id + "/stop", {}).catch(() => warn("Stop unconfirmed"));
+  }, [id]);
+  useEffect(() => {
+    function cancel() {
+      stop();
+      point(false);
+    }
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pagehide", cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      cancel();
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pagehide", cancel);
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [stop]);
+  function start(d: string, op?: Operation) {
+    if (!id || hold.current) return;
+    const token = ++generation.current;
+    warn("");
+    hold.current = d;
+    setDir(d);
+    const arrow = arrows.find(([name]) => name === d);
+    let pending = false,
+      initial = true;
+    async function send() {
+      if (pending || generation.current !== token || !id) return;
+      pending = true;
+      try {
+        if (arrow && speed === 0.35) await api("move/" + id + "/" + d, {});
+        else if (arrow)
+          await command(id, {
+            action: "velocity",
+            x: arrow[1] * speed,
+            y: arrow[2] * speed,
+          });
+        else if (op) await command(id, initial ? op : { action: "renew" });
+        else if (vector.current[0] || vector.current[1])
+          await command(id, {
+            action: "velocity",
+            x: vector.current[0],
+            y: vector.current[1],
+          });
+        initial = false;
+        if (generation.current !== token && !hold.current)
+          await api("move/" + id + "/stop", {});
+      } catch (e) {
+        if (generation.current === token) {
+          warn((e as Error).message);
+          stop();
+        }
+      } finally {
+        pending = false;
+      }
+    }
+    void send();
+    if (op?.action !== "step")
+      timer.current = window.setInterval(send, op ? 300 : 260);
+    if (op)
+      limit.current = window.setTimeout(
+        stop,
+        op.action === "step" ? 500 : 4400,
+      );
+  }
+  function joystick(e: React.PointerEvent) {
+    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const x = (2 * (e.clientX - box.left)) / box.width - 1,
+      y = 1 - (2 * (e.clientY - box.top)) / box.height;
+    const len = Math.hypot(x, y);
+    if (len < 0.14) {
+      if (hold.current === "stick") stop();
+      vector.current = [0, 0];
+      return;
+    }
+    const unit = speed / Math.max(1, len);
+    vector.current = [x * unit, y * unit];
+    start("stick");
+  }
+  function center(el: HTMLVideoElement, e: React.MouseEvent) {
+    if (!aim || !id) return;
+    point(false);
+    const r = el.getBoundingClientRect(),
+      k = Math.min(r.width / el.videoWidth, r.height / el.videoHeight);
+    const x = (e.clientX - r.left - r.width / 2) / (k * el.videoWidth),
+      y = (r.top + r.height / 2 - e.clientY) / (k * el.videoHeight);
+    if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5 || Math.hypot(x, y) < 0.02)
+      return;
+    start("step", { action: "step", x: x * 0.12, y: y * 0.09 });
+  }
+  function override() {
+    if (id)
+      command(id, { action: "override" })
+        .then(() => warn(""))
+        .catch(() => warn("Stop unconfirmed"));
+  }
+  return {
+    start,
+    stop,
+    dir,
+    error,
+    warn,
+    aim,
+    point,
+    center,
+    override,
+    speed,
+    setSpeed,
+    joystick,
+  };
+}
+
+export function Pad({
+  cam,
+  admin,
+  ptz,
+  allowAim,
+}: {
+  cam: Cam;
+  admin?: boolean;
+  ptz: ReturnType<typeof usePTZ>;
+  allowAim: boolean;
+}) {
+  const [more, show] = useState(!!cam.presetOnly),
+    [state, set] = useState<State>(),
+    [failed, fail] = useState(false),
+    [preset, choose] = useState("");
+  const cap = cam.capabilities;
+  useEffect(() => {
+    if (!more || ptz.dir) return;
+    let alive = true;
+    api("positions/" + cam.id)
+      .then((s) => {
+        if (alive) {
+          set(s);
+          fail(false);
+        }
+      })
+      .catch(() => {
+        if (alive) fail(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [more, cam.id, ptz.dir === ""]);
+  const release = {
+    onPointerUp: ptz.stop,
+    onPointerCancel: ptz.stop,
+    onLostPointerCapture: ptz.stop,
+  };
+  return (
+    <>
+      {!cam.presetOnly && (
+        <div className="pad">
+          {arrows.map(([d, , , Icon]) => (
+            <button
+              key={d}
+              title={d}
+              className={ptz.dir === d ? "active" : ""}
+              onContextMenu={(e) => e.preventDefault()}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                ptz.start(d);
+              }}
+              {...release}
+            >
+              <Icon />
+            </button>
+          ))}
+          <button
+            className="tune"
+            title="Movement options"
+            aria-pressed={more}
+            onClick={() => show(!more)}
+          >
+            <SlidersHorizontal />
+          </button>
+        </div>
+      )}
+      {more && (
+        <div className={"move-panel" + (cam.presetOnly ? " only" : "")}>
+          {!cam.presetOnly && (
+            <>
+              <label>
+                Speed · {Math.round(ptz.speed * 100)}%
+                <input
+                  type="range"
+                  min={10}
+                  max={75}
+                  step={5}
+                  value={Math.round(ptz.speed * 100)}
+                  onChange={(e) => ptz.setSpeed(Number(e.target.value) / 100)}
+                />
+              </label>
+              <div className="row">
+                <button
+                  className={
+                    "joystick" + (ptz.dir === "stick" ? " active" : "")
+                  }
+                  title="Drag to move"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    ptz.joystick(e);
+                  }}
+                  onPointerMove={ptz.joystick}
+                  {...release}
+                >
+                  <Move />
+                </button>
+                {cap?.relative && allowAim && (
+                  <button
+                    title="Move towards a point"
+                    className={ptz.aim ? "active" : ""}
+                    onClick={() => ptz.point(!ptz.aim)}
+                  >
+                    <LocateFixed />
+                  </button>
+                )}
+                {cap?.home && (
+                  <button
+                    title="Move home"
+                    aria-disabled={!!ptz.dir}
+                    onClick={() => ptz.start("home", { action: "home" })}
+                  >
+                    <Home />
+                  </button>
+                )}
+              </div>
+              {ptz.aim && (
+                <small>
+                  Tap a point to move towards it. Aim is approximate.
+                </small>
+              )}
+            </>
+          )}
+          {state?.presets.length ? (
+            <div className="row">
+              <select
+                aria-label="Named position"
+                value={preset}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">Presets</option>
+                {state.presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                title="Go to position"
+                disabled={!preset}
+                aria-disabled={!!ptz.dir || !preset}
+                onClick={() =>
+                  ptz.start("preset", { action: "preset", preset })
+                }
+              >
+                Go
+              </button>
+            </div>
+          ) : (
+            cam.presetOnly && state && <small>No available positions</small>
+          )}
+          {state?.feedback && (
+            <small>
+              Pan {state.feedback[0].toFixed(2)} · Tilt{" "}
+              {state.feedback[1].toFixed(2)}
+            </small>
+          )}
+          {failed && <small>Positions unavailable</small>}
+          {!!ptz.dir && (
+            <button className="stop" title="Stop movement" onClick={ptz.stop}>
+              <Square />
+              Stop
+            </button>
+          )}
+          {admin && !ptz.dir && (
+            <button
+              className="stop"
+              title="Stop and take control"
+              onClick={ptz.override}
+            >
+              <Square />
+              Override
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+export function GroupMoves({
+  cams,
+  close,
+}: {
+  cams: Cam[];
+  close: () => void;
+}) {
+  const [ids, select] = useState<string[]>([]),
+    [busy, wait] = useState(false),
+    [error, warn] = useState(""),
+    [results, show] = useState<Record<string, string>>({});
+  const eligible = cams.filter((c) => c.ptz && !c.presetOnly);
+  const selected = eligible.filter((c) => ids.includes(c.id));
+  const current = useRef<string[]>([]);
+  useEffect(() => {
+    function stop() {
+      if (current.current.length)
+        api("control", { action: "stop", ids: current.current }).catch(
+          () => {},
+        );
+      current.current = [];
+    }
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      stop();
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, []);
+  async function send(op: Operation) {
+    wait(true);
+    show({});
+    warn("");
+    current.current = selected.map((c) => c.id);
+    try {
+      show(await api("control", { ids: current.current, ...op }));
+      if (op.action !== "stop")
+        await new Promise((resolve) => setTimeout(resolve, 700));
+    } catch {
+      warn("Command unconfirmed. Check each camera.");
+    } finally {
+      current.current = [];
+      wait(false);
+    }
+  }
+  const off = busy || !selected.length;
+  return (
+    <div className="shade">
+      <section
+        role="dialog"
+        aria-label="Group movement"
+        className="card group-moves"
+      >
+        <div className="spread">
+          <h2>Group movement</h2>
+          <button title="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <p>
+          Select up to 12 cameras. Each arrow sends one short step. Check the
+          live images to confirm the movement.
+        </p>
+        {eligible.map((c) => (
+          <label key={c.id} className="device">
+            <input
+              type="checkbox"
+              disabled={busy || (!ids.includes(c.id) && ids.length >= 12)}
+              checked={ids.includes(c.id)}
+              onChange={(e) => {
+                select(
+                  e.target.checked
+                    ? [...ids, c.id]
+                    : ids.filter((id) => id !== c.id),
+                );
+                show({});
+              }}
+            />
+            {c.name}
+            <b>
+              {results[c.id] || (!c.capabilities?.relative ? "No step" : "")}
+            </b>
+          </label>
+        ))}
+        <div className="device-actions">
+          {arrows.map(([d, x, y, Icon]) => (
+            <button
+              key={d}
+              disabled={off}
+              title={"Step " + d}
+              onClick={() =>
+                send({ action: "step", x: x * 0.025, y: y * 0.025 })
+              }
+            >
+              <Icon />
+            </button>
+          ))}
+          <button disabled={off} onClick={() => send({ action: "stop" })}>
+            <Square />
+            Stop
+          </button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    </div>
+  );
+}

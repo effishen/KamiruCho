@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-dev.9 · Development preview
+
+- Add named per-account views, featured grids and up to 36 tiles or movable windows.
+- Add scoped ONVIF discovery, stream profile lookup, identity checks, capability refresh, camera removal and retained history.
+- Add speed, joystick, directional steps, group controls, administrator override and supported device positions. Allow preset-only or temporary movement.
+- Add session revocation, credential rotation, local audit history, stream timing and service activity reporting.
+- Preserve frame timing when a device puts the timestamp on a delimiter. Distinguish authentication failures and device changes from connection faults.
+- Check prerequisites, signed source releases and state compatibility. Notify connected clients on shutdown.
+
 ## 0.1.0-dev.8 · Development preview
 
 - Add archive management for local folders and mounted network shares. Validate the mount and exercise a verified write before saving.

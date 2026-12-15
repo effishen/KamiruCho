@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { X, Download, Activity } from "lucide-react";
+import { Audit } from "./account";
 import { api, type Cam } from "./live";
 
 type Sample = {
@@ -10,6 +11,9 @@ type Sample = {
   retries: number;
   dropped: number;
   packets: number;
+  bitrateKbps: number;
+  avDeltaMs: number | null;
+  sourceClockSeconds: number | null;
 };
 type Metrics = {
   mode: string;
@@ -32,6 +36,26 @@ function duration(seconds: number) {
 export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
   const [data, set] = useState<Metrics>();
   const [stale, failed] = useState(false);
+  const [release, note] = useState(""),
+    [checking, check] = useState(false);
+  async function updates() {
+    check(true);
+    note("");
+    try {
+      const info = await api("updates", {});
+      note(
+        info.newer
+          ? "Release " +
+              info.available +
+              " is listed. Run ./kamirucho.sh --update on the host to verify and prepare it."
+          : "No newer release listed. Latest on GitHub · " + info.available,
+      );
+    } catch {
+      note("Could not check releases. Local operation continues.");
+    } finally {
+      check(false);
+    }
+  }
   useEffect(() => {
     let closed = false,
       timer = 0;
@@ -134,13 +158,32 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                       </span>
                       <small>
                         {s.viewers} subscriptions · {s.retries} retries ·{" "}
-                        {s.dropped} dropped packets
+                        {s.dropped} dropped packets · {s.bitrateKbps} kbps
+                        {s.avDeltaMs != null &&
+                          " · A/V offset " + s.avDeltaMs + " ms"}
+                        {s.sourceClockSeconds != null &&
+                          " · Camera clock at check " +
+                            s.sourceClockSeconds +
+                            " s"}
                       </small>
                     </div>
                   ))}
                 </div>
               );
             })}
+            <details className="finder">
+              <summary>Core updates</summary>
+              <p>
+                This check contacts GitHub for public release information. The
+                launcher verifies the signatures and files before applying an
+                official update. A Core restart closes active streams.
+              </p>
+              <button disabled={checking} onClick={updates}>
+                {checking ? "Checking…" : "Check Core releases"}
+              </button>
+              {release && <p role="status">{release}</p>}
+            </details>
+            <Audit />
             <button className="primary" disabled={stale} onClick={download}>
               <Download />
               Download diagnostics

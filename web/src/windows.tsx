@@ -14,6 +14,7 @@ export type Layout = {
   count: number;
   slots: string[];
   floating?: boolean;
+  featured?: boolean;
   windows?: Box[];
 };
 const unit = 10000,
@@ -44,6 +45,20 @@ function style(r: Rect): CSSProperties {
 }
 export function arrange(slots: string[]): Box[] {
   const assigned = slots.flatMap((id, i) => (id ? [i] : []));
+  if (assigned.length > 4) {
+    const columns = Math.ceil(Math.sqrt(assigned.length)),
+      rows = Math.ceil(assigned.length / columns);
+    return slots.map((_, i) => {
+      const k = Math.max(0, assigned.indexOf(i));
+      return {
+        x: Math.floor(((k % columns) * unit) / columns),
+        y: Math.floor((Math.floor(k / columns) * unit) / rows),
+        w: Math.floor(unit / columns),
+        h: Math.floor(unit / rows),
+        z: i,
+      };
+    });
+  }
   const zones: Zone[] =
     assigned.length === 1
       ? ["Centre"]
@@ -61,7 +76,7 @@ function front(boxes: Box[], index: number) {
   const old = boxes[index].z;
   return boxes.map((b, i) => ({
     ...b,
-    z: i === index ? 3 : b.z > old ? b.z - 1 : b.z,
+    z: i === index ? boxes.length - 1 : b.z > old ? b.z - 1 : b.z,
   }));
 }
 function snap(
@@ -152,7 +167,8 @@ export function useWindows(
     setMenu(-1);
   }
   function raise(i: number) {
-    if (boxes[i].z !== 3) change({ ...view, windows: front(boxes, i) });
+    if (boxes[i].z !== boxes.length - 1)
+      change({ ...view, windows: front(boxes, i) });
   }
   function cancel() {
     const g = gesture.current;
@@ -221,7 +237,7 @@ export function useWindows(
       windows[g.index] = {
         ...r,
         ...(finish && g.zone ? positions[g.zone] : {}),
-        z: 3,
+        z: windows.length - 1,
       };
       change({ ...view, windows });
       preview(g.zone);
@@ -340,13 +356,22 @@ export function useWindows(
               </button>
             ),
         )}
-        {free >= 0 && !visible(free) && (
+        {(free >= 0 ? !visible(free) : view.slots.length < 36) && (
           <button
             title="New window"
             onClick={() => {
-              showEmpty(free);
               setFocus(-1);
-              raise(free);
+              if (free < 0) {
+                showEmpty(view.slots.length);
+                change({
+                  ...view,
+                  slots: [...view.slots, ""],
+                  windows: [...boxes, { ...positions.Centre, z: boxes.length }],
+                });
+              } else {
+                showEmpty(free);
+                raise(free);
+              }
             }}
           >
             <Plus />

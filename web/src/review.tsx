@@ -11,6 +11,7 @@ import {
 import { api } from "./live";
 
 export type HistoryCam = {
+  removed?: boolean;
   id: string;
   name: string;
   listen?: boolean;

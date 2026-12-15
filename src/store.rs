@@ -12,9 +12,16 @@ pub struct Store {
     key: [u8; 32],
 }
 impl Store {
+    pub fn inspect(path: &Path, conf: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let key = fs::read(conf.join("vault.key"))?
+            .try_into()
+            .map_err(|_| "invalid key")?;
+        Ok(Self { db, key })
+    }
     pub fn open(root: &Path, conf: &Path) -> Result<Self> {
         let db = Connection::open(root.join("core.sqlite"))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS vault(k TEXT PRIMARY KEY, sealed BLOB NOT NULL);")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS views(owner TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,name)); CREATE TABLE IF NOT EXISTS vault(k TEXT PRIMARY KEY, sealed BLOB NOT NULL);")?;
         let path = conf.join("vault.key");
         if !path.exists()
             && db.query_row("SELECT count(*) FROM cameras", [], |r| r.get::<_, i64>(0))? == 0
@@ -67,6 +74,19 @@ impl Store {
             &blob[12..28],
         )?))
     }
+    pub fn removed(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT k FROM vault WHERE k LIKE 'former.%' ORDER BY rowid")?;
+        let mut rows = stmt.query([])?;
+        let mut out = vec![];
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let label = String::from_utf8(self.unseal(&key)?.ok_or("former camera missing")?)?;
+            out.push((key[7..].into(), label));
+        }
+        Ok(out)
+    }
     pub fn cameras(&self) -> Result<Vec<Camera>> {
         let mut stmt = self
             .db
@@ -104,8 +124,11 @@ impl Store {
             &mut tag,
         )?;
         let blob = [&iv[..], &tag[..], &data].concat();
+        if c.capabilities.stream_discovery {
+            self.save_layout("camera.standard.v2", "1")?;
+        }
         self.db.execute(
-            "INSERT OR REPLACE INTO cameras VALUES(?1,?2)",
+            "INSERT INTO cameras VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed",
             params![c.id, blob],
         )?;
         Ok(())

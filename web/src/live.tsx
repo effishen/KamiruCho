@@ -1,12 +1,10 @@
-import { useRef, useState, useEffect, useCallback } from "react";
+import { useRef, useState, useEffect } from "react";
+import { Pad, usePTZ } from "./controls";
 import {
   Move,
-  ChevronUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Maximize,
   Minimize,
+  PictureInPicture2,
   Camera,
   Volume2,
   VolumeX,
@@ -25,6 +23,18 @@ export type Cam = {
   profiles: string[];
   firmware: string;
   ptz: boolean;
+  presetOnly?: boolean;
+  removed?: boolean;
+  capabilities?: {
+    continuous: boolean;
+    relative: boolean;
+    absolute: boolean;
+    home: boolean;
+    feedback: boolean;
+    presets: number;
+    clockDelta?: number;
+    streamDiscovery: boolean;
+  };
   listen?: boolean;
   export?: boolean;
   delete?: boolean;
@@ -34,7 +44,7 @@ export async function api(path: string, body?: unknown) {
     method: body === undefined ? "GET" : "POST",
     headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
     body: JSON.stringify(body),
-    keepalive: path.startsWith("move/"),
+    keepalive: path.startsWith("move/") || path === "control",
   });
   if (r.status === 401 && path !== "login" && path !== "site")
     location.reload();
@@ -110,9 +120,24 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         setStatus("Live");
         frame = el.requestVideoFrameCallback(received);
       };
+      let pending = false,
+        checked = 0;
       watch = window.setInterval(() => {
         const age = performance.now() - last;
-        if (seen && age > 2500) setStatus("Frozen");
+        if (seen && age > 2500) setStatus((s) => (s === "Live" ? "Frozen" : s));
+        if (age > 2500 && !pending && performance.now() - checked > 2500) {
+          pending = true;
+          checked = performance.now();
+          api("source/" + id + "/" + profile)
+            .then((result) => {
+              if (result.fault && valid() && performance.now() - last > 2500)
+                setStatus(result.fault + " · retrying");
+            })
+            .catch(() => {})
+            .finally(() => {
+              pending = false;
+            });
+        }
         if (age > (seen ? 8000 : 15000)) restart();
       }, 500);
       try {
@@ -166,53 +191,6 @@ const directions = {
   ArrowDown: "down",
   ArrowUp: "up",
 } as const;
-function usePTZ(id?: string) {
-  const holding = useRef(""),
-    interval = useRef(0);
-  const [error, setError] = useState("");
-  const [dir, setDir] = useState("");
-  const stop = useCallback(() => {
-    clearInterval(interval.current);
-    if (!holding.current || !id) return;
-    holding.current = "";
-    setDir("");
-    api("move/" + id + "/stop", {}).catch(() => setError("Stop unconfirmed"));
-  }, [id]);
-  useEffect(() => {
-    window.addEventListener("blur", stop);
-    window.addEventListener("pagehide", stop);
-    document.addEventListener("visibilitychange", stop);
-    return () => {
-      stop();
-      window.removeEventListener("blur", stop);
-      window.removeEventListener("pagehide", stop);
-      document.removeEventListener("visibilitychange", stop);
-    };
-  }, [stop]);
-  function start(d: string) {
-    if (!id || holding.current) return;
-    setError("");
-    holding.current = d;
-    setDir(d);
-    let pending = false;
-    async function send() {
-      if (pending || holding.current !== d) return;
-      pending = true;
-      try {
-        await api("move/" + id + "/" + d, {});
-      } catch (e) {
-        clearInterval(interval.current);
-        holding.current = "";
-        setDir("");
-        setError((e as Error).message);
-      }
-      pending = false;
-    }
-    send();
-    interval.current = window.setInterval(send, 330);
-  }
-  return { start, stop, error, dir };
-}
 export function Tile({
   cam,
   large = false,
@@ -224,6 +202,8 @@ export function Tile({
   index = 0,
   drop,
   owner,
+  writer,
+  admin,
   preview = false,
   onReady,
 }: {
@@ -237,6 +217,8 @@ export function Tile({
   index?: number;
   drop?: (from: number) => void;
   owner?: string;
+  writer?: string;
+  admin?: boolean;
   preview?: boolean;
   onReady?: (v: boolean) => void;
 }) {
@@ -295,7 +277,7 @@ export function Tile({
     onDragOver: (e: React.DragEvent) => e.preventDefault(),
     onDrop: (e: React.DragEvent) => {
       const s = e.dataTransfer.getData("application/x-tile");
-      if (/^[0-3]$/.test(s)) drop?.(Number(s));
+      if (/^(?:[0-9]|[12][0-9]|3[0-5])$/.test(s)) drop?.(Number(s));
     },
   };
   if (!cam)
@@ -323,7 +305,12 @@ export function Tile({
         if (!e.currentTarget.contains(e.relatedTarget)) ptz.stop();
       }}
       onKeyDown={(e) => {
-        if (e.target instanceof HTMLSelectElement) return;
+        if (
+          e.target instanceof HTMLSelectElement ||
+          e.target instanceof HTMLInputElement ||
+          cam.presetOnly
+        )
+          return;
         const d = directions[e.key as keyof typeof directions];
         if (d && live && cam.ptz && !preview) {
           e.preventDefault();
@@ -335,7 +322,12 @@ export function Tile({
       }}
     >
       <div
-        className={zoom > 1 ? "picture zoomed" : "picture"}
+        className={
+          ptz.aim ? "picture aiming" : zoom > 1 ? "picture zoomed" : "picture"
+        }
+        onClick={(e) => {
+          if (ptz.aim && video.current) ptz.center(video.current, e);
+        }}
         onDoubleClick={floating && !large ? undefined : expand}
         onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
         onPointerDown={(e) => {
@@ -393,6 +385,15 @@ export function Tile({
               {select}
             </>
           )}
+          {writer && (
+            <span
+              className={"writer " + (writer === "Recording" ? "writing" : "")}
+              title={"Recording · " + writer}
+            >
+              <i />
+              {writer === "Recording" ? "REC" : writer}
+            </span>
+          )}
           <span className={"state " + (live ? "ok" : "")}>
             <i />
             {status}
@@ -430,6 +431,20 @@ export function Tile({
             <button title="Snapshot" disabled={!live} onClick={snapshot}>
               <Camera />
             </button>
+            {document.pictureInPictureEnabled && large && (
+              <button
+                title="Picture in picture"
+                disabled={!live}
+                onClick={() => {
+                  const el = video.current;
+                  if (el && document.pictureInPictureElement === el)
+                    document.exitPictureInPicture().catch(() => {});
+                  else el?.requestPictureInPicture().catch(() => {});
+                }}
+              >
+                <PictureInPicture2 />
+              </button>
+            )}
             {zoom > 1 && (
               <>
                 <button title="Zoom out" onClick={() => scale(zoom - 0.5)}>
@@ -448,7 +463,11 @@ export function Tile({
                 title="Pan and tilt"
                 disabled={!live}
                 className={controls ? "active" : ""}
-                onClick={() => toggle(!controls)}
+                onClick={() => {
+                  ptz.stop();
+                  ptz.point(false);
+                  toggle(!controls);
+                }}
               >
                 <Move />
               </button>
@@ -456,35 +475,11 @@ export function Tile({
           </div>
         </div>
       )}
-      {controls && live && (
-        <div className="pad">
-          {[ChevronUp, ChevronLeft, ChevronRight, ChevronDown].map(
-            (Icon, i) => {
-              const d = ["up", "left", "right", "down"][i];
-              return (
-                <button
-                  key={d}
-                  title={d}
-                  className={ptz.dir === d ? "active" : ""}
-                  onContextMenu={(e) => e.preventDefault()}
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    ptz.start(d);
-                  }}
-                  onPointerUp={ptz.stop}
-                  onPointerCancel={ptz.stop}
-                  onLostPointerCapture={ptz.stop}
-                >
-                  <Icon />
-                </button>
-              );
-            },
-          )}
-        </div>
+      {controls && live && cam.ptz && (
+        <Pad cam={cam} ptz={ptz} admin={admin} allowAim={!floating || large} />
       )}
       {ptz.error && (
-        <button className="warning" onClick={() => toggle(false)}>
+        <button className="warning" onClick={() => ptz.warn("")}>
           {ptz.error}
         </button>
       )}

@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "kamirucho"
-version = "0.1.0-dev.8"
+version = "0.1.0-dev.9"
 dependencies = [
  "argon2",
  "axum",
@@ -1374,6 +1374,7 @@ dependencies = [
  "reqwest",
  "roxmltree",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "time",

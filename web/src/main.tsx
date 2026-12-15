@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  Move,
   Puzzle,
   Library,
   Activity,
   UsersRound,
   LayoutGrid,
   PanelsTopLeft,
+  Grid3x3,
   Columns2,
   Square,
   Sun,
@@ -15,21 +17,23 @@ import {
   LogOut,
   Plus,
   Settings2,
-  X,
   Expand,
   Check,
   ArrowRight,
   PanelTop,
-  Video,
 } from "lucide-react";
 import { Tile, api, type Cam } from "./live";
+import { GroupMoves } from "./controls";
+import { Setup } from "./setup";
 import "./style.css";
+import { Account } from "./account";
 import { History } from "./recordings";
 import { type HistoryCam } from "./review";
 import { Plugins } from "./plugins";
 import { Health } from "./health";
 
 import { useWindows, type Layout } from "./windows";
+import { Views, resize } from "./views";
 import { Users } from "./users";
 type Site = {
   admin: boolean;
@@ -97,153 +101,8 @@ function Login({ done }: { done: () => void }) {
     </main>
   );
 }
-function Setup({
-  close,
-  saved,
-  cams,
-  manage,
-}: {
-  close: () => void;
-  saved: (c: Cam) => void;
-  cams: Cam[];
-  manage: boolean;
-}) {
-  const [preview, setPreview] = useState<Cam>(),
-    [ready, setReady] = useState(false),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  const [list, toggle] = useState(manage),
-    [edit, setEdit] = useState<Cam>();
-  return (
-    <div className="shade">
-      <section className="card">
-        <div className="spread">
-          <h2>{list ? "Kamirus" : edit ? "Update Kamiru" : "Add Kamiru"}</h2>
-          <button title="Close" onClick={close}>
-            <X />
-          </button>
-        </div>
-        {list ? (
-          <>
-            <div>
-              {cams.map((c) => (
-                <div key={c.id} className="device">
-                  <Video />
-                  <div>
-                    <b>{c.name}</b>
-                    <p>
-                      {c.model} · {c.firmware}
-                    </p>
-                    <small>{c.profiles.join(" / ")}</small>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setEdit(c);
-                      toggle(false);
-                    }}
-                  >
-                    Edit
-                  </button>
-                </div>
-              ))}
-            </div>
-            <button className="primary" onClick={() => toggle(false)}>
-              <Plus />
-              Add Kamiru
-            </button>
-          </>
-        ) : (
-          <form
-            autoComplete="off"
-            onChange={() => {
-              setPreview(undefined);
-              setReady(false);
-              setError("");
-            }}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const fields = Object.fromEntries(new FormData(e.currentTarget));
-              setBusy(true);
-              setError("");
-              try {
-                const c = await api("cameras", {
-                  ...fields,
-                  save: !!preview,
-                  expected: edit?.id,
-                });
-                if (preview) saved(c);
-                else setPreview(c);
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <p>
-              {edit
-                ? "Confirm the device address and account to update it."
-                : "Connect using the local ONVIF camera account."}
-            </p>
-            <div className="fields">
-              <label>
-                Name
-                <input
-                  name="name"
-                  defaultValue={edit?.name}
-                  required
-                  maxLength={60}
-                  autoFocus
-                />
-              </label>
-              <label>
-                Private IPv4 address
-                <input name="ip" inputMode="decimal" required />
-              </label>
-              <label>
-                Camera username
-                <input name="user" required />
-              </label>
-              <label>
-                Camera password
-                <input
-                  name="secret"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                />
-              </label>
-            </div>
-            {preview && (
-              <>
-                <div className="preview">
-                  <Tile cam={preview} preview onReady={setReady} />
-                </div>
-                <p>
-                  {preview.model} · {preview.profiles[0]}
-                </p>
-              </>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <button
-              className="primary"
-              disabled={busy || (!!preview && !ready)}
-            >
-              {busy
-                ? "Connecting…"
-                : preview
-                  ? "Save Kamiru"
-                  : "Test connection"}
-              <ArrowRight />
-            </button>
-          </form>
-        )}
-      </section>
-    </div>
-  );
-}
-
 function Dashboard({ site }: { site: Site }) {
+  const [stopping, shutdown] = useState(false);
   const [writers, showWriters] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!site.admin) return;
@@ -271,6 +130,65 @@ function Dashboard({ site }: { site: Site }) {
     return () => clearInterval(timer);
   }, []);
   const [cams, setCams] = useState(site.cameras);
+  const [history, setHistory] = useState(site.history);
+  const former = history
+    .filter((h) => h.removed)
+    .map((h) => ({
+      ...h,
+      name: h.name + " · removed",
+      model: "",
+      firmware: "",
+      ptz: false,
+      profiles: [],
+    }));
+  useEffect(() => {
+    let cancelled = false;
+    const update = async () => {
+      if (document.hidden) return;
+      try {
+        const latest: Site = await api("site");
+        if (cancelled) return;
+        setHistory(latest.history);
+        setCams(latest.cameras);
+        setView((prev) => {
+          const ids = new Set(latest.cameras.map((c) => c.id));
+          if (!prev.slots.some((s) => s && !ids.has(s))) return prev;
+          return {
+            ...prev,
+            slots: prev.slots.map((id) => (ids.has(id) ? id : "")),
+          };
+        });
+      } catch {}
+    };
+    let timer = 0,
+      revision = 0;
+    const watch = async () => {
+      let delay = 200;
+      try {
+        const signal = await api("transition/" + revision);
+        if (cancelled) return;
+        if (signal.shutdown) {
+          shutdown(true);
+          return;
+        }
+        revision = signal.revision;
+        await update();
+      } catch {
+        delay = 4000;
+      }
+      if (!cancelled) timer = window.setTimeout(watch, delay);
+    };
+    function visible() {
+      if (!document.hidden) void update();
+    }
+    document.addEventListener("visibilitychange", visible);
+    void watch();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, []);
   const [view, setView] = useState<Layout>(
     site.layout || {
       count: 4,
@@ -304,6 +222,7 @@ function Dashboard({ site }: { site: Site }) {
     setView({ ...view, slots });
   }
   function swap(from: number, to: number) {
+    if (from >= view.slots.length || from === to) return;
     const s = view.slots.slice();
     [s[from], s[to]] = [s[to], s[from]];
     setView({ ...view, slots: s });
@@ -312,12 +231,35 @@ function Dashboard({ site }: { site: Site }) {
     setTarget(i);
     open("add");
   }
+  useEffect(() => {
+    if (!stopping) return;
+    const timer = setInterval(async () => {
+      try {
+        if ((await fetch("/ready", { cache: "no-store" })).ok)
+          location.reload();
+      } catch {}
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [stopping]);
+  if (stopping)
+    return (
+      <main className="signin">
+        <div className="card" role="status">
+          <Logo />
+          <h2>Core is stopping</h2>
+          <p>
+            Closing connections and finalising recordings. Reconnecting when
+            Core is ready.
+          </p>
+        </div>
+      </main>
+    );
   return (
     <main className={light ? "app light" : "app"}>
       <header>
         <Logo />
         <div className="row">
-          {!site.admin && site.history?.length > 0 && (
+          {!site.admin && history?.length > 0 && (
             <button title="Recordings" onClick={() => open("library")}>
               <Library />
               <span>Recordings</span>
@@ -399,12 +341,20 @@ function Dashboard({ site }: { site: Site }) {
                 }
                 onClick={() => {
                   setFocus(-1);
-                  setView({ ...view, floating: false, count: [1, 2, 4][i] });
+                  setView(resize(view, [1, 2, 4][i]));
                 }}
               >
                 <Icon />
               </button>
             ))}
+            <button
+              title="Layouts and saved views"
+              aria-pressed={!view.floating && view.count > 4}
+              className={!view.floating && view.count > 4 ? "active" : ""}
+              onClick={() => open("views")}
+            >
+              <Grid3x3 />
+            </button>
             <button
               title="Window layout"
               aria-pressed={!!view.floating}
@@ -429,6 +379,11 @@ function Dashboard({ site }: { site: Site }) {
             <PanelTop />
             <span>Save view</span>
           </button>
+          {cams.filter((c) => c.ptz && !c.presetOnly).length > 1 && (
+            <button title="Group movement" onClick={() => open("movement")}>
+              <Move />
+            </button>
+          )}
           <button
             title="Fullscreen"
             onClick={() =>
@@ -454,48 +409,60 @@ function Dashboard({ site }: { site: Site }) {
       <div
         ref={windows.area}
         className={
-          view.floating ? "desktop" : "grid g" + (focus >= 0 ? 1 : view.count)
+          view.floating
+            ? "desktop"
+            : "grid g" +
+              (focus >= 0 ? 1 : view.count) +
+              (focus < 0 && view.featured ? " featured" : "")
         }
       >
-        {view.slots.slice(0, view.floating ? 4 : view.count).map((id, i) => (
-          <div
-            className={
-              (focus >= 0 && focus !== i) ||
-              (view.floating && !windows.visible(i))
-                ? "hidden"
-                : "slot"
-            }
-            {...windows.props(i)}
-            key={i}
-          >
-            <Tile
-              key={id}
-              owner={owners[id]}
-              cam={cams.find((c) => c.id === id)}
-              floating={view.floating}
-              large={focus === i || (!view.floating && view.count === 1)}
-              expand={
-                !view.floating && view.count === 1
-                  ? undefined
-                  : () => setFocus(focus === i ? -1 : i)
+        {view.slots
+          .slice(0, view.floating ? view.slots.length : view.count)
+          .map((id, i) => (
+            <div
+              className={
+                (focus >= 0 && focus !== i) ||
+                (view.floating && !windows.visible(i))
+                  ? "hidden"
+                  : "slot"
               }
-              index={i}
-              options={cams}
-              assign={(id) => assign(i, id)}
-              drop={(from) => swap(from, i)}
-              add={site.admin ? () => add(i) : undefined}
-            />
-            {windows.handles(i)}
-          </div>
-        ))}
+              {...windows.props(i)}
+              key={i}
+            >
+              <Tile
+                key={id}
+                owner={owners[id]}
+                writer={writers[id]}
+                admin={site.admin}
+                cam={cams.find((c) => c.id === id)}
+                floating={view.floating}
+                large={focus === i || (!view.floating && view.count === 1)}
+                expand={
+                  !view.floating && view.count === 1
+                    ? undefined
+                    : () => setFocus(focus === i ? -1 : i)
+                }
+                index={i}
+                options={cams}
+                assign={(id) => assign(i, id)}
+                drop={(from) => swap(from, i)}
+                add={site.admin ? () => add(i) : undefined}
+              />
+              {windows.handles(i)}
+            </div>
+          ))}
         {view.floating && windows.overlay}
       </div>
       {view.floating && windows.dock(cams)}
       <footer>
-        <span>
+        <button
+          className="account-link"
+          title="My account"
+          onClick={() => open("account")}
+        >
           <i />
-          {site.username} · Local session
-        </span>
+          {site.username} · My account
+        </button>
         <span>KamiruCho {site.version}</span>
       </footer>
       {notice && (
@@ -505,10 +472,16 @@ function Dashboard({ site }: { site: Site }) {
         </div>
       )}
       {!site.admin && dialog === "library" && (
-        <History cams={site.history} close={() => open("")} />
+        <History
+          cams={history.map((h) =>
+            h.removed ? { ...h, name: h.name + " · removed" } : h,
+          )}
+          close={() => open("")}
+        />
       )}
       {site.admin && (dialog === "plugins" || dialog === "library") && (
         <Plugins
+          former={former}
           cams={cams}
           close={() => open("")}
           library={dialog === "library"}
@@ -518,12 +491,45 @@ function Dashboard({ site }: { site: Site }) {
       {site.admin && dialog === "health" && (
         <Health cams={cams} close={() => open("")} />
       )}
-      {dialog === "users" && <Users cams={cams} close={() => open("")} />}
+      {dialog === "movement" && (
+        <GroupMoves cams={cams} close={() => open("")} />
+      )}
+      {dialog === "views" && (
+        <Views
+          view={view}
+          use={(v) => {
+            setView(v);
+            setFocus(-1);
+          }}
+          notify={notify}
+          close={() => open("")}
+        />
+      )}
+      {dialog === "account" && (
+        <Account close={() => open("")} name={site.username} />
+      )}
+      {dialog === "users" && (
+        <Users cams={[...cams, ...former]} close={() => open("")} />
+      )}
       {site.admin && (dialog === "add" || dialog === "manage") && (
         <Setup
           cams={cams}
           manage={dialog === "manage"}
           close={() => open("")}
+          removed={(c) => {
+            setCams(cams.filter((cam) => cam.id !== c.id));
+            setHistory([
+              ...history.filter((h) => h.id !== c.id),
+              { id: c.id, name: c.name, removed: true },
+            ]);
+            if (focus >= 0 && view.slots[focus] === c.id) setFocus(-1);
+            setView({
+              ...view,
+              slots: view.slots.map((id) => (id === c.id ? "" : id)),
+            });
+            open("");
+            notify("Camera removed. History retained.");
+          }}
           saved={(c) => {
             const found = cams.some((x) => x.id === c.id);
             setCams(
@@ -531,7 +537,6 @@ function Dashboard({ site }: { site: Site }) {
             );
             const i = target >= 0 ? target : view.slots.indexOf("");
             if (i >= 0 && (!found || target >= 0)) assign(i, c.id);
-            open("");
             notify("Kamiru saved");
           }}
         />

@@ -236,7 +236,7 @@ pub fn discover(root: Option<&PathBuf>) -> Vec<Package> {
 
 // Interactive discovery uses anonymous GETs only. No camera or local file data
 // enters the request. Never use a repository name as publisher authentication.
-async fn public_get(url: &str, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn public_get(url: &str, limit: usize) -> Result<Vec<u8>> {
     let result = Command::new("/usr/bin/curl")
         .env_clear()
         .kill_on_drop(true)

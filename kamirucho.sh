@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 077
 ulimit -c 0
+invocation=$PWD
 cd "$(dirname "$(realpath "$0")")"
 workspace="$PWD"
 # A sibling checkout workspace can expose this same entry point via a symlink.
@@ -50,6 +51,8 @@ running(){
     [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" == "$workspace"/releases/*/kamirucho ]]
 }
 source "$PWD/packaging/service.sh"
+source "$PWD/packaging/dependencies.sh"
+export KAMIRU_TMP="$runtime"
 if ! managed && [[ -s "$runtime/manual-release" ]];then
     release="$workspace/releases/$(<"$runtime/manual-release")"
     verify_release "$release" || exit 1
@@ -63,9 +66,11 @@ status(){
     local version
     if ! version=$(ready); then log "core running but not ready PID=$pid";return 1;fi
     log "core ready version=$version mode=manual PID=$pid"
+    activity
     if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
 }
 stop(){
+    activity
     if managed;then service_privileges;sudo systemctl stop "$unit";log "service stopped";return;fi
     if ! running;then log "core stopped";return;fi
     kill -TERM "$pid"
@@ -73,6 +78,7 @@ stop(){
     log "shutdown timed out";return 1
 }
 build(){
+    prerequisites build fix
     if managed;then prepare_service;return;fi
     log "building Core"
     cargo build --locked -j 2 --quiet
@@ -86,10 +92,15 @@ build(){
     if [[ -f "$runtime/manual-release" ]];then unlink "$runtime/manual-release";fi
     bin="$CARGO_TARGET_DIR/debug/kamirucho"
     export KAMIRU_WEB="$PWD/web/dist"
+    "$bin" --check-state
+    "$bin" --version > "$runtime/source.version"
     log "build complete"
 }
 restart_core(){
-    if managed;then service_privileges;activate restart;else stop;start start;fi
+    if managed;then service_privileges;activate restart;else
+        if [[ -x "$bin" && -s "$runtime/source.version" && ! -f "$runtime/manual-release" ]];then "$bin" --check-state;fi
+        stop;start start
+    fi
 }
 start(){
     if managed;then
@@ -131,6 +142,9 @@ update_source(){
     if [[ "$current" != "$next" ]]; then
         log "available update ${current:0:12} to ${next:0:12}"
         git diff --shortstat "$current" "$next"
+        log "checking release signatures and tracked files"
+        python3 -IB packaging/verify.py source "$next" ||
+            { log "no matching trusted release, leaving current files and service unchanged";return 1; }
         confirm "Fast-forward this checkout and prepare the build?" ||
             { log "update deferred"; return 0; }
         [[ "$(git rev-parse HEAD)" == "$current" && -z "$(git status --porcelain)" ]] ||
@@ -153,6 +167,13 @@ update_source(){
     fi
     if [[ "$mode" == restart ]];then restart_core;fi
 }
+if [[ "${1:-}" == --verify && $# == 2 ]];then
+    file=$(realpath -e -- "$invocation/$2" 2>/dev/null || true)
+    if [[ "$2" == /* ]];then file=$2;fi
+    python3 -IB packaging/verify.py archive "$file" || { log "release verification failed";exit 1; }
+    log "release signatures verified Ed25519 and ML-DSA-65"
+    exit 0
+fi
 if [[ "${1:-}" == --grant-archive && $# == 2 ]];then
     archive=$(realpath -e "$2")
     [[ -d "$archive" && "$archive" =~ ^/[a-zA-Z0-9._/-]+$ && "$archive" != "$workspace" &&
@@ -187,22 +208,24 @@ case "$*" in
     status) status;;
     stop) stop;;
     restart|--force-restart) restart_core;;
-    --install-service) service_install;;
+    --install-service) prerequisites build fix;service_install;;
+    "--prepare recording") prerequisites recording fix;;
     --uninstall-service) service_remove;;
     --rollback) managed || { log "no managed release";exit 1; };service_privileges;activate rollback;;
     plugins)
         if managed;then bin="$appdir/current/kamirucho";fi
         [[ -x "$bin" ]] || { log "build Core before inspecting plugins";exit 1; }
         "$bin" --inspect-plugins "$workspace/plugins" "$KAMIRU_STATE/core.sqlite";;
-    doctor)
+    doctor|"doctor --fix")
+        if [[ "$*" == "doctor --fix" ]];then prerequisites build fix;else prerequisites runtime;fi
         for component in rtspsrc rtph264depay h264parse rtph264pay appsink;do
             gst-inspect-1.0 "$component" >/dev/null || { log "missing GStreamer component $component";exit 1; }
         done
         log "media components present"
         openssl x509 -checkend 86400 -in "$KAMIRU_CONFIG/tls.crt" -noout >/dev/null
         log "local certificate valid for at least one day"
-        if managed;then verify_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
+        if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|plugins|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

@@ -38,11 +38,44 @@ struct StreamStats {
     retries: AtomicU64,
     dropped: AtomicU64,
     packets: AtomicU64,
+    bytes: AtomicU64,
+    opened: Instant,
+    stop: AtomicBool,
+    fault: Mutex<&'static str>,
+    drift_ms: std::sync::atomic::AtomicI64,
+    video_pts: AtomicU64,
+    audio_pts: AtomicU64,
 }
 #[derive(Default)]
 pub struct Streams(Mutex<HashMap<(String, u8), Arc<StreamStats>>>);
 
 impl Streams {
+    pub fn disconnect(&self, id: &str) {
+        self.0.lock().unwrap().retain(|(key, _), s| {
+            if key == id {
+                s.stop.store(true, Ordering::Release);
+                return false;
+            }
+            true
+        })
+    }
+    pub fn fresh(&self, id: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|((key, _), s)| {
+            key == id
+                && s.last
+                    .lock()
+                    .unwrap()
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+        })
+    }
+    pub fn state(&self, id: &str, profile: u8) -> String {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(id.to_string(), profile))
+            .map(|s| s.fault.lock().unwrap().to_string())
+            .unwrap_or_default()
+    }
     pub fn record(&self, c: &Camera) -> Feed {
         let (rx, stats) = self.subscribe(c, 1);
         Feed {
@@ -65,7 +98,10 @@ impl Streams {
                         .map(|last| last.elapsed().as_millis());
                     streams.push(serde_json::json!({"camera":index,"profile":profile,"viewers":subscribers,
                         "ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
-                        "dropped":stats.dropped.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed)}));
+                        "dropped":stats.dropped.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed),
+                        "bitrateKbps":stats.bytes.load(Ordering::Relaxed)*8/(stats.opened.elapsed().as_millis() as u64).max(1),
+                        "avDeltaMs":(stats.audio_pts.load(Ordering::Relaxed)>0).then(||stats.drift_ms.load(Ordering::Relaxed)),
+                        "sourceClockSeconds":camera.capabilities.clock_delta, "fault":u8::from(!stats.fault.lock().unwrap().is_empty())}));
                 }
             }
         }
@@ -93,18 +129,43 @@ impl Streams {
             retries: Default::default(),
             dropped: Default::default(),
             packets: Default::default(),
+            bytes: Default::default(),
+            opened: Instant::now(),
+            stop: Default::default(),
+            fault: Mutex::new(""),
+            drift_ms: Default::default(),
+            video_pts: Default::default(),
+            audio_pts: Default::default(),
         });
         map.insert(key, stats.clone());
         let capture = stats.clone();
         let c = c.clone();
+        let runtime = tokio::runtime::Handle::current();
         std::thread::spawn(move || {
             let id = format!("{} profile={profile}", c.id);
             let mut delay = 1;
             loop {
                 log("stream.open", &id);
                 let start = Instant::now();
-                let result = pump(&c, profile, &bus, capture.clone());
-                if result.is_ok() || bus.receiver_count() == 0 {
+                if capture.stop.load(Ordering::Acquire) {
+                    break;
+                }
+                log("credential.use", &format!("{id} purpose=stream"));
+                let result = match runtime.block_on(crate::onvif::verify(&c)) {
+                    Ok(()) if !capture.stop.load(Ordering::Acquire) => {
+                        pump(&c, profile, &bus, capture.clone())
+                    }
+                    Ok(()) => break,
+                    Err(reason) => {
+                        *capture.fault.lock().unwrap() = reason;
+                        log("stream.verify_failed", &format!("{id} reason={reason}"));
+                        err("device")
+                    }
+                };
+                if capture.stop.load(Ordering::Acquire)
+                    || result.is_ok()
+                    || bus.receiver_count() == 0
+                {
                     break;
                 }
                 if start.elapsed() > Duration::from_secs(30) {
@@ -112,7 +173,12 @@ impl Streams {
                 }
                 capture.retries.fetch_add(1, Ordering::Relaxed);
                 log("stream.retry", &format!("{id} wait_s={delay}"));
-                std::thread::sleep(Duration::from_secs(delay));
+                for _ in 0..delay * 5 {
+                    if capture.stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
                 if bus.receiver_count() == 0 {
                     break;
                 }
@@ -135,11 +201,22 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
         .and_then(|n| n.static_pad("src"))
         .ok_or("nal")?;
     let recorder = stats.recorder.clone();
+    // Some encoders timestamp the access unit delimiter and leave all slices
+    // unstamped. Keep that presentation time on the browser path when the
+    // delimiter is removed. The recorder receives the untouched input.
+    let presentation = Mutex::new(None);
     pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
         if recorder.receiver_count() > 0
             && let Some(buf) = info.buffer()
         {
             let _ = recorder.send((0, buf.pts().map_or(u64::MAX, |t| t.nseconds()), buf.clone()));
+        }
+        if let Some(buf) = info.buffer_mut() {
+            if let Some(stamp) = buf.pts() {
+                *presentation.lock().unwrap() = Some(stamp);
+            } else if let Some(stamp) = *presentation.lock().unwrap() {
+                buf.make_mut().set_pts(stamp);
+            }
         }
         if let Some(b) = info.buffer()
             && let Ok(map) = b.map_readable()
@@ -160,7 +237,10 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
     let src = pipeline.by_name("src").ok_or("source")?;
     src.set_property(
         "location",
-        format!("rtsp://{}:554/stream{profile}", c.login.ip),
+        c.urls
+            .get(profile as usize - 1)
+            .cloned()
+            .unwrap_or_else(|| format!("rtsp://{}:554/stream{profile}", c.login.ip)),
     );
     src.set_property("user-id", &c.login.user);
     src.set_property("user-pw", &c.login.secret);
@@ -193,7 +273,21 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
                         .ok_or(gst::FlowError::Error)?
                         .map_readable()
                         .map_err(|_| gst::FlowError::Error)?;
+                    stats.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+                    if let Some(pts) = sample.buffer().and_then(|b| b.pts()).map(|v| v.mseconds()) {
+                        if name == "video" {
+                            stats.video_pts.store(pts, Ordering::Relaxed);
+                        } else {
+                            stats.audio_pts.store(pts, Ordering::Relaxed);
+                        }
+                        let v = stats.video_pts.load(Ordering::Relaxed);
+                        let a = stats.audio_pts.load(Ordering::Relaxed);
+                        if a > 0 && v > 0 {
+                            stats.drift_ms.store(v as i64 - a as i64, Ordering::Relaxed);
+                        }
+                    }
                     if name == "video" {
+                        *stats.fault.lock().unwrap() = "";
                         *stats.last.lock().unwrap() = Some(Instant::now());
                         stats.packets.fetch_add(1, Ordering::Relaxed);
                         fresh.store(true, Ordering::Relaxed)
@@ -207,7 +301,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
     let bus = pipeline.bus().ok_or("bus")?;
     let mut last = Instant::now();
     if pipeline.set_state(gst::State::Playing).is_ok() {
-        while tx.receiver_count() > 0 {
+        while tx.receiver_count() > 0 && !stats.stop.load(Ordering::Acquire) {
             if bus
                 .timed_pop_filtered(
                     gst::ClockTime::from_mseconds(400),
@@ -226,7 +320,8 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
         }
     }
     let _ = pipeline.set_state(gst::State::Null);
-    if tx.receiver_count() > 0 {
+    if tx.receiver_count() > 0 && !stats.stop.load(Ordering::Acquire) {
+        *stats.fault.lock().unwrap() = "Stream unavailable";
         return err("stream interrupted");
     }
     Ok(())
@@ -305,7 +400,10 @@ pub async fn answer(
     tokio::spawn(async move {
         let started = Instant::now();
         log("viewer.open", &id);
-        while Instant::now() < expires && alive.load(Ordering::Relaxed) {
+        while Instant::now() < expires
+            && alive.load(Ordering::Relaxed)
+            && !stats.stop.load(Ordering::Acquire)
+        {
             let connected = match pc.connection_state() {
                 State::Connected => true,
                 State::New | State::Connecting if started.elapsed() < Duration::from_secs(15) => {

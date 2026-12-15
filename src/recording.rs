@@ -66,6 +66,26 @@ pub struct Manager {
     reads: Semaphore,
 }
 impl Manager {
+    pub fn activity(&self) -> (usize, usize, usize, usize) {
+        let s = self.state.lock().unwrap();
+        let recording = s
+            .status
+            .values()
+            .filter(|v| v.as_str() == "Recording")
+            .count();
+        let bad = s
+            .status
+            .values()
+            .filter(|v| v.as_str() == "Retrying")
+            .count()
+            + usize::from(!s.fault.is_empty());
+        (
+            usize::from(s.current.is_some()),
+            s.jobs.len(),
+            recording,
+            bad,
+        )
+    }
     pub fn load(db: &store::Store, root: &FsPath) -> Self {
         let saved = serde_json::from_str::<Saved>(&db.layout(KEY)).unwrap_or_default();
         let expected = saved.current.is_some();
@@ -256,6 +276,83 @@ fn start(a: &Shared) {
         let done = tokio::spawn(supervise(a.clone(), pkg.clone(), c, s.policy.audio, rx));
         s.jobs.insert(id, Task { stop, done });
     }
+}
+pub async fn device_changed(
+    a: &Shared,
+    id: &str,
+    remove: bool,
+) -> std::result::Result<(), StatusCode> {
+    let m = &a.recording;
+    let _guard = m.operations.lock().await;
+    let (keep, updated) = {
+        let s = m.state.lock().unwrap();
+        let keep = s
+            .jobs
+            .keys()
+            .filter(|k| k.as_str() != id)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut policy = s.policy.clone();
+        policy.cameras.retain(|cam| cam != id);
+        policy.rules.remove(id);
+        if policy.cameras.is_empty() {
+            policy.enabled = false;
+        }
+        let saved = Saved {
+            current: s.current.as_ref().map(|p| p.raw.clone()),
+            previous: s.previous.as_ref().map(|p| p.raw.clone()),
+            policy,
+        };
+        (keep, saved)
+    };
+    if remove {
+        let db = a.db.lock().unwrap();
+        let label = db
+            .cameras()
+            .map_err(|_| ERROR)?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or(StatusCode::NOT_FOUND)?
+            .login
+            .name;
+        let tx = db.db.unchecked_transaction().map_err(|_| ERROR)?;
+        db.seal(&format!("former.{id}"), label.as_bytes())
+            .map_err(|_| ERROR)?;
+        for mut v in db.viewers().map_err(|_| ERROR)? {
+            if let Some(g) = v.grants.get_mut(id) {
+                g.historical();
+                tx.execute(
+                    "UPDATE viewers SET grants=?1 WHERE name=?2",
+                    [serde_json::to_string(&v.grants).map_err(|_| ERROR)?, v.name],
+                )
+                .map_err(|_| ERROR)?;
+            }
+        }
+        tx.execute("DELETE FROM cameras WHERE id=?1", [id])
+            .map_err(|_| ERROR)?;
+        if updated.current.is_some() {
+            tx.execute(
+                "INSERT OR REPLACE INTO settings VALUES(?1,?2)",
+                [KEY, &serde_json::to_string(&updated).map_err(|_| ERROR)?],
+            )
+            .map_err(|_| ERROR)?;
+        }
+        tx.commit().map_err(|_| ERROR)?;
+        for s in a.sessions.lock().unwrap().values_mut() {
+            if let Some(g) = s.grants.get_mut(id) {
+                g.historical()
+            }
+        }
+        let mut s = m.state.lock().unwrap();
+        s.policy = updated.policy;
+        s.triggered.remove(id);
+    }
+    m.drain(&keep).await;
+    a.streams.disconnect(id);
+    if !remove {
+        start(a)
+    }
+    Ok(())
 }
 pub fn boot(a: &Shared) {
     start(a);
@@ -687,7 +784,9 @@ pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<
     if !caller.alive.load(Ordering::Relaxed) || caller.until <= Instant::now() {
         return Err(DENIED);
     }
-    log(&format!("recording.{action}"), &caller.name);
+    if action != "status" {
+        log(&format!("recording.{action}"), &caller.actor());
+    }
     Ok(Json(data))
 }
 
@@ -730,7 +829,7 @@ pub async fn file(
     if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
         return Err(DENIED);
     }
-    log("recording.play", &format!("{} actor={}", id, s.name));
+    log("recording.play", &format!("{} actor={}", id, s.actor()));
     Ok(([(header::CONTENT_TYPE, "video/mp4")], data).into_response())
 }
 pub async fn read(
@@ -824,7 +923,7 @@ pub async fn read(
     if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
         return Err(DENIED);
     }
-    log("recording.access", &format!("{} actor={}", id, s.name));
+    log("recording.access", &format!("{} actor={}", id, s.actor()));
     Ok((meta, bytes, grant))
 }
 
@@ -841,6 +940,12 @@ pub fn summary(path: &FsPath) -> Result<()> {
         return Ok(());
     }
     let saved: Saved = serde_json::from_str(&result?)?;
+    if saved.current.is_none() && saved.policy.enabled {
+        return err("missing recorder");
+    }
+    if let Some(raw) = saved.previous {
+        Package::verify(raw)?;
+    }
     if let Some(raw) = saved.current {
         let pkg = Package::verify(raw)?;
         log(

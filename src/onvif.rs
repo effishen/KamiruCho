@@ -2,7 +2,57 @@
 use crate::{Camera, Login, Result, err};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use roxmltree::Document;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
+
+pub fn default_port() -> u16 {
+    2020
+}
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Services {
+    media: Option<String>,
+    ptz: Option<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Capabilities {
+    pub continuous: bool,
+    pub relative: bool,
+    pub absolute: bool,
+    pub feedback: bool,
+    pub home: bool,
+    pub presets: usize,
+    pub clock_delta: Option<i64>,
+    pub stream_discovery: bool,
+}
+fn url(login: &Login, service: &str) -> String {
+    match service {
+        "media" => login.services.media.as_ref(),
+        "ptz" => login.services.ptz.as_ref(),
+        _ => None,
+    }
+    .cloned()
+    .unwrap_or_else(|| format!("http://{}:{}/onvif/{service}_service", login.ip, login.port))
+}
+fn checked(login: &Login, raw: &str, scheme: &str) -> Option<String> {
+    if raw.len() > 1024 || raw.chars().any(char::is_control) {
+        return None;
+    }
+    let url = reqwest::Url::parse(raw).ok()?;
+    if url.scheme() != scheme
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host_str()?.parse::<std::net::Ipv4Addr>().ok()? != login.ip
+        || url.fragment().is_some()
+        || url.port() == Some(0)
+        || (scheme == "http" && url.query().is_some())
+    {
+        return None;
+    }
+    Some(url.to_string())
+}
 
 fn escape(v: &str) -> String {
     v.replace('&', "&amp;")
@@ -40,7 +90,7 @@ async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<Stri
         }))
         .build()?;
     let mut response = client
-        .post(format!("http://{}:2020/onvif/{service}_service", c.ip))
+        .post(url(c, service))
         .header(
             "content-type",
             format!("application/soap+xml; charset=utf-8; action=\"{ns}/{action}\""),
@@ -76,56 +126,189 @@ fn field(node: roxmltree::Node<'_, '_>, name: &str) -> String {
         .to_owned()
 }
 
-pub async fn inspect(login: Login) -> Result<Camera> {
-    if !login.ip.is_private()
-        || login.user.is_empty()
-        || login.secret.is_empty()
-        || login.name.trim().is_empty()
-        || login.name.len() > 80
-    {
-        return err("invalid input");
-    }
-    let info = call(&login, "device", "GetDeviceInformation", "").await?;
-    let d = Document::parse(&info)?;
+fn identity(info: &str) -> Result<String> {
+    let d = Document::parse(info)?;
     let serial = field(d.root(), "SerialNumber");
     if serial.is_empty() {
         return err("unidentified");
     }
-    let identity = STANDARD.encode(openssl::sha::sha256(
+    Ok(STANDARD.encode(openssl::sha::sha256(
         format!("{}:{serial}", field(d.root(), "Manufacturer")).as_bytes(),
-    ));
+    )))
+}
+pub async fn verify(c: &Camera) -> std::result::Result<(), &'static str> {
+    let info = call(&c.login, "device", "GetDeviceInformation", "")
+        .await
+        .map_err(|e| {
+            if e.downcast_ref::<reqwest::Error>()
+                .and_then(|e| e.status())
+                .is_some_and(|s| matches!(s.as_u16(), 401 | 403))
+            {
+                "Authentication failed"
+            } else {
+                "Device unavailable"
+            }
+        })?;
+    if identity(&info).ok().as_ref() != Some(&c.identity) {
+        return Err("Device identity changed");
+    }
+    Ok(())
+}
+fn clock_delta(reply: &str) -> Option<i64> {
+    let d = Document::parse(reply).ok()?;
+    let utc = d.descendants().find(|n| n.has_tag_name("UTCDateTime"))?;
+    let date = time::Date::from_calendar_date(
+        field(utc, "Year").parse().ok()?,
+        time::Month::try_from(field(utc, "Month").parse::<u8>().ok()?).ok()?,
+        field(utc, "Day").parse().ok()?,
+    )
+    .ok()?;
+    let stamp = date
+        .with_hms(
+            field(utc, "Hour").parse().ok()?,
+            field(utc, "Minute").parse().ok()?,
+            field(utc, "Second").parse().ok()?,
+        )
+        .ok()?;
+    Some(stamp.assume_utc().unix_timestamp() - time::OffsetDateTime::now_utc().unix_timestamp())
+}
+async fn services(login: &Login) -> Result<Services> {
+    let raw = call(
+        login,
+        "device",
+        "GetCapabilities",
+        "<t:Category>All</t:Category>",
+    )
+    .await?;
+    let xml = Document::parse(&raw)?;
+    let endpoint = |service: &str| {
+        let entry = xml.descendants().find(|n| n.has_tag_name(service))?;
+        checked(login, &field(entry, "XAddr"), "http")
+    };
+    Ok(Services {
+        media: endpoint("Media"),
+        ptz: endpoint("PTZ"),
+    })
+}
+fn normalized(raw: &str, name: &str) -> bool {
+    let Ok(d) = Document::parse(raw) else {
+        return false;
+    };
+    d.descendants()
+        .filter(|n| n.has_tag_name(name))
+        .any(|node| {
+            ["XRange", "YRange"].iter().all(|axis| {
+                node.descendants()
+                    .find(|n| n.has_tag_name(*axis))
+                    .is_some_and(|r| {
+                        field(r, "Min").parse::<f32>() == Ok(-1.0)
+                            && field(r, "Max").parse::<f32>() == Ok(1.0)
+                    })
+            })
+        })
+}
+
+pub async fn inspect(mut login: Login) -> Result<Camera> {
+    if !login.ip.is_private()
+        || login.port == 0
+        || login.user.is_empty()
+        || login.user.len() > 256
+        || login.secret.is_empty()
+        || login.secret.len() > 512
+        || login.name.trim().is_empty()
+        || login.name.len() > 160
+        || login.name.chars().any(char::is_control)
+    {
+        return err("invalid input");
+    }
+    login.services = Services::default();
+    let info = call(&login, "device", "GetDeviceInformation", "").await?;
+    let identity = identity(&info)?;
+    let d = Document::parse(&info)?;
+    login.services = services(&login).await.unwrap_or_default();
     let profiles = call(&login, "media", "GetProfiles", "").await?;
     let p = Document::parse(&profiles)?;
-    let mut formats = Vec::new();
-    let mut token = String::new();
-    for node in p.descendants().filter(|n| n.has_tag_name("Profiles")) {
-        if field(node, "Encoding") != "H264" {
+    let mut choices = vec![];
+    for node in p
+        .descendants()
+        .filter(|n| n.has_tag_name("Profiles"))
+        .take(64)
+    {
+        let config = node
+            .descendants()
+            .find(|v| v.has_tag_name("VideoEncoderConfiguration"))
+            .unwrap_or(node);
+        if field(config, "Encoding") != "H264" {
             continue;
         }
-        formats.push(format!(
-            "{}×{} · {} fps",
-            field(node, "Width"),
-            field(node, "Height"),
-            field(node, "FrameRateLimit")
-        ));
-        if token.is_empty()
-            && node
-                .descendants()
-                .any(|n| n.has_tag_name("PTZConfiguration"))
-        {
-            token = node.attribute("token").unwrap_or_default().to_owned();
+        let width = field(config, "Width").parse::<u16>()?;
+        let height = field(config, "Height").parse::<u16>()?;
+        if width == 0 || height == 0 || width > 8192 || height > 8192 {
+            continue;
         }
+        let name = node.attribute("token").unwrap_or_default();
+        if name.is_empty() || name.len() > 256 {
+            continue;
+        }
+        let ptz = node
+            .descendants()
+            .any(|n| n.has_tag_name("PTZConfiguration"));
+        choices.push((
+            u32::from(width) * u32::from(height),
+            name,
+            ptz,
+            format!("{width}×{height} · {} fps", field(config, "FrameRateLimit")),
+        ));
     }
-    if formats.is_empty() {
+    if choices.is_empty() {
         return err("no h264");
     }
-    if !token.is_empty()
-        && !call(&login, "ptz", "GetNodes", "")
+    choices.sort_by_key(|v| std::cmp::Reverse(v.0));
+    if choices.len() > 2 {
+        let small = choices.pop().ok_or("profile")?;
+        choices.truncate(1);
+        choices.push(small);
+    }
+    let mut formats = vec![];
+    let mut token = String::new();
+    let mut urls = vec![];
+    for (_, id, ptz, description) in choices {
+        if ptz && token.is_empty() {
+            token = id.to_owned()
+        }
+        let args = format!(
+            "<t:StreamSetup><x:Stream>RTP-Unicast</x:Stream><x:Transport><x:Protocol>RTSP</x:Protocol></x:Transport></t:StreamSetup><t:ProfileToken>{}</t:ProfileToken>",
+            escape(id)
+        );
+        let xml = call(&login, "media", "GetStreamUri", &args).await?;
+        let uri = field(Document::parse(&xml)?.root(), "Uri");
+        urls.push(checked(&login, &uri, "rtsp").ok_or("invalid stream destination")?);
+        formats.push(description);
+    }
+    let clock = call(&login, "device", "GetSystemDateAndTime", "")
+        .await
+        .unwrap_or_default();
+    let mut capabilities = Capabilities {
+        clock_delta: clock_delta(&clock),
+        stream_discovery: true,
+        ..Default::default()
+    };
+    if !token.is_empty() {
+        let nodes = call(&login, "ptz", "GetNodes", "")
             .await
-            .unwrap_or_default()
-            .contains("ContinuousPanTiltVelocitySpace")
-    {
-        token.clear()
+            .unwrap_or_default();
+        capabilities.continuous = normalized(&nodes, "ContinuousPanTiltVelocitySpace");
+        capabilities.relative = normalized(&nodes, "RelativePanTiltTranslationSpace");
+        capabilities.absolute = normalized(&nodes, "AbsolutePanTiltPositionSpace");
+        capabilities.home = Document::parse(&nodes)
+            .ok()
+            .is_some_and(|d| matches!(field(d.root(), "HomeSupported").as_str(), "true" | "1"));
+        let args = format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&token));
+        capabilities.feedback = position(&login, &args).await.is_ok();
+        capabilities.presets = presets(&login, &args).await.unwrap_or_default().len();
+        if !capabilities.continuous {
+            token.clear()
+        }
     }
     Ok(Camera {
         id: uuid::Uuid::new_v4().to_string(),
@@ -134,29 +317,112 @@ pub async fn inspect(login: Login) -> Result<Camera> {
         identity,
         formats,
         token,
+        urls,
+        capabilities,
         login,
     })
 }
 
-pub async fn motion(c: &Camera, dir: &str) -> Result<()> {
-    let args = format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&c.token));
-    if dir == "stop" {
-        call(
-            &c.login,
-            "ptz",
-            "Stop",
-            &format!("{args}<t:PanTilt>true</t:PanTilt><t:Zoom>false</t:Zoom>"),
-        )
-        .await?;
-    } else {
-        let (x, y) = match dir {
-            "left" => (-0.35, 0.),
-            "right" => (0.35, 0.),
-            "up" => (0., 0.35),
-            "down" => (0., -0.35),
-            _ => return err("direction"),
-        };
-        call(&c.login,"ptz","ContinuousMove",&format!(r#"{args}<t:Velocity><x:PanTilt x="{x}" y="{y}"/></t:Velocity><t:Timeout>PT1S</t:Timeout>"#)).await?;
+async fn position(login: &Login, args: &str) -> Result<(f32, f32)> {
+    let response = call(login, "ptz", "GetStatus", args).await?;
+    let xml = Document::parse(&response)?;
+    let node = xml
+        .descendants()
+        .find(|p| p.has_tag_name("Position"))
+        .and_then(|p| p.descendants().find(|x| x.has_tag_name("PanTilt")))
+        .ok_or("feedback")?;
+    let x = node.attribute("x").ok_or("pan")?.parse::<f32>()?;
+    let y = node.attribute("y").ok_or("tilt")?.parse::<f32>()?;
+    if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+        return err("coordinate");
     }
+    Ok((x, y))
+}
+async fn presets(login: &Login, args: &str) -> Result<Vec<(String, String)>> {
+    let reply = call(login, "ptz", "GetPresets", args).await?;
+    let doc = Document::parse(&reply)?;
+    let result = doc
+        .descendants()
+        .filter(|v| v.has_tag_name("Preset"))
+        .filter_map(|p| {
+            let token = p.attribute("token")?;
+            if token.is_empty() || token.len() > 256 {
+                return None;
+            }
+            let name = field(p, "Name")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect::<String>();
+            Some((token.into(), name))
+        })
+        .take(128)
+        .collect();
+    Ok(result)
+}
+
+fn profile(c: &Camera) -> String {
+    format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&c.token))
+}
+pub async fn feedback(c: &Camera) -> Result<(f32, f32)> {
+    position(&c.login, &profile(c)).await
+}
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    token: String,
+}
+pub async fn destinations(c: &Camera) -> Result<Vec<Preset>> {
+    Ok(presets(&c.login, &profile(c))
+        .await?
+        .into_iter()
+        .enumerate()
+        .map(|(i, (token, name))| {
+            // Never send an ONVIF token or accept an arbitrary token from a client.
+            let hash = openssl::sha::sha256(format!("{}:{token}", c.id).as_bytes());
+            let id = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            Preset {
+                id,
+                name: if name.is_empty() {
+                    format!("Position {}", i + 1)
+                } else {
+                    name
+                },
+                token,
+            }
+        })
+        .collect())
+}
+pub enum Move {
+    Stop,
+    Velocity(f32, f32),
+    Relative(f32, f32),
+    Home,
+    Preset(Preset),
+}
+pub async fn motion(c: &Camera, op: Move) -> Result<()> {
+    let args = profile(c);
+    let (action, suffix) = match op {
+        Move::Stop => (
+            "Stop",
+            String::from("<t:PanTilt>true</t:PanTilt><t:Zoom>false</t:Zoom>"),
+        ),
+        Move::Velocity(x, y) => (
+            "ContinuousMove",
+            format!(
+                r#"<t:Velocity><x:PanTilt x="{x:.4}" y="{y:.4}"/></t:Velocity><t:Timeout>PT1S</t:Timeout>"#
+            ),
+        ),
+        Move::Relative(x, y) => (
+            "RelativeMove",
+            format!(r#"<t:Translation><x:PanTilt x="{x:.5}" y="{y:.5}"/></t:Translation>"#),
+        ),
+        Move::Home => ("GotoHomePosition", String::new()),
+        Move::Preset(p) => (
+            "GotoPreset",
+            format!("<t:PresetToken>{}</t:PresetToken>", escape(&p.token)),
+        ),
+    };
+    call(&c.login, "ptz", action, &(args + &suffix)).await?;
     Ok(())
 }

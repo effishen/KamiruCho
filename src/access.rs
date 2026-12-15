@@ -19,10 +19,31 @@ pub struct Grant {
     pub view: bool,
     pub listen: bool,
     pub pan: bool,
+    pub pan_until: Option<u64>,
+    pub preset_ids: Vec<String>,
     pub speak: bool,
     pub history: bool,
     pub export: bool,
     pub delete: bool,
+}
+impl Grant {
+    pub fn moves(&self) -> bool {
+        self.pan
+            && self.pan_until.is_none_or(|t| {
+                t > std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs()
+            })
+    }
+    pub fn historical(&mut self) {
+        self.view = false;
+        self.pan = false;
+        self.pan_until = None;
+        self.preset_ids.clear();
+        self.speak = false;
+        self.listen &= self.history;
+    }
 }
 pub type Grants = BTreeMap<String, Grant>;
 
@@ -52,7 +73,7 @@ impl Store {
         )?;
         Ok((hash, serde_json::from_str(&data)?))
     }
-    fn viewers(&self) -> Result<Vec<Viewer>> {
+    pub fn viewers(&self) -> Result<Vec<Viewer>> {
         let mut rows = self
             .db
             .prepare("SELECT name,grants FROM viewers ORDER BY name")?;
@@ -70,6 +91,7 @@ impl Store {
         let tx = self.db.transaction()?;
         let grants = serde_json::to_string(&edit.grants)?;
         if edit.remove {
+            tx.execute("DELETE FROM views WHERE owner=?1", [&edit.name])?;
             tx.execute("DELETE FROM viewers WHERE name=?1", [&edit.name])?;
         } else if let Some(hash) = hash {
             tx.execute("INSERT INTO viewers(name,hash,grants) VALUES(?1,?2,?3) ON CONFLICT(name) DO UPDATE SET hash=excluded.hash,grants=excluded.grants",rusqlite::params![edit.name,hash,grants])?;
@@ -133,9 +155,15 @@ pub async fn edit(State(a): State<Shared>, h: HeaderMap, Json(mut change): Json<
             return Err(StatusCode::CONFLICT);
         }
         let cams = db.cameras().map_err(|_| ERROR)?;
+        let past = db.removed().map_err(|_| ERROR)?;
         if change.grants.iter().any(|(id, g)| {
-            !cams.iter().any(|c| c.id == *id)
+            (!cams.iter().any(|c| c.id == *id) && (g.view || !past.iter().any(|(k, _)| id == k)))
                 || (!g.view && (g.pan || g.speak))
+                || (!g.pan && (!g.preset_ids.is_empty() || g.pan_until.is_some()))
+                || g.preset_ids.len() > 128
+                || g.preset_ids
+                    .iter()
+                    .any(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
                 || (!g.history && (g.export || g.delete))
                 || (!g.history && !g.view && g.listen)
         }) {
@@ -185,6 +213,8 @@ impl crate::Session {
                 view: true,
                 listen: true,
                 pan: true,
+                pan_until: None,
+                preset_ids: vec![],
                 speak: true,
                 history: true,
                 export: true,

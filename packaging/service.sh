@@ -12,15 +12,31 @@ service_privileges(){
     sudo -v
 }
 service_ready(){
-    local attempt
+    local attempt expected=""
+    if [[ -f "$appdir/current/VERSION" ]];then expected=$(<"$appdir/current/VERSION");fi
     for attempt in {1..80}; do
-        if systemctl is-active --quiet "$unit" && ready >/dev/null &&
+        if systemctl is-active --quiet "$unit" && running_version=$(ready) && [[ -z "$expected" || "$running_version" == "$expected" ]] &&
            curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/" -o /dev/null; then
             return 0
         fi
         sleep .2
     done
     return 1
+}
+activity(){
+    if [[ -S "$KAMIRU_STATE/launcher.sock" ]];then
+        python3 -IB packaging/runtime.py activity || log "activity unavailable"
+    fi
+}
+compatible_release(){
+    local dir=$1
+    verify_release "$dir" || { log "candidate failed integrity check";return 1; }
+    if [[ -s "$dir/VERSION" ]];then
+        [[ "$("$dir/kamirucho" --version)" == "$(<"$dir/VERSION")" ]] || return 1
+        "$dir/kamirucho" --check-state || { log "defer this change until the reported compatibility issue is resolved"; return 1; }
+    else
+        python3 -IB packaging/runtime.py legacy || { log "rollback refused, earlier build cannot enforce current accounts, camera profiles or extensions";return 1; }
+    fi
 }
 service_status(){
     local active boot version pid
@@ -32,7 +48,14 @@ service_status(){
         return 1
     fi
     log "core ready version=$version mode=systemd PID=$pid boot=$boot"
-    if [[ -s "$prepared" ]]; then log "prepared build $(head -c 12 "$prepared")"; fi
+    activity
+    if [[ -s "$prepared" ]]; then
+        local pending
+        pending=$(head -c 64 "$prepared")
+        if [[ "$pending" =~ ^[a-f0-9]{64}$ && -f "$appdir/$pending/VERSION" ]];then
+            log "prepared version=$(<"$appdir/$pending/VERSION") build=${pending:0:12}"
+        fi
+    fi
     if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
 }
 # Prepare a self-contained binary and matching static assets without touching
@@ -46,21 +69,27 @@ prepare_service(){
     (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund
       corepack npm@11.12.0 run build -- --outDir "$stage/web")
     install -m 0700 "$CARGO_TARGET_DIR/release/kamirucho" "$stage/kamirucho"
-    (cd "$stage"; sha256sum kamirucho web/index.html web/assets/* > SHA256SUMS)
+    "$stage/kamirucho" --version > "$stage/VERSION"
+    "$stage/kamirucho" --check-state
+    (cd "$stage"; sha256sum kamirucho VERSION web/index.html web/assets/* > SHA256SUMS)
     sum=$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)
     if [[ ! -d "$appdir/$sum" ]];then
         mv -T "$stage" "$appdir/$sum"
     else
         (cd "$appdir/$sum"; sha256sum --quiet -c SHA256SUMS)
         # Remove only generated duplicate files from this build.
-        unlink "$stage/kamirucho"; unlink "$stage/SHA256SUMS"; unlink "$stage/web/index.html"
+        unlink "$stage/VERSION";unlink "$stage/kamirucho"; unlink "$stage/SHA256SUMS"; unlink "$stage/web/index.html"
         for asset in "$stage/web/assets/"*;do unlink "$asset";done
         rmdir "$stage/web/assets" "$stage/web" "$stage"
     fi
     grant_release "$appdir/$sum"
     printf '%s\n' "$sum" > "$prepared.tmp"
     mv -T "$prepared.tmp" "$prepared"
-    git rev-parse HEAD > "$runtime/built-revision" 2>/dev/null || : > "$runtime/built-revision"
+    if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain)" ]];then
+        git rev-parse HEAD > "$runtime/built-revision"
+    else
+        : > "$runtime/built-revision"
+    fi
     log "prepared build ${sum:0:12}"
 }
 verify_release(){
@@ -103,9 +132,15 @@ activate(){
     else
         next=$previous
     fi
-    verify_release "$next"
+    compatible_release "$next"
+    activity
     log "restarting service, active viewers will disconnect"
     sudo systemctl stop "$unit"
+    if ! compatible_release "$next";then
+        sudo systemctl start "$unit"
+        service_ready
+        return 1
+    fi
     link_release "$next" current
     if sudo systemctl start "$unit" && service_ready; then
         if [[ "$next" != "$previous" ]];then link_release "$previous" previous;fi
@@ -114,6 +149,7 @@ activate(){
     else
         log "activation failed, restoring previous release"
         sudo systemctl stop "$unit"
+        compatible_release "$previous" || { log "recovery blocked, previous build cannot read the saved state"; return 1; }
         link_release "$previous" current
         sudo systemctl start "$unit"
         service_ready && service_status
@@ -139,6 +175,7 @@ service_install(){
     fi
     prepare_service
     stage_release
+    compatible_release "$candidate"
     mkdir -p "$workspace/cache/service"
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"

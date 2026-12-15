@@ -1,6 +1,6 @@
 [package]
 name = "kamirucho"
-version = "0.1.0-dev.8"
+version = "0.1.0-dev.9"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.93"
@@ -12,6 +12,7 @@ axum-server = { version = "0.8", features = ["tls-openssl"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
 openssl = "0.10"
 base64 = "0.22"
 argon2 = "0.5"

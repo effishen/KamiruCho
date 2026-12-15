@@ -8,7 +8,7 @@ KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. 
 
 The checkout is the default workspace. To keep multiple checkouts together, put this checkout in a private parent directory and run `ln -s KamiruCho/kamirucho.sh kamirucho.sh` from that parent **before first use**. Launch from the parent thereafter. Both modes keep application files under one workspace. Keep that directory private. Never publish or share it as a whole.
 
-Install Git, curl, Rust 1.93 or later with Cargo, Node.js 22.13 or later with Corepack, a C toolchain, pkg-config, OpenSSL 3.5 with headers, and GStreamer. On Ubuntu 26.04 the media dependencies are available as follows.
+On Ubuntu, run `./kamirucho.sh doctor --fix` to check build dependencies and offer to install missing packages. It needs a terminal and sudo for package installation. For a manual setup install Git, curl, Python 3.11 or later, Rust 1.93 or later with Cargo, Node.js 22.13 or later with Corepack, a C toolchain, pkg-config, OpenSSL 3.5 with headers, and GStreamer. On Ubuntu 26.04 the media dependencies are available as follows.
 
 ```sh
 sudo apt install acl libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
@@ -32,11 +32,13 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 
 1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account.
 2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**.
-3. Choose one, two or four tiles. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
+3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
-5. On supported heads, open the movement pad and hold an arrow. Release to stop. A focused tile also accepts arrow keys.
+5. On supported heads, open **Pan and tilt** and hold an arrow. Release to stop. A focused tile also accepts arrow keys. Open the centre button for speed, a joystick, camera presets and supported home controls. To aim, choose **Move towards a point** and tap the picture. This is a short approximate step. Check the image after each move. Preset movement is time limited. **Override** lets an administrator stop an active controller. **Group movement** sends a small step to each selected camera. An acknowledgement confirms receipt only.
 
-The initial adapter expects ONVIF services on TCP 2020 and RTSP over TCP 554 with H.264 at `/stream1` and optionally `/stream2`. Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
+**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 RTSP profile addresses. Use **Kamirus → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
+
+Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
 
 ## Windows layout
 
@@ -45,19 +47,19 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 - Select a camera name below the workspace to bring it forward and choose a snap position.
 - Focus a window and use Shift + arrow keys to snap. Unmodified arrows still control physical movement.
 - Double-click to maximise or restore. When digitally zoomed, drag the picture to pan and use the header to reposition the window.
-- Use **+** below the workspace for another window, up to four. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes and stacking order.
+- Use **+** below the workspace for another window, up to 36. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes and stacking order.
 
 ## Users and access
 
-Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen and Move for each camera. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layout.
+Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named camera presets. The physical device defines each preset target. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
 
 ## System health
 
-Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs.
+Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
 
 ## Optional Ubuntu service
 
-Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. Keep the workspace at a stable path on a filesystem available at boot. The service needs Linux file ACLs.
+Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. The status command reports local activity and current counters. The subscription count includes tile and plugin consumers. Keep the workspace at a stable path on a filesystem available at boot. The service needs Linux file ACLs.
 
 ```sh
 ./kamirucho.sh --install-service
@@ -90,11 +92,13 @@ Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registr
 
 When Core is already running, start `./kamirucho.sh` in an interactive terminal and choose U to check for updates or R to restart. Press Enter to leave it running. When stopped, the launcher starts Core without checking GitHub.
 
-- `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. Use a clean checkout. Non-interactive runs defer new commits.
+- `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. On the official remote, the matching source release must have valid Ed25519 and ML-DSA-65 signatures and match the fetched commit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
 - `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
 
-These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Back up data before migrations. Core updates from source require a trusted checkout.
+To verify a downloaded archive, put both detached signatures beside the file and use `./kamirucho.sh --verify PATH_TO_ARCHIVE` from a trusted checkout.
+
+These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Incompatible state, including account changes that a previous build cannot enforce, prevents activation. Back up data before migrations. Core updates from source require a trusted checkout.
 
 Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
 
@@ -102,7 +106,7 @@ Rebuild after changing source. Restart to load the new binary and web bundle. A 
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 
-1. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
+1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
 2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled publisher keys and checks API compatibility. This preview supports the Recording adapter only. Source checkouts in `plugins/` are never run directly.
 3. Select cameras in **Installed**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
 4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.

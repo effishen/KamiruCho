@@ -16,6 +16,7 @@ use tokio::sync::Mutex as AsyncMutex;
 struct Lease {
     owner: String,
     direction: String,
+    started: Instant,
     deadline: Instant,
     camera: Camera,
 }
@@ -25,6 +26,13 @@ pub struct Controls(Mutex<HashMap<String, Head>>);
 impl Controls {
     fn head(&self, id: &str) -> Head {
         self.0.lock().unwrap().entry(id.into()).or_default().clone()
+    }
+    pub async fn clear(&self, id: &str) {
+        let head = self.head(id);
+        let mut lease = head.lock().await;
+        if let Some(active) = lease.take() {
+            halt(&active.camera).await;
+        }
     }
     pub async fn stop(&self, owner: Option<&str>) {
         let heads = self.0.lock().unwrap().values().cloned().collect::<Vec<_>>();
@@ -76,7 +84,7 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
 
 async fn halt(c: &Camera) -> bool {
     for _ in 0..2 {
-        if onvif::motion(c, "stop").await.is_ok() {
+        if onvif::motion(c, onvif::Move::Stop).await.is_ok() {
             log("ptz.stop.ack", &c.id);
             return true;
         }
@@ -102,61 +110,249 @@ async fn watchdog(head: Head) {
     }
 }
 
+pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Reply {
+    let s = session(&a, &h)?;
+    let grant = s.permissions(&id);
+    if !grant.moves() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let c = lookup(&a, &id)?;
+    if c.token.is_empty() {
+        return Err(BAD);
+    }
+    onvif::verify(&c)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let presets = if c.capabilities.presets > 0 {
+        onvif::destinations(&c)
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
+            .into_iter()
+            .filter(|p| grant.preset_ids.is_empty() || grant.preset_ids.contains(&p.id))
+            .map(|p| json!({"id":p.id,"name":p.name}))
+            .collect::<Vec<_>>()
+    } else {
+        vec![]
+    };
+    let feedback = if c.capabilities.feedback && grant.preset_ids.is_empty() {
+        onvif::feedback(&c).await.ok()
+    } else {
+        None
+    };
+    log("ptz.read", &id);
+    Ok(Json(json!({"presets":presets,"feedback":feedback})))
+}
+
+#[derive(Clone, Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Command {
+    action: String,
+    x: f32,
+    y: f32,
+    preset: String,
+}
+#[derive(serde::Deserialize)]
+pub struct Group {
+    ids: Vec<String>,
+    #[serde(flatten)]
+    command: Command,
+}
+
+pub async fn group(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Group>) -> Reply {
+    let s = session(&a, &h)?;
+    let ids = req.ids.iter().collect::<std::collections::BTreeSet<_>>();
+    if ids.is_empty()
+        || ids.len() > 12
+        || ids.len() != req.ids.len()
+        || ids.iter().any(|id| uuid::Uuid::parse_str(id).is_err())
+    {
+        return Err(BAD);
+    }
+    let mut tasks = tokio::task::JoinSet::new();
+    for id in req.ids {
+        let (a, s, cmd) = (a.clone(), s.clone(), req.command.clone());
+        tasks.spawn(async move {
+            let result = perform(&a, &s, &id, cmd).await;
+            (id, result)
+        });
+    }
+    let mut out = HashMap::new();
+    while let Some(result) = tasks.join_next().await {
+        let (id, res) = result.map_err(|_| ERROR)?;
+        out.insert(
+            id,
+            match res {
+                Ok(()) => "Acknowledged",
+                Err(StatusCode::CONFLICT) => "Busy",
+                Err(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => "Denied",
+                Err(StatusCode::NOT_FOUND) => "Removed",
+                Err(StatusCode::BAD_GATEWAY) => "Unconfirmed",
+                Err(_) => "Unsupported",
+            },
+        );
+    }
+    Ok(Json(json!(out)))
+}
+
 pub async fn motion(
     State(a): State<Shared>,
     h: HeaderMap,
     Path((id, dir)): Path<(String, String)>,
 ) -> Reply {
     let s = session(&a, &h)?;
-    if !s.permissions(&id).pan {
+    let (x, y) = match dir.as_str() {
+        "left" => (-0.35, 0.),
+        "right" => (0.35, 0.),
+        "up" => (0., 0.35),
+        "down" => (0., -0.35),
+        "stop" => (0., 0.),
+        _ => return Err(BAD),
+    };
+    let action = if dir == "stop" { "stop" } else { "velocity" };
+    perform(
+        &a,
+        &s,
+        &id,
+        Command {
+            action: action.into(),
+            x,
+            y,
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(Json(json!({})))
+}
+
+async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Result<(), StatusCode> {
+    let issued = Instant::now();
+    let grant = s.permissions(id);
+    let action = cmd.action.as_str();
+    if !grant.pan
+        || (!grant.moves() && action != "stop")
+        || (action == "override" && !s.admin())
+        || !(grant.preset_ids.is_empty()
+            || matches!(action, "stop" | "renew")
+            || action == "preset" && grant.preset_ids.contains(&cmd.preset))
+    {
+        log("ptz.denied", &s.actor());
         return Err(StatusCode::FORBIDDEN);
     }
-    let c = lookup(&a, &id)?;
-    if c.token.is_empty() || !matches!(dir.as_str(), "left" | "right" | "up" | "down" | "stop") {
+    let c = lookup(a, id)?;
+    if c.token.is_empty() {
         return Err(BAD);
     }
-    let head = a.controls.head(&id);
-    let issued = Instant::now();
+    let head = a.controls.head(id);
+    let (a, s, id) = (a.clone(), s.clone(), id.to_string());
+    // The worker owns the stop deadline even if its HTTP request goes away.
     tokio::spawn(async move {
         let mut lease = head.lock().await;
-        if lease.as_ref().is_some_and(|l| l.owner != s.id) {
+        let action = cmd.action.as_str();
+        if action != "override" && lease.as_ref().is_some_and(|l| l.owner != s.id) {
             log("ptz.busy", &id);
             return Err(StatusCode::CONFLICT);
         }
-        if dir == "stop" {
+        if matches!(action, "stop" | "override") {
             let target = lease.take().map(|l| l.camera).unwrap_or(c);
             if !halt(&target).await {
                 return Err(StatusCode::BAD_GATEWAY);
             }
-        } else {
-            if !s.alive.load(Ordering::Relaxed) || issued.elapsed() > Duration::from_millis(400) {
-                return Err(DENIED);
-            }
-            if let Some(l) = lease.as_ref()
-                && l.direction != dir
-                && !halt(&l.camera).await
-            {
-                return Err(StatusCode::BAD_GATEWAY);
-            }
-            let idle = lease.is_none();
-            *lease = Some(Lease {
-                owner: s.id,
-                direction: dir.clone(),
-                deadline: issued + Duration::from_millis(650),
-                camera: c.clone(),
-            });
-            if idle {
+            if action == "override" {
+                log("ptz.override", &id);
+                *lease = Some(Lease {
+                    owner: s.id,
+                    direction: "override".into(),
+                    started: issued,
+                    deadline: Instant::now() + Duration::from_secs(2),
+                    camera: target,
+                });
                 tokio::spawn(watchdog(head.clone()));
             }
-            if onvif::motion(&c, &dir).await.is_err() {
-                log("ptz.move.failed", &id);
-                halt(&c).await;
-                lease.take();
-                return Err(StatusCode::BAD_GATEWAY);
-            }
-            log("ptz.move.ack", &id);
+            return Ok(());
         }
-        Ok(Json(json!({})))
+        let active = || {
+            s.alive.load(Ordering::Acquire)
+                && s.until > Instant::now()
+                && grant.moves()
+                && issued.elapsed() < Duration::from_millis(500)
+        };
+        if !active() {
+            return Err(DENIED);
+        }
+        if action == "renew" {
+            let l = lease.as_mut().ok_or(StatusCode::CONFLICT)?;
+            if !matches!(l.direction.as_str(), "preset" | "home")
+                || l.started.elapsed() > Duration::from_secs(6)
+                || l.deadline <= Instant::now()
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            l.deadline = issued + Duration::from_millis(650);
+            return Ok(());
+        }
+        let (x, y) = (cmd.x, cmd.y);
+        let length = x.hypot(y);
+        let op = match action {
+            "velocity"
+                if (c.capabilities.continuous || !c.capabilities.stream_discovery)
+                    && (0.02..=0.8).contains(&length) =>
+            {
+                onvif::Move::Velocity(x, y)
+            }
+            "step" if c.capabilities.relative && (0.001..=0.1).contains(&length) => {
+                onvif::Move::Relative(x, y)
+            }
+            "home" if c.capabilities.home => onvif::Move::Home,
+            "preset" if c.capabilities.presets > 0 => {
+                let p = onvif::destinations(&c)
+                    .await
+                    .map_err(|_| StatusCode::BAD_GATEWAY)?
+                    .into_iter()
+                    .find(|p| p.id == cmd.preset)
+                    .ok_or(BAD)?;
+                onvif::Move::Preset(p)
+            }
+            _ => return Err(BAD),
+        };
+        if lease.is_none() {
+            onvif::verify(&c)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        }
+        if !active() || lookup(&a, &id)?.login != c.login {
+            return Err(DENIED);
+        }
+        let idle = lease.is_none();
+        if let Some(l) = lease.as_ref()
+            && (l.direction != action || action != "velocity")
+            && !halt(&l.camera).await
+        {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        if !active() {
+            return Err(DENIED);
+        }
+        *lease = Some(Lease {
+            owner: s.id.clone(),
+            direction: action.into(),
+            started: issued,
+            deadline: issued + Duration::from_millis(650),
+            camera: c.clone(),
+        });
+        if idle {
+            tokio::spawn(watchdog(head.clone()));
+        }
+        if onvif::motion(&c, op).await.is_err() {
+            log("ptz.move.failed", &id);
+            halt(&c).await;
+            lease.take();
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        log(
+            "ptz.move.ack",
+            &format!("{id} actor={} op={action}", s.actor()),
+        );
+        Ok(())
     })
     .await
     .map_err(|_| ERROR)?

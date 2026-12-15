@@ -2,7 +2,10 @@ import { useState, useEffect } from "react";
 import { X, UserPlus, Trash2, Check } from "lucide-react";
 import { api, type Cam } from "./live";
 
-type Grant = Record<(typeof actions)[number], boolean>;
+type Grant = Record<(typeof actions)[number], boolean> & {
+  pan_until?: number | null;
+  preset_ids?: string[];
+};
 type Viewer = { name: string; grants: Record<string, Grant> };
 const off = {
   view: false,
@@ -33,10 +36,14 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
       .catch(() => fail("Unable to load accounts"));
   }
   useEffect(refresh, []);
-  function update(id: string, k: keyof Grant, checked: boolean) {
+  function update(id: string, k: (typeof actions)[number], checked: boolean) {
     if (!user) return;
     const grant = { ...off, ...user.grants[id], [k]: checked };
     if (!grant.view) grant.pan = grant.speak = false;
+    if (!grant.pan) {
+      grant.pan_until = null;
+      grant.preset_ids = [];
+    }
     if (!grant.history) grant.export = grant.delete = false;
     if (!grant.history && !grant.view) grant.listen = false;
     edit({ ...user, grants: { ...user.grants, [id]: grant } });
@@ -156,6 +163,7 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                             aria-label={c.name + " " + k}
                             checked={!!user.grants[c.id]?.[k]}
                             disabled={
+                              (k === "view" && !!c.removed) ||
                               (k === "pan" &&
                                 (!user.grants[c.id]?.view || !c.ptz)) ||
                               (k === "speak" && !user.grants[c.id]?.view) ||
@@ -174,6 +182,18 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                 </tbody>
               </table>
             </div>
+            {cams
+              .filter((c) => user.grants[c.id]?.pan && c.ptz)
+              .map((c) => (
+                <MovementLimits
+                  key={c.id}
+                  cam={c}
+                  grant={user.grants[c.id]}
+                  update={(g) =>
+                    edit({ ...user, grants: { ...user.grants, [c.id]: g } })
+                  }
+                />
+              ))}
             <small>
               Viewers can save their own layouts and take snapshots of permitted
               feeds. History grants playback. Export grants file downloads and
@@ -212,5 +232,113 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
         )}
       </section>
     </div>
+  );
+}
+
+function MovementLimits({
+  cam,
+  grant,
+  update,
+}: {
+  cam: Cam;
+  grant: Grant;
+  update: (grant: Grant) => void;
+}) {
+  const [presets, set] = useState<{ name: string; id: string }[]>(),
+    [error, warn] = useState(false);
+  const allowed = grant.preset_ids || [];
+  const expiry = grant.pan_until ? new Date(grant.pan_until * 1000) : null;
+  return (
+    <details
+      className="finder"
+      onToggle={async (e) => {
+        if (e.currentTarget.open && cam.capabilities?.presets && !presets) {
+          try {
+            const res = await api("positions/" + cam.id);
+            set(res.presets);
+            warn(false);
+          } catch {
+            warn(true);
+          }
+        }
+      }}
+    >
+      <summary>
+        Move · {cam.name} ·{" "}
+        {allowed.length ? allowed.length + " allowed presets" : "Free movement"}
+        {expiry ? " · until " + expiry.toLocaleString() : ""}
+      </summary>
+      <p>
+        Clear the expiry to allow movement at any time. Times use this browser’s
+        time zone.
+      </p>
+      <label>
+        Move until
+        <input
+          type="datetime-local"
+          max="9999-12-31T23:59"
+          value={
+            expiry
+              ? new Date(expiry.getTime() - expiry.getTimezoneOffset() * 60000)
+                  .toISOString()
+                  .slice(0, 16)
+              : ""
+          }
+          onChange={(e) =>
+            update({
+              ...grant,
+              pan_until: e.target.value
+                ? Math.floor(new Date(e.target.value).getTime() / 1000)
+                : null,
+            })
+          }
+        />
+      </label>
+      {error && (
+        <p role="alert">
+          Could not load camera positions. Existing limits still apply.
+        </p>
+      )}
+      {(!!presets?.length || allowed.length > 0) && (
+        <>
+          <p>
+            Select a position to restrict this viewer to named camera presets.
+            The device sets each location. Changes made on the device can move
+            the target.
+          </p>
+          <label className="row">
+            <input
+              type="radio"
+              name={"unlimited-" + cam.id}
+              checked={!allowed.length}
+              onChange={() => update({ ...grant, preset_ids: [] })}
+            />{" "}
+            Free movement
+          </label>
+          {presets?.map((p) => (
+            <label className="row" key={p.id}>
+              <input
+                type="checkbox"
+                checked={allowed.includes(p.id)}
+                disabled={allowed.length === 1 && allowed.includes(p.id)}
+                onChange={(e) =>
+                  update({
+                    ...grant,
+                    preset_ids: e.target.checked
+                      ? [...allowed, p.id]
+                      : allowed.filter((k) => k !== p.id),
+                  })
+                }
+              />
+              {p.name}
+            </label>
+          ))}
+          {presets &&
+            allowed.some((id) => !presets.some((p) => p.id === id)) && (
+              <small>One or more saved positions are unavailable.</small>
+            )}
+        </>
+      )}
+    </details>
   );
 }

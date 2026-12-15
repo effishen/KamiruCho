@@ -1,8 +1,14 @@
 mod access;
+mod account;
 mod archive;
+mod audit;
+mod cameras;
+mod discovery;
 mod exports;
 mod extensions;
 mod health;
+mod launcher;
+mod layout;
 mod media;
 mod onvif;
 mod package;
@@ -36,19 +42,15 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 fn err<T>(msg: &'static str) -> Result<T> {
     Err(msg.into())
 }
-fn log(action: &str, id: &str) {
-    println!(
-        "[{}] {action} {id}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    );
-}
-#[derive(Clone, Serialize, Deserialize)]
+use audit::record as log;
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Login {
     name: String,
     ip: Ipv4Addr,
+    #[serde(default = "onvif::default_port")]
+    port: u16,
+    #[serde(default)]
+    services: onvif::Services,
     user: String,
     secret: String,
 }
@@ -60,6 +62,10 @@ struct Camera {
     model: String,
     firmware: String,
     formats: Vec<String>,
+    #[serde(default)]
+    urls: Vec<String>,
+    #[serde(default)]
+    capabilities: onvif::Capabilities,
     token: String,
 }
 #[derive(Clone)]
@@ -75,6 +81,8 @@ use controls::Controls;
 struct App {
     started: Instant,
     state: PathBuf,
+    revision: tokio::sync::watch::Sender<u64>,
+    camera_ops: tokio::sync::Mutex<()>,
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
     streams: media::Streams,
@@ -84,6 +92,24 @@ struct App {
     hash: String,
     throttle: Mutex<Vec<Instant>>,
     web: PathBuf,
+}
+impl App {
+    fn notify(&self) {
+        self.revision.send_modify(|v| {
+            if *v != 0 {
+                *v = v.saturating_add(1)
+            }
+        })
+    }
+}
+async fn transition(State(a): State<Shared>, h: HeaderMap, Path(known): Path<u64>) -> Reply {
+    session(&a, &h)?;
+    let mut rx = a.revision.subscribe();
+    if *rx.borrow_and_update() == known && known > 0 {
+        let _ = tokio::time::timeout(Duration::from_secs(15), rx.changed()).await;
+    }
+    let revision = *rx.borrow();
+    Ok(Json(json!({"revision":revision,"shutdown":revision==0})))
 }
 type Shared = Arc<App>;
 type Reply = std::result::Result<Json<Value>, StatusCode>;
@@ -127,13 +153,9 @@ async fn signin(
     if !h.contains_key("x-kamiru") {
         return Err(DENIED);
     }
-    {
-        let mut times = a.throttle.lock().unwrap();
-        times.retain(|t| t.elapsed() < Duration::from_secs(60));
-        if times.len() >= 10 {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
-        }
-        times.push(Instant::now());
+    let ticket = account::attempt(&a)?;
+    if p.password.len() > 256 || p.username.len() > 64 {
+        return Err(DENIED);
     }
     let name = if p.username.trim().is_empty() {
         String::from("admin")
@@ -141,7 +163,10 @@ async fn signin(
         p.username.trim().to_ascii_lowercase()
     };
     let record = if name == "admin" {
-        Some((a.hash.clone(), access::Grants::new()))
+        Some((
+            account::admin_hash(&a, &a.db.lock().unwrap())?,
+            access::Grants::new(),
+        ))
     } else {
         a.db.lock().unwrap().login_record(&name).ok()
     };
@@ -166,6 +191,9 @@ async fn signin(
     // Serialize the final grant read and session insertion against revocation.
     let db = a.db.lock().unwrap();
     let grants = if name == "admin" {
+        if account::admin_hash(&a, &db)? != checked_hash {
+            return Err(DENIED);
+        }
         Default::default()
     } else {
         let (current, grants) = db.login_record(&name).map_err(|_| DENIED)?;
@@ -174,8 +202,14 @@ async fn signin(
         }
         grants
     };
+    account::accepted(&a, ticket);
     let key = random();
-    a.sessions.lock().unwrap().insert(
+    let mut sessions = a.sessions.lock().unwrap();
+    sessions.retain(|_, s| s.until > Instant::now() && s.alive.load(Ordering::Relaxed));
+    if sessions.len() >= 256 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    sessions.insert(
         key.clone(),
         Session {
             name: name.clone(),
@@ -205,7 +239,7 @@ async fn logout(State(a): State<Shared>, h: HeaderMap) -> Reply {
     Ok(Json(json!({})))
 }
 fn overview(c: &Camera) -> Value {
-    json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty()})
+    json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty(),"capabilities":c.capabilities})
 }
 async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let user = session(&a, &h)?;
@@ -219,23 +253,23 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
                 return None;
             }
             let mut item = overview(cam);
-            item["ptz"] = json!(grant.pan && !cam.token.is_empty());
+            item["ptz"] = json!(grant.moves() && !cam.token.is_empty());
+            item["presetOnly"] = json!(!grant.preset_ids.is_empty());
             item["listen"] = json!(grant.listen);
             Some(item)
         })
         .collect::<Vec<_>>();
-    let historical=cameras.iter().filter_map(|cam|{
+    let mut historical=cameras.iter().filter_map(|cam|{
         let g=user.permissions(&cam.id);
         g.history.then(||json!({"id":cam.id,"name":cam.login.name,"listen":g.listen,"export":g.export,"delete":g.delete}))
     }).collect::<Vec<_>>();
-    let mut layout = serde_json::from_str::<Layout>(&db.layout(&user.layout_key())).ok();
-    if let Some(ref mut layout) = layout {
-        for slot in &mut layout.slots {
-            if !user.permissions(slot).view {
-                slot.clear();
-            }
+    for (id, name) in db.removed().map_err(|_| ERROR)? {
+        let g = user.permissions(&id);
+        if g.history {
+            historical.push(json!({"id":id,"name":name,"removed":true,"listen":g.listen,"export":g.export,"delete":g.delete}));
         }
     }
+    let layout = layout::Layout::restore(&db.layout(&user.layout_key()), &user, &cameras);
     Ok(Json(
         json!({"admin":user.admin(),"username":user.name,"history":historical,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
     ))
@@ -255,12 +289,12 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
         log("camera.inspect.failed", "admin");
         StatusCode::BAD_GATEWAY
     })?;
-    let db = a.db.lock().unwrap();
-    let existing = db.cameras().map_err(|_| ERROR)?;
+    let _guard = a.camera_ops.lock().await;
+    let existing = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
     for other in &existing {
         if other.identity == c.identity {
             c.id = other.id.clone()
-        } else if other.login.ip == c.login.ip {
+        } else if other.login.ip == c.login.ip && other.login.port == c.login.port {
             return Err(StatusCode::CONFLICT);
         }
     }
@@ -268,79 +302,35 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
         return Err(StatusCode::CONFLICT);
     }
     if input.save {
-        db.save(&c).map_err(|_| ERROR)?;
-        a.previews.lock().unwrap().remove(&s.id);
+        let preview = a
+            .previews
+            .lock()
+            .unwrap()
+            .remove(&s.id)
+            .filter(|(t, entry)| {
+                t.elapsed() < Duration::from_secs(120)
+                    && a.streams.fresh(&entry.id)
+                    && c.identity == entry.identity
+                    && c.login == entry.login
+            })
+            .ok_or(StatusCode::CONFLICT)?;
+        a.streams.disconnect(&preview.1.id);
+        cameras::save(&a, &c).await?;
+        a.notify();
         log("camera.saved", &c.id);
     } else {
         c.id = random();
-        a.previews
+        if let Some((_, previous)) = a
+            .previews
             .lock()
             .unwrap()
-            .insert(s.id, (Instant::now(), c.clone()));
-        log("camera.inspect.ok", "admin")
+            .insert(s.id, (Instant::now(), c.clone()))
+        {
+            a.streams.disconnect(&previous.id)
+        }
+        log("camera.inspect.ok", "admin");
     }
     Ok(Json(overview(&c)))
-}
-#[derive(Serialize, Deserialize)]
-struct WindowRect {
-    // Ten-thousandths of the live workspace. Never store client pixels.
-    x: u16,
-    y: u16,
-    w: u16,
-    h: u16,
-    z: u8,
-}
-impl WindowRect {
-    fn valid(&self) -> bool {
-        self.w >= 500
-            && self.h >= 500
-            && self.x.saturating_add(self.w) <= 10_000
-            && self.y.saturating_add(self.h) <= 10_000
-            && self.z < 4
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Layout {
-    count: usize,
-    slots: Vec<String>,
-    #[serde(default)]
-    floating: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    windows: Option<[WindowRect; 4]>,
-}
-async fn layout(State(a): State<Shared>, h: HeaderMap, Json(l): Json<Layout>) -> Reply {
-    let user = session(&a, &h)?;
-    let db = a.db.lock().unwrap();
-    let cameras = db.cameras().map_err(|_| ERROR)?;
-    if !matches!(l.count, 1 | 2 | 4)
-        || l.slots.len() != 4
-        || (l.floating && l.windows.is_none())
-        || l.windows.as_ref().is_some_and(|windows| {
-            windows.iter().any(|w| !w.valid())
-                || windows
-                    .each_ref()
-                    .map(|r| 1u8 << r.z)
-                    .into_iter()
-                    .fold(0, |a, b| a | b)
-                    != 15
-        })
-        || l.slots.iter().any(|id| {
-            !id.is_empty() && (!user.permissions(id).view || !cameras.iter().any(|c| c.id == *id))
-        })
-    {
-        return Err(BAD);
-    }
-    db.save_layout(
-        &user.layout_key(),
-        &serde_json::to_string(&l).map_err(|_| BAD)?,
-    )
-    .map_err(|_| ERROR)?;
-    log(
-        "layout.saved",
-        if user.admin() { "admin" } else { "viewer" },
-    );
-    Ok(Json(json!({})))
 }
 fn lookup(a: &App, id: &str) -> std::result::Result<Camera, StatusCode> {
     a.db.lock()
@@ -373,6 +363,7 @@ async fn offer(
             .ok_or(StatusCode::NOT_FOUND)?,
         other => other?,
     };
+    log("camera.view", &format!("{} actor={}", c.id, s.actor()));
     let response = media::answer(
         &a.streams,
         &c,
@@ -433,6 +424,24 @@ fn admin(conf: &std::path::Path) -> Result<String> {
 #[tokio::main]
 async fn main() {
     std::panic::set_hook(Box::new(|_| log("internal.panic", "core")));
+    match std::env::args().nth(1).as_deref() {
+        Some("--check-state") => {
+            if launcher::check().is_err() {
+                log(
+                    "preflight.refused",
+                    "check credentials database and installed plugins",
+                );
+                std::process::exit(1)
+            }
+            return;
+        }
+        Some("--version") => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        None | Some("--inspect-plugins") => {}
+        _ => std::process::exit(2),
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--inspect-plugins")) {
         let Some(root) = std::env::args_os().nth(2) else {
             std::process::exit(2)
@@ -476,11 +485,14 @@ async fn run() -> Result<()> {
     let config = OpenSSLConfig::from_acceptor(Arc::new(tls.build()));
     let db = store::Store::open(&root, &conf)?;
     db.cameras()?;
+    audit::start(&root)?;
     let app = Arc::new(App {
         started: Instant::now(),
         recording: recording::Manager::load(&db, &root),
         state: root,
         previews: Default::default(),
+        revision: tokio::sync::watch::channel(1).0,
+        camera_ops: Default::default(),
         db: Mutex::new(db),
         streams: Default::default(),
         controls: Default::default(),
@@ -493,17 +505,27 @@ async fn run() -> Result<()> {
     let router=Router::new().route("/",get(move||async{Html(index)})).route("/assets/{name}",get(asset))
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
+        .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))
         .route("/api/recordings",post(recording::library))
         .route("/api/recordings/{id}",get(recording::file))
         .route("/api/export",post(exports::download))
         .route("/api/health",get(health::report))
+        .route("/api/updates",post(launcher::releases))
+        .route("/api/audit",get(audit::list))
         .route("/api/users",get(access::accounts).post(access::edit))
+        .route("/api/transition/{known}",get(transition))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
-        .route("/api/layout",post(layout))
+        .route("/api/discover",post(discovery::discover))
+        .route("/api/device/{id}",post(cameras::manage))
+        .route("/api/source/{id}/{profile}",get(cameras::source))
+        .route("/api/layout",post(layout::save))
+        .route("/api/views",get(layout::list).post(layout::edit))
         .route("/api/offer/{id}/{profile}",post(offer))
         .route("/api/controllers",get(controls::owners))
+        .route("/api/positions/{id}",get(controls::positions))
+        .route("/api/control",post(controls::group))
         .route("/api/move/{id}/{dir}",post(controls::motion))
         .layer(DefaultBodyLimit::max(65536))
         .layer(axum::middleware::from_fn(|req:axum::extract::Request,next:axum::middleware::Next|async move{
@@ -518,13 +540,17 @@ async fn run() -> Result<()> {
         })).with_state(app.clone());
     let handle = axum_server::Handle::new();
     let shutdown = handle.clone();
+    let stopping = app.clone();
     tokio::spawn(async move {
         let mut term =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
         tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}}
         log("shutdown.requested", "core");
+        stopping.revision.send_replace(0);
         shutdown.graceful_shutdown(Some(Duration::from_secs(4)));
+        stopping.controls.stop(None).await;
     });
+    launcher::status(&app)?;
     recording::boot(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));
     axum_server::bind_openssl(addr, config)
@@ -533,6 +559,8 @@ async fn run() -> Result<()> {
         .await?;
     app.controls.stop(None).await;
     app.recording.shutdown().await;
+    launcher::remove(&app.state);
     log("shutdown.complete", "core");
+    audit::finish();
     Ok(())
 }

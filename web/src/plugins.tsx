@@ -61,12 +61,14 @@ const official = "https://github.com/" + repo;
 const tabs: Page[] = ["Installed", "Discover", "Add", "Updates"];
 
 export function Plugins({
+  former,
   cams,
   close,
   library,
   onChange,
 }: {
   cams: Cam[];
+  former: Cam[];
   close: () => void;
   library: boolean;
   onChange: (streams: Record<string, string>) => void;
@@ -640,7 +642,10 @@ export function Plugins({
               </>
             )}
             {page === "Recordings" && installed && (
-              <LibraryView cams={cams} advanced={!!installed.library} />
+              <LibraryView
+                cams={[...cams, ...former]}
+                advanced={!!installed.library}
+              />
             )}
           </>
         )}
