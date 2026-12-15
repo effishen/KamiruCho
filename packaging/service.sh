@@ -185,7 +185,7 @@ service_install(){
     mkdir -p "$workspace/cache/service" "$KAMIRU_MODELS"
     [[ ! -L "$KAMIRU_MODELS" && "$(realpath -e "$KAMIRU_MODELS")" == "$KAMIRU_MODELS" ]] || return 1
     setfacl -m u:kamirucho:rx "$KAMIRU_MODELS"
-    for file in "$KAMIRU_MODELS"/*.onnx;do
+    for file in "$KAMIRU_MODELS"/yolox_nano.onnx;do
         if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
     done
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
@@ -211,6 +211,15 @@ service_install(){
     if running; then manual=yes; log "transferring ownership, viewers will disconnect";stop;fi
     trap 'service_rescue "$manual"' ERR
     setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_STATE"
+    local dbdir="$KAMIRU_STATE/extensions"
+    mkdir -p "$dbdir"
+    [[ ! -L "$dbdir" && "$(realpath -e "$dbdir")" == "$dbdir" ]] || return 1
+    if [[ -O "$dbdir" ]];then
+        setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$dbdir"
+    fi
+    for file in "$dbdir"/observations.sqlite{,-wal,-shm};do
+        if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
+    done
     for file in "$KAMIRU_STATE"/{core.sqlite,core.sqlite-wal,core.sqlite-shm,instance.lock};do
         if [[ -f "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
     done
