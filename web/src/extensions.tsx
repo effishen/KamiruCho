@@ -14,6 +14,7 @@ import {
 import { api, type Cam } from "./live";
 import "./extensions.css";
 import { Vision } from "./vision";
+import { Tapo } from "./tapo";
 import { Intelligence } from "./intelligence";
 import type { RulePlan } from "./rule";
 import { Automation } from "./automation";
@@ -510,6 +511,9 @@ export function Extension({
           onConsume={() => onDraft()}
           onUnread={onUnread}
         />
+      )}
+      {m.id === "effishen.tapo" && running && (
+        <Tapo key={item.revision} cams={assigned} />
       )}
       {m.id === "effishen.vision" && running && (
         <Vision key={item.revision} cams={assigned} />

@@ -102,3 +102,9 @@ Recording API 1 workers that accept an optional third capture argument declare t
 ## Recording codecs
 
 The signed Recording worker can add `stream.h265` to its ordered permissions after `stream.h264`, `stream.pcma`, `recordings.write` and `archive.write`. Core 0.1.0-dev.16 and later require this grant to send HEVC. A worker receives one camera per pipe. Each frame starts with a one-byte type, unsigned 64-bit presentation time in nanoseconds and unsigned 32-bit payload length. Integers use network byte order. Type 0 carries an Annex B H.264 NAL, type 1 carries PCMA RTP and type 3 carries an Annex B HEVC access unit. Core starts a new pipe on a source discontinuity. It never sends browser conversions to the writer.
+
+## Tapo device settings
+
+The official `effishen.tapo` driver uses `camera.status`, `tapo.read` and `tapo.control`. Core supplies the model, firmware and selected stream counters. Device read access requires an assigned camera, an authenticated administrator and a trusted local certificate. A write also requires enabled changes, explicit confirmation, an unchanged supported value and an idle head. Core validates the worker's proposal against a fixed set of allowed operations.
+
+Core connects directly to the registered camera on HTTPS port 443 with certificate pinning. The type 3 device protocol requires a SHA-256 challenge, a tagged encrypted request and TLS. Core offers hybrid key exchange where supported. A camera may negotiate conventional TLS and its own device protocol. The driver receives no session tokens or raw replies. Removing an assignment clears its saved trust.

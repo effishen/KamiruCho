@@ -111,7 +111,10 @@ impl Streams {
             .unwrap_or_default()
     }
     pub fn monitor(&self, c: &Camera) -> Monitor {
-        Monitor(self.subscribe(c, if c.formats.len() > 1 { 2 } else { 1 }).0)
+        self.monitor_profile(c, if c.formats.len() > 1 { 2 } else { 1 })
+    }
+    pub fn monitor_profile(&self, c: &Camera, profile: u8) -> Monitor {
+        Monitor(self.subscribe(c, profile).0)
     }
     pub fn record(&self, c: &Camera) -> Feed {
         self.feed(c, 1)

@@ -121,6 +121,12 @@ Run `./kamirucho.sh --prepare extensions` for the optional worker dependencies. 
 
 See [Extension API 1](EXTENSIONS.md) for worker development, package limits and source validation. [Web licences](THIRD_PARTY.md) list the bundled client libraries.
 
+### Optional Tapo driver
+
+Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Plugins**, assign cameras and enable it. Choose **Check streams** for the detected codec, PCMA audio and an approximate daily storage figure. The driver samples existing profiles without recording.
+
+Local device settings are optional. Review the certificate on a trusted network before connecting. Compatible devices can report the status light, infrared mode, tracking and privacy status. Changes require an additional setting and confirmation. Some camera accounts support standard streaming only. Use the camera's local **Camera Account**. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
+
 ## Video quality
 
 **Auto** selects the low profile for small tiles where available and the main profile for an enlarged view. Use **Quality** to override it. The listed resolution describes the camera source. Check **System health** for the codec detected on the stream.
@@ -182,7 +188,7 @@ No model server is required. An optional private server receives only explicit r
 
 ## License
 
-GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.
+GNU GPL version 3. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md). Dependencies retain their respective licenses.
 
 ## Local alerts
 

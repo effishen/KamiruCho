@@ -4,6 +4,7 @@ pub mod automation;
 mod bundle;
 mod github;
 pub mod intelligence;
+pub mod tapo;
 pub mod vision;
 mod worker;
 use crate::*;
@@ -120,6 +121,7 @@ pub struct Host {
     vision: vision::Engine,
     automation: automation::Engine,
     intelligence: intelligence::Engine,
+    tapo: tapo::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
     pub(crate) operations: tokio::sync::Mutex<()>,
@@ -145,6 +147,13 @@ fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
         let name = k?;
         let item = Installed::load(db, &name).and_then(|installed| {
             installed.check_cameras(&cams)?;
+            if installed.current.manifest.id == tapo::ID {
+                if let Some(host) = host {
+                    host.tapo.restore(db, &installed.selection.cameras)?;
+                } else {
+                    tapo::Engine::default().restore(db, &installed.selection.cameras)?;
+                }
+            }
             Ok(installed)
         });
         match (item, host) {
@@ -312,6 +321,9 @@ pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), Stat
                 rusqlite::TransactionBehavior::Immediate,
             )
             .map_err(|_| ERROR)?;
+            if name == tapo::ID {
+                tapo::prune(&db, &install.selection.cameras).map_err(|_| ERROR)?;
+            }
             if name == automation::ID {
                 automation::prune(&db, &install.selection.cameras, true).map_err(|_| ERROR)?;
             }
@@ -331,6 +343,9 @@ pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), Stat
             .lock()
             .unwrap()
             .insert(name.clone(), Slot::new(install, job));
+        if name == tapo::ID {
+            host.tapo.forget_camera(id);
+        }
         log("extension.revoke", &format!("{name} camera={id}"));
     }
     Ok(())
@@ -534,6 +549,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             if id == automation::ID {
                 automation::prune(&db, &[], keep).map_err(|_| ERROR)?;
             }
+            if id == tapo::ID {
+                tapo::prune(&db, &[]).map_err(|_| ERROR)?;
+            }
             if id == intelligence::ID {
                 intelligence::forget(&db).map_err(|_| ERROR)?;
             }
@@ -542,6 +560,11 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             tx.commit().map_err(|_| ERROR)?;
         }
         host.slots.lock().unwrap().remove(id);
+        if id == tapo::ID {
+            host.tapo
+                .restore(&a.db.lock().unwrap(), &[])
+                .map_err(|_| ERROR)?;
+        }
         if id == vision::ID {
             host.vision.clear(&a, keep).map_err(|_| ERROR)?;
         }
@@ -682,6 +705,12 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         let tx =
             rusqlite::Transaction::new_unchecked(&db.db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|_| ERROR)?;
+        if id == tapo::ID && revoke {
+            tapo::prune(&db, &item.selection.cameras).map_err(|_| ERROR)?;
+            host.tapo
+                .restore(&db, &item.selection.cameras)
+                .map_err(|_| ERROR)?;
+        }
         if id == automation::ID && revoke {
             automation::prune(&db, &item.selection.cameras, true).map_err(|_| ERROR)?;
         }

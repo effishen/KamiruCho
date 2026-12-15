@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.17 · Development preview
+
+- Add support for the optional Tapo family driver. Check profile codecs and estimate storage without saving video.
+- Verify local device certificates, confirm supported setting changes and check the result. Keep camera credentials in Core.
+- Respect reported tracking and privacy conflicts during manual movement. Standard camera controls remain independent of driver installation.
+
 ## 0.1.0-dev.16 · Development preview
 
 - Detect H.265 (HEVC) from the negotiated RTSP stream, even when the profile advertises H.264. Show the source codec in System health.

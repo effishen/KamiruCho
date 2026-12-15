@@ -83,6 +83,7 @@ fn field(schema: &Value, value: &Value) -> bool {
 fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
+        "tapo.read" | "tapo.control" => m.id == super::tapo::ID && m.package_type == "driver",
         "rules.run" | "events.notify" | "recordings.trigger" => m.id == super::automation::ID,
         "observations.read" => m.id == super::automation::ID || m.id == super::intelligence::ID,
         "rules.propose" | "model.prompt" | "frames.still" => m.id == super::intelligence::ID,
@@ -105,6 +106,7 @@ fn validate(m: &Manifest, official: bool) -> Result<()> {
         || m.id.ends_with('.')
         || m.id.contains("..")
         || m.id == "effishen.recording"
+        || (m.id == super::tapo::ID && m.package_type != "driver")
         || !src
             .split('/')
             .next()

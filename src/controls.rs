@@ -43,6 +43,16 @@ impl Controls {
                 .is_some_and(|stop| *stop >= at)
         })
     }
+    pub(crate) fn reserve_idle(&self, id: &str) -> Result<impl Send + use<>, StatusCode> {
+        let hold = self
+            .head(id)
+            .try_lock_owned()
+            .map_err(|_| StatusCode::CONFLICT)?;
+        if hold.is_some() {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(hold)
+    }
     pub async fn clear(&self, id: &str) {
         self.interrupt(id, "");
         let head = self.head(id);
@@ -94,6 +104,11 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
             Err(_) => {
                 out.insert(id.clone(), "Moving");
             }
+        }
+    }
+    for id in crate::host::tapo::observed(&a) {
+        if s.permissions(&id).view && crate::host::tapo::automatic(&a, &id) {
+            out.entry(id).or_insert("Camera");
         }
     }
     Ok(Json(json!(out)))
@@ -406,6 +421,10 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
                 tokio::spawn(watchdog(head.clone()));
             }
             return Ok(());
+        }
+        if crate::host::tapo::automatic(&a, &id) {
+            log("ptz.camera_automatic", &id);
+            return Err(StatusCode::CONFLICT);
         }
         let active = || {
             !a.controls.cancelled(&id, &s.id, issued)
