@@ -1,4 +1,5 @@
 mod access;
+mod extensions;
 mod health;
 mod media;
 mod onvif;
@@ -422,6 +423,16 @@ fn admin(conf: &std::path::Path) -> Result<String> {
 #[tokio::main]
 async fn main() {
     std::panic::set_hook(Box::new(|_| log("internal.panic", "core")));
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--inspect-plugins")) {
+        let Some(root) = std::env::args_os().nth(2) else {
+            std::process::exit(2)
+        };
+        if extensions::inventory(std::path::Path::new(&root)).is_err() {
+            log("plugins.failed", "check manifest fields and duplicate IDs");
+            std::process::exit(1);
+        }
+        return;
+    }
     if run().await.is_err() {
         log(
             "startup.failed",

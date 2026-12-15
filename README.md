@@ -101,3 +101,7 @@ Rebuild after changing source. Restart to load the new binary and web bundle. A 
 ## License
 
 GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.
+
+## Plugin source inspection
+
+Run `./kamirucho.sh plugins` to inspect source directories in `plugins/`. Core reads each `kamirucho.json` and reports the declared ID, version, API and platform compatibility, and requested permissions. Compatibility is a metadata check only. Source remains unverified and inactive. Installation and process supervision are pending.

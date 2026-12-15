@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-dev.6 · Unreleased
+
+- Inspect local plugin metadata and report compatibility without executing plugin code.
+
 ## 0.1.0-dev.5 · Unreleased
 
 - Keep manual and systemd installations in one workspace with shared state and protected keys.

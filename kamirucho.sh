@@ -166,6 +166,10 @@ case "$*" in
     --install-service) service_install;;
     --uninstall-service) service_remove;;
     --rollback) managed || { log "no managed release";exit 1; };service_privileges;activate rollback;;
+    plugins)
+        if managed;then bin="$appdir/current/kamirucho";fi
+        [[ -x "$bin" ]] || { log "build Core before inspecting plugins";exit 1; }
+        "$bin" --inspect-plugins "$workspace/plugins";;
     doctor)
         for component in rtspsrc rtph264depay h264parse rtph264pay appsink;do
             gst-inspect-1.0 "$component" >/dev/null || { log "missing GStreamer component $component";exit 1; }
@@ -176,5 +180,5 @@ case "$*" in
         if managed;then verify_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor|plugins|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac
