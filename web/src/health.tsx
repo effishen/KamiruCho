@@ -1,0 +1,157 @@
+import { useEffect, useState } from "react";
+import { X, Download, Activity } from "lucide-react";
+import { api, type Cam } from "./live";
+
+type Sample = {
+  camera: number;
+  profile: number;
+  viewers: number;
+  ageMs: number | null;
+  retries: number;
+  dropped: number;
+  packets: number;
+};
+type Metrics = {
+  mode: string;
+  version: string;
+  architecture: string;
+  uptime: number;
+  memoryKiB: number | null;
+  freeBytes: number | null;
+  sessions: number;
+  cameras: number;
+  sampledAt: number;
+  streams: Sample[];
+};
+function duration(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  return minutes
+    ? Math.floor(minutes / 60) + "h " + (minutes % 60) + "m"
+    : seconds + "s";
+}
+export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
+  const [data, set] = useState<Metrics>();
+  const [stale, failed] = useState(false);
+  useEffect(() => {
+    let closed = false,
+      timer = 0;
+    async function update() {
+      try {
+        const result = await api("health");
+        if (!closed) {
+          set(result);
+          failed(false);
+        }
+      } catch {
+        if (!closed) failed(true);
+      }
+      if (!closed) timer = window.setTimeout(update, 2000);
+    }
+    update();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, []);
+  function download() {
+    if (!data) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    );
+    a.download = "kamirucho-health-" + data.sampledAt + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  return (
+    <div className="shade">
+      <section className="card health" role="dialog" aria-label="System health">
+        <div className="spread">
+          <h2 className="row">
+            <Activity />
+            System health
+          </h2>
+          <button title="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        {stale ? (
+          <p role="alert">Refresh failed. Last known values shown.</p>
+        ) : (
+          !data && <p>Checking Core…</p>
+        )}
+        {data && (
+          <>
+            <p>
+              KamiruCho {data.version} · {data.mode} · {data.architecture}
+            </p>
+            <div className="numbers">
+              <div>
+                Uptime<b>{duration(data.uptime)}</b>
+              </div>
+              <div>
+                Signed-in users<b>{data.sessions}</b>
+              </div>
+              <div>
+                Core memory
+                <b>
+                  {data.memoryKiB
+                    ? Math.round(data.memoryKiB / 1024) + " MiB"
+                    : "—"}
+                </b>
+              </div>
+              <div>
+                Free space
+                <b>
+                  {data.freeBytes != null
+                    ? (data.freeBytes / 1073741824).toFixed(1) + " GiB"
+                    : "—"}
+                </b>
+              </div>
+            </div>
+            <h3>Stream activity</h3>
+            {cams.length === 0 && <p>No cameras registered</p>}
+            {cams.map((cam, i) => {
+              const streams = data.streams.filter(
+                (s) => s.camera === i && s.viewers > 0,
+              );
+              return (
+                <div className="stream" key={cam.id}>
+                  <b>{cam.name}</b>
+                  {!streams.length && <small>Idle</small>}
+                  {streams.map((s) => (
+                    <div key={s.profile}>
+                      <span
+                        className={
+                          s.ageMs !== null && s.ageMs < 2500 ? "ok" : "waiting"
+                        }
+                      >
+                        <i />
+                        {s.profile === 1 ? "Main" : "Low"} ·{" "}
+                        {s.ageMs === null
+                          ? "Waiting for video"
+                          : s.ageMs + " ms since last packet"}
+                      </span>
+                      <small>
+                        {s.viewers} subscriptions · {s.retries} retries ·{" "}
+                        {s.dropped} dropped packets
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+            <button className="primary" disabled={stale} onClick={download}>
+              <Download />
+              Download diagnostics
+            </button>
+            <p>
+              Includes system and stream counters. Camera names, addresses,
+              credentials and media stay out of the file.
+            </p>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

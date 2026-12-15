@@ -864,3 +864,76 @@ input {
 .accounts form .spread {
   margin-top: 10px;
 }
+.health {
+  width: min(94vw, 680px);
+}
+.health h2 svg {
+  color: #4dc5a5;
+}
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.numbers div {
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.numbers b {
+  font-size: 18px;
+  display: block;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.stream {
+  border-top: 1px solid var(--line);
+  padding: 11px 0;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  gap: 4px 12px;
+}
+.stream b {
+  overflow-wrap: anywhere;
+}
+.stream div {
+  grid-column: 2;
+}
+.stream small {
+  display: block;
+}
+.stream i {
+  margin-right: 6px;
+}
+.stream .ok i {
+  color: #3fd6a6;
+}
+.stream .waiting {
+  color: #eb9052;
+}
+.health .primary + p {
+  font-size: 12px;
+  margin-bottom: 0;
+}
+@media (max-width: 560px) {
+  .numbers {
+    grid-template-columns: 1fr 1fr;
+  }
+  header button {
+    width: 29px;
+    padding: 0;
+  }
+  strong {
+    font-size: 17px;
+    gap: 4px;
+  }
+  strong svg {
+    width: 24px;
+  }
+  .stream {
+    font-size: 13px;
+  }
+}

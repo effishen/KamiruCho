@@ -51,6 +51,10 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 
 Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen and Move for each camera. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layout.
 
+## System health
+
+Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs.
+
 ## Optional Ubuntu service
 
 Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. Keep this checkout and its sibling runtime directory for administration.

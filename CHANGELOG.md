@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-dev.4 · Unreleased
+
+- Add administrator health monitoring, per-profile counters and a sanitised JSON download.
+
 ## 0.1.0-dev.3 · Unreleased
 
 - Install or remove an optional systemd service through the launcher, prepare builds and check readiness.

@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -27,18 +27,59 @@ use webrtc::{
 type Packet = (bool, Arc<[u8]>);
 type Bus = broadcast::Sender<Packet>;
 #[derive(Default)]
-pub struct Streams(Mutex<HashMap<(String, u8), Weak<Bus>>>);
+struct StreamStats {
+    bus: Weak<Bus>,
+    last: Mutex<Option<Instant>>,
+    retries: AtomicU64,
+    dropped: AtomicU64,
+    packets: AtomicU64,
+}
+#[derive(Default)]
+pub struct Streams(Mutex<HashMap<(String, u8), Arc<StreamStats>>>);
 
 impl Streams {
-    fn subscribe(&self, c: &Camera, profile: u8) -> broadcast::Receiver<Packet> {
+    pub fn metrics(&self, cameras: &[Camera]) -> Vec<serde_json::Value> {
+        let map = self.0.lock().unwrap();
+        let mut streams = vec![];
+        for (index, camera) in cameras.iter().enumerate() {
+            for profile in 1..=2 {
+                if let Some(stats) = map.get(&(camera.id.clone(), profile)) {
+                    let subscribers = stats.bus.upgrade().map_or(0, |b| b.receiver_count());
+                    let age = stats
+                        .last
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|last| last.elapsed().as_millis());
+                    streams.push(serde_json::json!({"camera":index,"profile":profile,"viewers":subscribers,
+                        "ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
+                        "dropped":stats.dropped.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed)}));
+                }
+            }
+        }
+        streams
+    }
+    fn subscribe(
+        &self,
+        c: &Camera,
+        profile: u8,
+    ) -> (broadcast::Receiver<Packet>, Arc<StreamStats>) {
         let mut map = self.0.lock().unwrap();
         let key = (c.id.clone(), profile);
-        if let Some(bus) = map.get(&key).and_then(Weak::upgrade) {
-            return bus.subscribe();
+        map.retain(|_, s| s.bus.strong_count() > 0);
+        if let Some(stats) = map.get(&key)
+            && let Some(bus) = stats.bus.upgrade()
+        {
+            return (bus.subscribe(), stats.clone());
         }
         let (tx, rx) = broadcast::channel(512);
         let bus = Arc::new(tx);
-        map.insert(key, Arc::downgrade(&bus));
+        let stats = Arc::new(StreamStats {
+            bus: Arc::downgrade(&bus),
+            ..Default::default()
+        });
+        map.insert(key, stats.clone());
+        let capture = stats.clone();
         let c = c.clone();
         std::thread::spawn(move || {
             let id = format!("{} profile={profile}", c.id);
@@ -46,13 +87,14 @@ impl Streams {
             loop {
                 log("stream.open", &id);
                 let start = Instant::now();
-                let result = pump(&c, profile, &bus);
+                let result = pump(&c, profile, &bus, capture.clone());
                 if result.is_ok() || bus.receiver_count() == 0 {
                     break;
                 }
                 if start.elapsed() > Duration::from_secs(30) {
                     delay = 1
                 }
+                capture.retries.fetch_add(1, Ordering::Relaxed);
                 log("stream.retry", &format!("{id} wait_s={delay}"));
                 std::thread::sleep(Duration::from_secs(delay));
                 if bus.receiver_count() == 0 {
@@ -62,10 +104,10 @@ impl Streams {
             }
             log("stream.closed", &id);
         });
-        rx
+        (rx, stats)
     }
 }
-fn pump(c: &Camera, profile: u8, tx: &Bus) -> Result<()> {
+fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()> {
     let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp latency=150 tcp-timeout=5000000 drop-on-latency=true \
         src. ! application/x-rtp,media=video,encoding-name=H264 ! queue ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
         src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
@@ -109,6 +151,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus) -> Result<()> {
             .map_err(|_| "sink")?;
         let tx = tx.clone();
         let fresh = fresh.clone();
+        let stats = stats.clone();
         sink.set_callbacks(
             AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
@@ -119,6 +162,8 @@ fn pump(c: &Camera, profile: u8, tx: &Bus) -> Result<()> {
                         .map_readable()
                         .map_err(|_| gst::FlowError::Error)?;
                     if name == "video" {
+                        *stats.last.lock().unwrap() = Some(Instant::now());
+                        stats.packets.fetch_add(1, Ordering::Relaxed);
                         fresh.store(true, Ordering::Relaxed)
                     }
                     let _ = tx.send((name == "video", Arc::from(data.as_slice())));
@@ -223,7 +268,7 @@ pub async fn answer(
             return Err(e);
         }
     };
-    let mut rx = streams.subscribe(c, profile);
+    let (mut rx, stats) = streams.subscribe(c, profile);
     let id = c.id.clone();
     tokio::spawn(async move {
         let started = Instant::now();
@@ -251,6 +296,7 @@ pub async fn answer(
                 }
                 Ok(Err(broadcast::error::RecvError::Closed)) => break,
                 Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                    stats.dropped.fetch_add(n, Ordering::Relaxed);
                     log("viewer.dropped", &format!("{id} packets={n}"))
                 }
                 _ => {}

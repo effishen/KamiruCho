@@ -1,4 +1,5 @@
 mod access;
+mod health;
 mod media;
 mod onvif;
 mod store;
@@ -66,6 +67,8 @@ struct Session {
 mod controls;
 use controls::Controls;
 struct App {
+    started: Instant,
+    state: PathBuf,
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
     streams: media::Streams,
@@ -449,6 +452,8 @@ async fn run() -> Result<()> {
     let db = store::Store::open(&root, &conf)?;
     db.cameras()?;
     let app = Arc::new(App {
+        started: Instant::now(),
+        state: root,
         previews: Default::default(),
         db: Mutex::new(db),
         streams: Default::default(),
@@ -463,6 +468,7 @@ async fn run() -> Result<()> {
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
         .route("/api/logout",post(logout))
+        .route("/api/health",get(health::report))
         .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
         .route("/api/layout",post(layout))

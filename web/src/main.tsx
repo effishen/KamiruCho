@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
+  Activity,
   UsersRound,
   LayoutGrid,
   PanelsTopLeft,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { Tile, api, type Cam } from "./live";
 import "./style.css";
+import { Health } from "./health";
 
 import { useWindows, type Layout } from "./windows";
 import { Users } from "./users";
@@ -295,6 +297,10 @@ function Dashboard({ site }: { site: Site }) {
         <div className="row">
           {site.admin && (
             <>
+              <button title="System health" onClick={() => open("health")}>
+                <Activity />
+                <span>Health</span>
+              </button>
               <button title="Users" onClick={() => open("users")}>
                 <UsersRound />
                 <span>Users</span>
@@ -455,6 +461,9 @@ function Dashboard({ site }: { site: Site }) {
           <Check />
           {notice}
         </div>
+      )}
+      {site.admin && dialog === "health" && (
+        <Health cams={cams} close={() => open("")} />
       )}
       {dialog === "users" && <Users cams={cams} close={() => open("")} />}
       {site.admin && (dialog === "add" || dialog === "manage") && (
