@@ -107,7 +107,7 @@ export function ExportEditor({
     let url = "";
     link("");
     fetch("/api/recordings/" + clips[index].id, {
-      headers: { "X-Kamiru": "1" },
+      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
       signal: controller.signal,
     })
       .then((r) => {

@@ -39,6 +39,7 @@ import {
 
 type Bundle = {
   library?: boolean;
+  hevc?: boolean;
   version: string;
   digest: string;
   id: string;
@@ -260,6 +261,15 @@ export function Plugins({
           Needs local storage and access to assigned streams. Archive access
           requires a separate grant.
         </p>
+        <p>
+          Video access · {pack.hevc ? "H.264 and H.265 (HEVC)" : "H.264 only"}.
+          Audio is optional.
+        </p>
+        {pack.hevc && info?.installed && !info.installed.hevc && (
+          <p className="notice">
+            This update adds H.265 video access on assigned cameras.
+          </p>
+        )}
         <button
           className="primary"
           disabled={busy || current || info?.policy.enabled}

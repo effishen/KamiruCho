@@ -128,7 +128,7 @@ export function Scene({
     const signal = new AbortController();
     let url = "";
     fetch("/api/recordings/" + id, {
-      headers: { "X-Kamiru": "1" },
+      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
       signal: signal.signal,
     })
       .then(async (r) => {

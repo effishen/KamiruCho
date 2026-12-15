@@ -365,7 +365,7 @@ function Clips({
     const n = ++seq.current;
     fail("");
     fetch("/api/recordings/" + pick, {
-      headers: { "X-Kamiru": "1" },
+      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
       signal: controller.signal,
     })
       .then(async (r) => {

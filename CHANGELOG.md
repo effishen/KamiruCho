@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.16 · Development preview
+
+- Detect H.265 (HEVC) from the negotiated RTSP stream, even when the profile advertises H.264. Show the source codec in System health.
+- Share a local HD conversion with browser viewers of HEVC. Keep original-resolution video available for Recording and support HEVC in the shared image decoder.
+- Review H.265 access before installing Recording 0.1.0-dev.6. Convert HEVC clips for browser playback locally and retain the original for export.
+
 ## 0.1.0-dev.15 · Development preview
 
 - Manage cameras and recall permitted local presets from a menu on the picture. Use a right click, long press or Shift+F10.

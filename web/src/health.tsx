@@ -7,6 +7,8 @@ type Sample = {
   camera: number;
   profile: number;
   viewers: number;
+  browserViewers: number;
+  codec: number;
   ageMs: number | null;
   retries: number;
   dropped: number;
@@ -163,10 +165,20 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                           : s.ageMs + " ms since last packet"}
                       </span>
                       <small>
+                        {s.codec === 265
+                          ? s.browserViewers
+                            ? "HEVC · H.264 preview · "
+                            : "HEVC · "
+                          : s.codec === 264
+                            ? "H.264 · "
+                            : ""}
                         {s.viewers} subscriptions · {s.retries} retries ·{" "}
-                        {s.dropped} dropped packets · {s.bitrateKbps} kbps
-                        {s.avDeltaMs != null &&
-                          " · A/V offset " + s.avDeltaMs + " ms"}
+                        {s.dropped} preview drops · {s.bitrateKbps} kbps
+                        {s.avDeltaMs != null
+                          ? " · A/V offset " + s.avDeltaMs + " ms"
+                          : s.packets > 0
+                            ? " · No PCMA audio detected"
+                            : ""}
                         {s.sourceClockSeconds != null &&
                           " · Camera clock at check " +
                             s.sourceClockSeconds +

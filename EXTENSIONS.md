@@ -98,3 +98,7 @@ Release the package as `<repository-name>.kcp` under a tag of `v` followed by it
 ## Recording orientation
 
 Recording API 1 workers that accept an optional third capture argument declare the ordered enum `normal`, `rotate180`, `mirror`, `vertical` under `configuration.orientation.enum`. Core omits the argument for normal video. Each writer uses one orientation for its lifetime. A change finalises only that camera's writer. Core refuses incompatible assignments or rollbacks. Decoded frame consumers receive pixels in the selected orientation.
+
+## Recording codecs
+
+The signed Recording worker can add `stream.h265` to its ordered permissions after `stream.h264`, `stream.pcma`, `recordings.write` and `archive.write`. Core 0.1.0-dev.16 and later require this grant to send HEVC. A worker receives one camera per pipe. Each frame starts with a one-byte type, unsigned 64-bit presentation time in nanoseconds and unsigned 32-bit payload length. Integers use network byte order. Type 0 carries an Annex B H.264 NAL, type 1 carries PCMA RTP and type 3 carries an Annex B HEVC access unit. Core starts a new pipe on a source discontinuity. It never sends browser conversions to the writer.

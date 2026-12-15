@@ -126,8 +126,36 @@ async fn transform(mut c: Command, input: Vec<Vec<u8>>, limit: usize) -> Http<Ve
     Ok(bytes)
 }
 
+// The recorder writes the movie metadata ahead of the first fragment.
+// Search that box only. Never guess the codec from arbitrary picture data.
+fn hevc(mut bytes: &[u8]) -> bool {
+    while let Some(header) = bytes.get(..8) {
+        let length = u32::from_be_bytes(header[0..4].try_into().unwrap()) as usize;
+        if length < 8 || length > bytes.len() {
+            break;
+        }
+        if &header[4..8] == b"moov" {
+            return bytes[8..length].windows(4).any(|tag| tag == b"hvcC");
+        }
+        bytes = &bytes[length..];
+    }
+    false
+}
+
+pub async fn playback(bytes: Vec<u8>, mute: bool, compatible: bool) -> Http<Vec<u8>> {
+    let transcode = compatible && hevc(&bytes);
+    render(bytes, mute, None, transcode).await
+}
 pub async fn filter(bytes: Vec<u8>, mute: bool, region: Option<Region>) -> Http<Vec<u8>> {
-    if !mute && region.is_none() {
+    render(bytes, mute, region, false).await
+}
+async fn render(
+    bytes: Vec<u8>,
+    mute: bool,
+    region: Option<Region>,
+    transcode: bool,
+) -> Http<Vec<u8>> {
+    if !mute && region.is_none() && !transcode {
         return Ok(bytes);
     }
     let _permit = FILTERS
@@ -142,6 +170,8 @@ pub async fn filter(bytes: Vec<u8>, mute: bool, region: Option<Region>) -> Http<
         "-xerror",
         "-protocol_whitelist",
         "pipe",
+        "-filter_threads",
+        "1",
         "-threads",
         "2",
         "-f",
@@ -162,7 +192,10 @@ pub async fn filter(bytes: Vec<u8>, mute: bool, region: Option<Region>) -> Http<
             return Err(BAD);
         }
         cmd.args(["-vf",&format!("drawbox=x=iw*{}/1000:y=ih*{}/1000:w=ceil(iw*{}/1000):h=ceil(ih*{}/1000):color=black:t=fill",r.x,r.y,r.w,r.h),
-            "-c:v","libx264","-preset","veryfast","-crf","20","-threads","2"]);
+            "-c:v","libx264","-preset","veryfast","-tune","zerolatency","-crf","20","-threads","2"]);
+    } else if transcode {
+        cmd.args(["-vf","scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p",
+            "-c:v","libx264","-preset","ultrafast","-crf","21","-g","30","-threads","2"]);
     } else {
         cmd.args(["-c:v", "copy"]);
     }
@@ -344,6 +377,8 @@ pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8
         "-xerror",
         "-protocol_whitelist",
         "pipe",
+        "-filter_threads",
+        "1",
         "-threads",
         "1",
         "-i",

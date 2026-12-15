@@ -460,6 +460,12 @@ async fn supervise(
     while !*stop.borrow() {
         a.recording.report(&c.id, "Connecting");
         let result = capture(&a, &pkg, &c, audio, &mut stop).await;
+        if matches!(result, Ok(false)) {
+            a.recording.report(&c.id, "Update Recording for HEVC");
+            a.recording.state.lock().unwrap().fault =
+                "This camera sends HEVC. Update Recording to 0.1.0-dev.6 or later.".into();
+            break;
+        }
         if result.is_err() {
             log("recording.interrupted", &c.id);
         }
@@ -481,7 +487,7 @@ async fn capture(
     c: &Camera,
     audio: bool,
     stop: &mut watch::Receiver<bool>,
-) -> Result<()> {
+) -> Result<bool> {
     let mut child = pkg
         .launch(
             &a.recording.media,
@@ -496,6 +502,7 @@ async fn capture(
     let mut pts_video = 0;
     let mut healthy = true;
     let mut writing = false;
+    let mut supported = true;
     loop {
         tokio::select! {
             biased;
@@ -505,6 +512,7 @@ async fn capture(
                 let data:Value=serde_json::from_str(&line)?;
                 match data["event"].as_str(){
                     Some("writing")=>{writing=true;a.recording.report(&c.id,"Recording");},
+                    Some("audio_unavailable")=>log("recording.video_only",&c.id),
                     Some("committed")=>log("recording.saved",&c.id),
                     Some("recovered")=>log("recording.recovered",&c.id),
                     Some("incomplete")=>log("recording.incomplete",&c.id),
@@ -517,11 +525,12 @@ async fn capture(
                 let Ok(Ok((kind,pts,buf)))=frame else{log("recording.source_gap",&c.id);healthy=false;break};
                 // Close before a new source session so a gap remains a gap.
                 if kind==2 {log("recording.source_restart",&c.id);break;}
+                if kind==3 && !pkg.hevc {supported=false;break;}
                 // Codec headers often carry no PTS. They belong to the current GOP.
                 let pts=if pts==u64::MAX{pts_video}else{pts};
-                if last.elapsed()>Duration::from_secs(7) || (kind==0 && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}
+                if last.elapsed()>Duration::from_secs(7) || (matches!(kind,0|3) && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}
                 if kind==1 && !audio{continue;}
-                if kind==0{last=Instant::now();pts_video=pts;}
+                if matches!(kind,0|3){last=Instant::now();pts_video=pts;}
                 let data=buf.map_readable()?;
                 let mut header=[0u8;13];header[0]=kind;
                 header[1..9].copy_from_slice(&pts.to_be_bytes());
@@ -537,6 +546,9 @@ async fn capture(
     drop(input);
     a.recording.report(&c.id, "Finalising");
     let status = timeout(Duration::from_secs(9), child.wait()).await??;
+    if !supported {
+        return Ok(false);
+    }
     if !status.success() || !healthy {
         return err("capture");
     }
@@ -544,7 +556,7 @@ async fn capture(
         log("recording.no_frames", &c.id);
     }
     log("recording.closed", &c.id);
-    Ok(())
+    Ok(true)
 }
 
 fn snapshot(m: &Manager) -> Json<Value> {
@@ -893,11 +905,10 @@ pub async fn file(
 ) -> std::result::Result<Response, StatusCode> {
     let s = session(&a, &h)?;
     let (_, bytes, grant) = read(&a, &s, &id, false).await?;
-    let data = if grant.listen {
-        bytes
-    } else {
-        exports::filter(bytes, true, None).await?
-    };
+    let compatible = h
+        .get("x-kamiru-playback")
+        .is_some_and(|v| v == "compatible");
+    let data = exports::playback(bytes, !grant.listen, compatible).await?;
     if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
         return Err(DENIED);
     }

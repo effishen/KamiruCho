@@ -93,7 +93,7 @@ function Tile({
     async function load() {
       for (let n = 0; n < 4; n++) {
         const r = await fetch("/api/recordings/" + id, {
-          headers: { "X-Kamiru": "1" },
+          headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
           signal: cancel.signal,
         });
         if (r.status === 401) location.reload();

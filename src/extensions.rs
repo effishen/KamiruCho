@@ -122,11 +122,21 @@ pub fn inventory(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn recording(data: &str) -> Result<(String, bool)> {
+pub fn recording(data: &str) -> Result<(String, bool, bool)> {
     let m: Manifest = serde_json::from_str(data)?;
+    let mut expected = vec![
+        "stream.h264",
+        "stream.pcma",
+        "recordings.write",
+        "archive.write",
+    ];
+    let hevc = m.capabilities.last().is_some_and(|v| v == "stream.h265");
+    if hevc {
+        expected.push("stream.h265");
+    }
     if m.id != "effishen.recording"
         || m.publisher != "effishen"
-        || !matches!(m.package_type.as_str(), "plugin" | "driver")
+        || m.package_type != "plugin"
         || m.api_min == 0
         || !(m.api_min..=m.api_max).contains(&API)
         || !m
@@ -134,18 +144,12 @@ pub fn recording(data: &str) -> Result<(String, bool)> {
             .contains(&format!("linux-{}", std::env::consts::ARCH))
         || m.entry_point != "worker.py"
         || !token(&m.version)
-        || m.capabilities
-            != [
-                "stream.h264",
-                "stream.pcma",
-                "recordings.write",
-                "archive.write",
-            ]
+        || m.capabilities != expected
         || m.update_source != "https://github.com/effishen/KamiruCho-Plugin-Recording"
     {
         return err("unsupported extension");
     }
     let orientation = m.configuration["orientation"]["enum"]
         == serde_json::json!(["normal", "rotate180", "mirror", "vertical"]);
-    Ok((m.version, orientation))
+    Ok((m.version, orientation, hevc))
 }

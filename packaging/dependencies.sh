@@ -1,13 +1,13 @@
 # Host packages only. Builds, browser files, application data and caches stay in the workspace.
 prerequisites(){
     local profile=$1 mode=${2:-check} name
-    local -a missing=() packages=(ca-certificates curl python3 openssl gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad)
+    local -a missing=() packages=(ca-certificates curl python3 openssl gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-plugins-ugly)
     case "$profile" in
         build) packages+=(acl git gcc libc6-dev pkg-config libssl-dev cargo rustc nodejs node-corepack libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev);;
-        motion|vision) packages+=(bubblewrap libseccomp2 python3-pil python3-numpy gstreamer1.0-libav ffmpeg)
+        motion|vision) packages+=(bubblewrap libseccomp2 python3-pil python3-numpy ffmpeg)
             if [[ "$profile" == vision ]];then packages+=(python3-onnxruntime); fi;;
         extensions) packages+=(bubblewrap libseccomp2);;
-        recording) packages+=(bubblewrap ffmpeg python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-libav);;
+        recording) packages+=(bubblewrap ffmpeg python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0);;
         runtime) ;;
         *) return 2;;
     esac

@@ -24,8 +24,11 @@ use webrtc::{
     track::track_local::{TrackLocalWriter, track_local_static_rtp::TrackLocalStaticRTP},
 };
 
+mod hevc;
+
 type Packet = (bool, Arc<[u8]>);
 type Bus = broadcast::Sender<Packet>;
+/// H.264 NAL (0), PCMA RTP (1), source discontinuity (2), HEVC access unit (3).
 pub type Frame = (u8, u64, gst::Buffer);
 pub struct Monitor(broadcast::Receiver<Packet>);
 impl Monitor {
@@ -41,6 +44,9 @@ struct StreamStats {
     recorder: broadcast::Sender<Frame>,
     bus: Weak<Bus>,
     last: Mutex<Option<Instant>>,
+    generation: AtomicU64,
+    viewers: AtomicU64,
+    codec: AtomicU64,
     retries: AtomicU64,
     dropped: AtomicU64,
     packets: AtomicU64,
@@ -52,6 +58,23 @@ struct StreamStats {
     rtp: [Mutex<crate::rtp::Clock>; 2],
     video_pts: AtomicU64,
     audio_pts: AtomicU64,
+}
+impl StreamStats {
+    fn send(&self, tx: &Bus, video: bool, epoch: u64, data: &[u8]) {
+        let packet = self.rtp[usize::from(!video)].lock().unwrap().packet(
+            data,
+            epoch,
+            if video { 90000 } else { 8000 },
+            Instant::now(),
+        );
+        let _ = tx.send((video, packet));
+    }
+}
+struct Viewer(Arc<StreamStats>);
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.0.viewers.fetch_sub(1, Ordering::Release);
+    }
 }
 #[derive(Default)]
 pub struct Streams(Mutex<HashMap<(String, u8), Arc<StreamStats>>>);
@@ -114,7 +137,7 @@ impl Streams {
                         .as_ref()
                         .map(|last| last.elapsed().as_millis());
                     streams.push(serde_json::json!({"camera":index,"profile":profile,"viewers":subscribers,
-                        "ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
+                        "codec":stats.codec.load(Ordering::Relaxed),"browserViewers":stats.viewers.load(Ordering::Relaxed),"ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
                         "dropped":stats.dropped.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed),
                         "bitrateKbps":stats.bytes.load(Ordering::Relaxed)*8/(stats.opened.elapsed().as_millis() as u64).max(1),
                         "avDeltaMs":(stats.audio_pts.load(Ordering::Relaxed)>0).then(||stats.drift_ms.load(Ordering::Relaxed)),
@@ -143,6 +166,9 @@ impl Streams {
             bus: Arc::downgrade(&bus),
             recorder: broadcast::channel(256).0,
             last: Default::default(),
+            generation: Default::default(),
+            viewers: Default::default(),
+            codec: Default::default(),
             retries: Default::default(),
             dropped: Default::default(),
             packets: Default::default(),
@@ -216,6 +242,7 @@ impl Streams {
 fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()> {
     let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp latency=150 tcp-timeout=5000000 drop-on-latency=true \
         src. ! application/x-rtp,media=video,encoding-name=H264 ! queue ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
+        src. ! application/x-rtp,media=video,encoding-name=H265 ! queue ! rtph265depay ! h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! appsink name=hevc sync=false async=false \
         src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
     // Some cameras mark a standalone SEI after an already complete IDR. Browsers
     // can treat this as a second picture and then reject dependent frames.
@@ -269,8 +296,11 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
     src.set_property("user-id", &c.login.user);
     src.set_property("user-pw", &c.login.secret);
     let fresh = Arc::new(AtomicBool::new(false));
-    let epoch = stats.retries.load(Ordering::Relaxed);
-    for name in ["video", "audio"] {
+    let epoch = stats.generation.fetch_add(1, Ordering::Relaxed);
+    let mut preview = hevc::Preview::default();
+    for name in ["video", "audio", "hevc"] {
+        let seen = preview.seen.clone();
+        let input = preview.input.clone();
         let sink = pipeline
             .by_name(name)
             .ok_or("sink")?
@@ -283,12 +313,12 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
             AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
                     let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                    if name == "audio"
+                    if name != "video"
                         && stats.recorder.receiver_count() > 0
                         && let Some(buf) = sample.buffer()
                     {
                         let _ = stats.recorder.send((
-                            1,
+                            if name == "audio" { 1 } else { 3 },
                             buf.pts().map_or(u64::MAX, |t| t.nseconds()),
                             buf.to_owned(),
                         ));
@@ -300,7 +330,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
                         .map_err(|_| gst::FlowError::Error)?;
                     stats.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
                     if let Some(pts) = sample.buffer().and_then(|b| b.pts()).map(|v| v.mseconds()) {
-                        if name == "video" {
+                        if name != "audio" {
                             stats.video_pts.store(pts, Ordering::Relaxed);
                         } else {
                             stats.audio_pts.store(pts, Ordering::Relaxed);
@@ -311,20 +341,24 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
                             stats.drift_ms.store(v as i64 - a as i64, Ordering::Relaxed);
                         }
                     }
-                    if name == "video" {
+                    if name != "audio" {
+                        stats
+                            .codec
+                            .store(if name == "hevc" { 265 } else { 264 }, Ordering::Relaxed);
                         *stats.fault.lock().unwrap() = "";
                         *stats.last.lock().unwrap() = Some(Instant::now());
                         stats.packets.fetch_add(1, Ordering::Relaxed);
                         fresh.store(true, Ordering::Relaxed)
                     }
-                    let video = name == "video";
-                    let packet = stats.rtp[usize::from(!video)].lock().unwrap().packet(
-                        data.as_slice(),
-                        epoch,
-                        if video { 90000 } else { 8000 },
-                        Instant::now(),
-                    );
-                    let _ = tx.send((video, packet));
+                    if name == "hevc" {
+                        seen.store(true, Ordering::Release);
+                        input
+                            .lock()
+                            .unwrap()
+                            .offer(sample.buffer().ok_or(gst::FlowError::Error)?, &stats);
+                    } else {
+                        stats.send(&tx, name == "video", epoch, data.as_slice());
+                    }
                     Ok(gst::FlowSuccess::Ok)
                 })
                 .build(),
@@ -343,6 +377,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
             {
                 break;
             }
+            preview.tick(&c.id, &stats, tx);
             if fresh.swap(false, Ordering::Relaxed) {
                 last = Instant::now()
             }
@@ -431,6 +466,8 @@ pub async fn answer(
     let id = c.id.clone();
     tokio::spawn(async move {
         let started = Instant::now();
+        stats.viewers.fetch_add(1, Ordering::Release);
+        let _watch = Viewer(stats.clone());
         log("viewer.open", &id);
         while Instant::now() < expires
             && alive.load(Ordering::Relaxed)

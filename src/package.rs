@@ -29,6 +29,7 @@ pub struct Package {
     pub digest: String,
     pub library: bool,
     pub orientation: bool,
+    pub hevc: bool,
     sources: Vec<u8>,
 }
 
@@ -73,7 +74,7 @@ impl Package {
         {
             return err("files");
         }
-        let (version, orientation) = crate::extensions::recording(&files["kamirucho.json"])?;
+        let (version, orientation, hevc) = crate::extensions::recording(&files["kamirucho.json"])?;
         let digest = openssl::sha::sha256(&data)
             .iter()
             .map(|v| format!("{v:02x}"))
@@ -87,10 +88,11 @@ impl Package {
             sources,
             library,
             orientation,
+            hevc,
         })
     }
     pub fn info(&self) -> Value {
-        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library,"orientation":self.orientation})
+        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library,"orientation":self.orientation,"hevc":self.hevc})
     }
     pub async fn launch(
         &self,

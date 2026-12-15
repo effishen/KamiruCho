@@ -248,7 +248,10 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
             .descendants()
             .find(|v| v.has_tag_name("VideoEncoderConfiguration"))
             .unwrap_or(node);
-        if field(config, "Encoding") != "H264" {
+        if !matches!(
+            field(config, "Encoding").to_ascii_uppercase().as_str(),
+            "H264" | "H265" | "HEVC"
+        ) {
             continue;
         }
         let width = field(config, "Width").parse::<u16>()?;
@@ -271,7 +274,7 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         ));
     }
     if choices.is_empty() {
-        return err("no h264");
+        return err("no compatible video profile");
     }
     choices.sort_by_key(|v| std::cmp::Reverse(v.0));
     if choices.len() > 2 {

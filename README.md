@@ -1,6 +1,6 @@
 # KamiruCho
 
-KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
+KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 and H.265 (HEVC) streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
 
 **Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous, scheduled and event recording are available through an optional signed plugin.
 
@@ -12,7 +12,8 @@ On Ubuntu, run `./kamirucho.sh doctor --fix` to check build dependencies and off
 
 ```sh
 sudo apt install acl libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+  gstreamer1.0-libav gstreamer1.0-plugins-ugly
 ./kamirucho.sh build
 ./kamirucho.sh start
 ```
@@ -45,7 +46,7 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 - Install Recording 0.1.0-dev.5 or later for oriented capture. Changing orientation closes just that camera's current segment. There can be a short gap until the next usable video key frame. Use a player that supports MP4 display matrices.
 - Under **Image settings**, read the camera's supported controls. Applying an adjustment here changes the physical camera. Check the confirmation before leaving.
 
-**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 RTSP profile addresses. Use **Kamirus → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
+**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Kamirus → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
 
 Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
 
@@ -120,7 +121,15 @@ Run `./kamirucho.sh --prepare extensions` for the optional worker dependencies. 
 
 See [Extension API 1](EXTENSIONS.md) for worker development, package limits and source validation. [Web licences](THIRD_PARTY.md) list the bundled client libraries.
 
+## Video quality
+
+**Auto** selects the low profile for small tiles where available and the main profile for an enlarged view. Use **Quality** to override it. The listed resolution describes the camera source. Check **System health** for the codec detected on the stream.
+
+Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversion per active browser profile at up to 1080p and 20 fps. Conversion uses CPU. Choose the low profile if several large streams strain the host. No browser conversion runs for recording alone.
+
 ## Recording and playback
+
+Use Recording 0.1.0-dev.6 or later for HEVC. Update Core first. New recordings and archive copies keep the source video resolution. During playback the browser requests a local H.264 copy of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 

@@ -104,7 +104,12 @@ impl Drop for Pipeline {
     }
 }
 impl Pipeline {
-    fn start(source: Arc<Source>) -> Result<Self> {
+    fn start(source: Arc<Source>, kind: u8) -> Result<Self> {
+        let (codec, alignment) = match kind {
+            0 => ("h264", "nal"),
+            3 => ("h265", "au"),
+            _ => return err("not video"),
+        };
         let transform = match source.orientation {
             Orientation::Normal => "",
             Orientation::Rotate180 => "! videoflip video-direction=180",
@@ -113,8 +118,8 @@ impl Pipeline {
         };
         let pipeline=gst::parse::launch(&format!(
             "appsrc name=input is-live=true format=time block=false max-buffers=96 max-bytes=4194304 leaky-type=downstream \
-             ! video/x-h264,stream-format=byte-stream,alignment=nal ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=au \
-             ! avdec_h264 max-threads=1 output-corrupt=false ! videorate drop-only=true max-rate=6 \
+             ! {codec}parse ! video/x-{codec},stream-format=byte-stream,alignment=au \
+             ! avdec_{codec} max-threads=1 output-corrupt=false ! videorate drop-only=true max-rate=6 \
              ! videoscale add-borders=false ! videoconvert ! video/x-raw,format=I420,width=640,height=360,pixel-aspect-ratio=1/1 \
              {transform} ! jpegenc quality=84 ! appsink name=frames sync=false async=false max-buffers=1 drop=true")
         )?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
@@ -124,9 +129,9 @@ impl Pipeline {
             .downcast::<AppSrc>()
             .map_err(|_| "source")?;
         input.set_caps(Some(
-            &gst::Caps::builder("video/x-h264")
+            &gst::Caps::builder(format!("video/x-{codec}"))
                 .field("stream-format", "byte-stream")
-                .field("alignment", "nal")
+                .field("alignment", alignment)
                 .build(),
         ));
         let sink = pipeline
@@ -184,7 +189,8 @@ async fn decode(mut feed: media::Feed, source: Arc<Source>, label: String) {
     let mut retry = 1;
     'outer: while !source.stopped.load(Ordering::Acquire) && source.frames.receiver_count() > 0 {
         let before = source.count.load(Ordering::Relaxed);
-        if let Ok(p) = Pipeline::start(source.clone()) {
+        {
+            let mut decoder: Option<(u8, Pipeline)> = None;
             let start = Instant::now();
             loop {
                 let item = tokio::select! {
@@ -196,8 +202,17 @@ async fn decode(mut feed: media::Feed, source: Arc<Source>, label: String) {
                     break 'outer;
                 }
                 match item {
-                    Ok(Ok((0, _, buf))) => {
-                        if p.push(buf).is_err() {
+                    Ok(Ok((kind @ (0 | 3), _, buf))) => {
+                        if decoder.is_none() {
+                            let Ok(p) = Pipeline::start(source.clone(), kind) else {
+                                break;
+                            };
+                            decoder = Some((kind, p));
+                        }
+                        if decoder
+                            .as_ref()
+                            .is_none_or(|(current, p)| *current != kind || p.push(buf).is_err())
+                        {
                             break;
                         }
                     }
