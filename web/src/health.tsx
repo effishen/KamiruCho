@@ -12,6 +12,7 @@ type Sample = {
   ageMs: number | null;
   retries: number;
   dropped: number;
+  inputGaps: number;
   packets: number;
   bitrateKbps: number;
   avDeltaMs: number | null;
@@ -180,7 +181,8 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                             ? "H.264 · "
                             : ""}
                         {s.viewers} subscriptions · {s.retries} retries ·{" "}
-                        {s.dropped} preview drops · {s.bitrateKbps} kbps
+                        {s.inputGaps} input gaps · {s.dropped} preview drops ·{" "}
+                        {s.bitrateKbps} kbps
                         {s.avDeltaMs != null
                           ? " · A/V offset " + s.avDeltaMs + " ms"
                           : s.packets > 0

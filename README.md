@@ -66,7 +66,7 @@ Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, List
 
 ## System health
 
-Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
+Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. **Input gaps** counts breaks in each incoming stream's packet sequence. **Preview drops** counts data lost while producing or sending browser video. An A/V offset compares the latest audio and video timestamps. It can change as packets arrive. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
 
 ## Optional Ubuntu service
 

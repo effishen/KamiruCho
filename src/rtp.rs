@@ -2,6 +2,34 @@
 //! The recorder and other compressed-media subscribers use the original input.
 use std::{sync::Arc, time::Instant};
 
+/// Count discontinuities after RTSP reordering, before repacketisation.
+/// A different SSRC starts a new sequence. A hole can span many packets.
+#[derive(Default)]
+pub struct Sequence(Option<(u32, u16)>);
+impl Sequence {
+    pub fn gap(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() < 12 || bytes[0] >> 6 != 2 {
+            return false;
+        }
+        let n = u16::from_be_bytes([bytes[2], bytes[3]]);
+        let ssrc = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        if let Some((old, last)) = self.0
+            && ssrc == old
+        {
+            let step = n.wrapping_sub(last);
+            // Do not turn a duplicate or late arrival into an extra gap.
+            // Resynchronise on a large backward jump from the same source.
+            if last.wrapping_sub(n) < 100 {
+                return false;
+            }
+            self.0 = Some((ssrc, n));
+            return step > 1;
+        }
+        self.0 = Some((ssrc, n));
+        false
+    }
+}
+
 #[derive(Default)]
 pub struct Clock {
     last: Option<(u64, u16, u32, Instant)>,

@@ -49,6 +49,7 @@ struct StreamStats {
     codec: AtomicU64,
     retries: AtomicU64,
     dropped: AtomicU64,
+    input_gaps: AtomicU64,
     packets: AtomicU64,
     bytes: AtomicU64,
     opened: Instant,
@@ -157,7 +158,7 @@ impl Streams {
                         .map(|last| last.elapsed().as_millis());
                     streams.push(serde_json::json!({"camera":index,"profile":profile,"viewers":subscribers,
                         "codec":stats.codec.load(Ordering::Relaxed),"browserViewers":stats.viewers.load(Ordering::Relaxed),"ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
-                        "dropped":stats.dropped.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed),
+                        "dropped":stats.dropped.load(Ordering::Relaxed),"inputGaps":stats.input_gaps.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed),
                         "bitrateKbps":stats.bytes.load(Ordering::Relaxed)*8/(stats.opened.elapsed().as_millis() as u64).max(1),
                         "avDeltaMs":(stats.audio_pts.load(Ordering::Relaxed)>0).then(||stats.drift_ms.load(Ordering::Relaxed)),
                         "sourceClockSeconds":camera.capabilities.clock_delta, "fault":u8::from(!stats.fault.lock().unwrap().is_empty())}));
@@ -190,6 +191,7 @@ impl Streams {
             codec: Default::default(),
             retries: Default::default(),
             dropped: Default::default(),
+            input_gaps: Default::default(),
             packets: Default::default(),
             bytes: Default::default(),
             opened: Instant::now(),
@@ -259,10 +261,38 @@ impl Streams {
     }
 }
 fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()> {
-    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp latency=150 tcp-timeout=5000000 drop-on-latency=true \
-        src. ! application/x-rtp,media=video,encoding-name=H264 ! queue ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
-        src. ! application/x-rtp,media=video,encoding-name=H265 ! queue ! rtph265depay ! h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! appsink name=hevc sync=false async=false \
-        src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
+    // TCP can deliver a burst after a stall. Follow the RTP media clock
+    // and bound reordering without stretching frame times to packet arrival.
+    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp buffer-mode=none latency=480 tcp-timeout=5000000 drop-on-latency=true \
+        src. ! application/x-rtp,media=video,encoding-name=H264 ! queue name=avc-in ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
+        src. ! application/x-rtp,media=video,encoding-name=H265 ! queue name=hevc-in ! rtph265depay ! h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! appsink name=hevc sync=false async=false \
+        src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue name=audio-in ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
+    // Look at the original sequence numbers. Preview drop counters record
+    // a later stage and cannot detect a missing input packet.
+    for track in ["avc-in", "hevc-in", "audio-in"] {
+        let input = pipeline
+            .by_name(track)
+            .and_then(|q| q.static_pad("src"))
+            .ok_or("input")?;
+        let sequence = Mutex::new(crate::rtp::Sequence::default());
+        let stats = stats.clone();
+        let id = c.id.clone();
+        input.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+            if let Some(b) = info.buffer()
+                && let Ok(map) = b.map_readable()
+                && sequence.lock().unwrap().gap(map.as_slice())
+            {
+                let n = 1 + stats.input_gaps.fetch_add(1, Ordering::Relaxed);
+                if n == 1 || n.is_multiple_of(128) {
+                    log(
+                        "stream.input_gap",
+                        &format!("{id} profile={profile} track={track} count={n}"),
+                    );
+                }
+            }
+            gst::PadProbeReturn::Ok
+        });
+    }
     // Some cameras mark a standalone SEI after an already complete IDR. Browsers
     // can treat this as a second picture and then reject dependent frames.
     // Filter supplemental data and access unit delimiters on the browser path only, before RTP numbering.
