@@ -257,6 +257,14 @@ service_remove(){
     if [[ -d "$KAMIRU_RECORDINGS" ]];then
         sudo find "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT" -maxdepth 1 -type f -user kamirucho -exec setfacl -m "u:$(id -u):rw" -- {} +
     fi
+    # SQLite can create its index with a read-only ACL mask. Restore the
+    # operator's write access after the service releases its locks.
+    local dbdir="$KAMIRU_STATE/extensions"
+    if [[ -d "$dbdir" && ! -L "$dbdir" && "$(realpath -e "$dbdir")" == "$dbdir" ]];then
+        sudo find -P "$dbdir" -maxdepth 1 -type f -user kamirucho -links 1 \
+            \( -name observations.sqlite -o -name observations.sqlite-wal -o -name observations.sqlite-shm \) \
+            -exec setfacl -m "u:$(id -u):rw" -- {} +
+    fi
     sudo systemctl disable "$unit"
     sudo unlink "$registration"
     sudo systemctl daemon-reload
