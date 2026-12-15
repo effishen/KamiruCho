@@ -80,6 +80,12 @@ pub fn status(app: &Shared) -> Result<()> {
         fs::remove_file(&path)?;
     }
     let listener = UnixListener::bind(&path)?;
+    if std::env::var_os("KAMIRU_SERVICE").is_some() {
+        // systemd's umask initially masks the operator's inherited named ACL.
+        // Restore that mask for this socket only. The data directory excludes others.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o660))?;
+    }
     let weak = Arc::downgrade(app);
     tokio::spawn(async move {
         while let Ok((mut conn, _)) = listener.accept().await {
