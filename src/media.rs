@@ -70,10 +70,26 @@ impl StreamStats {
         let _ = tx.send((video, packet));
     }
 }
-struct Viewer(Arc<StreamStats>);
+// Closing a browser peer does not always send a timely DTLS alert. Release
+// the exact subscription when a tile changes, with ICE as a fallback.
+#[derive(Clone, Default)]
+pub struct Viewers(Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>>);
+impl Viewers {
+    pub fn release(&self, key: &str) {
+        if let Some(stop) = self.0.lock().unwrap().remove(key) {
+            let _ = stop.send(());
+        }
+    }
+}
+struct Viewer {
+    stats: Arc<StreamStats>,
+    owner: Viewers,
+    key: String,
+}
 impl Drop for Viewer {
     fn drop(&mut self) {
-        self.0.viewers.fetch_sub(1, Ordering::Release);
+        self.stats.viewers.fetch_sub(1, Ordering::Release);
+        self.owner.0.lock().unwrap().remove(&self.key);
     }
 }
 #[derive(Default)]
@@ -427,10 +443,9 @@ pub async fn answer(
     c: &Camera,
     profile: u8,
     offer: Description,
-    expires: Instant,
-    alive: Arc<AtomicBool>,
+    session: &crate::Session,
     listen: bool,
-) -> Result<Description> {
+) -> Result<(Description, String)> {
     if !matches!(profile, 1 | 2) || profile as usize > c.formats.len() {
         return err("profile");
     }
@@ -467,45 +482,65 @@ pub async fn answer(
     };
     let (mut rx, stats) = streams.subscribe(c, profile);
     let id = c.id.clone();
+    let expires = session.until;
+    let alive = session.alive.clone();
+    let key = crate::random();
+    let (stop, closed) = tokio::sync::oneshot::channel();
+    session.viewers.0.lock().unwrap().insert(key.clone(), stop);
+    stats.viewers.fetch_add(1, Ordering::Release);
+    let watch = Viewer {
+        stats: stats.clone(),
+        owner: session.viewers.clone(),
+        key: key.clone(),
+    };
     tokio::spawn(async move {
         let started = Instant::now();
-        stats.viewers.fetch_add(1, Ordering::Release);
-        let _watch = Viewer(stats.clone());
         log("viewer.open", &id);
-        while Instant::now() < expires
-            && alive.load(Ordering::Relaxed)
-            && !stats.stop.load(Ordering::Acquire)
-        {
-            let connected = match pc.connection_state() {
-                State::Connected => true,
-                State::New | State::Connecting if started.elapsed() < Duration::from_secs(15) => {
-                    false
-                }
-                _ => break,
-            };
-            match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
-                Ok(Ok((is_video, packet))) if connected => {
-                    let track = if is_video {
-                        &video
-                    } else if let Some(audio) = &audio {
-                        audio
-                    } else {
-                        continue;
-                    };
-                    if track.write(&packet).await.is_err() {
-                        break;
+        let forward = async {
+            while Instant::now() < expires
+                && alive.load(Ordering::Relaxed)
+                && !stats.stop.load(Ordering::Acquire)
+            {
+                let connected = match pc.connection_state() {
+                    State::Connected => true,
+                    State::New | State::Connecting
+                        if started.elapsed() < Duration::from_secs(15) =>
+                    {
+                        false
                     }
+                    _ => break,
+                };
+                match tokio::time::timeout(Duration::from_secs(1), rx.recv()).await {
+                    Ok(Ok((is_video, packet))) if connected => {
+                        let track = if is_video {
+                            &video
+                        } else if let Some(audio) = &audio {
+                            audio
+                        } else {
+                            continue;
+                        };
+                        if track.write(&packet).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Err(broadcast::error::RecvError::Closed)) => break,
+                    Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
+                        stats.dropped.fetch_add(n, Ordering::Relaxed);
+                        log("viewer.dropped", &format!("{id} packets={n}"))
+                    }
+                    _ => {}
                 }
-                Ok(Err(broadcast::error::RecvError::Closed)) => break,
-                Ok(Err(broadcast::error::RecvError::Lagged(n))) => {
-                    stats.dropped.fetch_add(n, Ordering::Relaxed);
-                    log("viewer.dropped", &format!("{id} packets={n}"))
-                }
-                _ => {}
             }
+        };
+        tokio::select! {
+            _ = closed => {},
+            _ = forward => {},
         }
+        // The recorder and other tabs keep their independent subscriptions.
+        drop(rx);
+        drop(watch);
         let _ = pc.close().await;
         log("viewer.closed", &id);
     });
-    Ok(desc)
+    Ok((desc, key))
 }

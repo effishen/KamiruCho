@@ -83,6 +83,17 @@ export async function api(path: string, body?: unknown) {
     );
   return r.json();
 }
+// A profile switch can close a peer before the offer response arrives.
+// A late response must retire that peer without touching its replacement.
+function release(viewer?: string) {
+  if (!viewer) return;
+  void fetch("/api/release", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
+    body: JSON.stringify({ viewer }),
+    keepalive: true,
+  }).catch(() => {});
+}
 function useStream(id: string | undefined, profile: number, listen: boolean) {
   const video = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState("Connecting");
@@ -91,6 +102,7 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
     const el = video.current!;
     let alive = true,
       pc: RTCPeerConnection | undefined,
+      viewer: string | undefined,
       frame = 0,
       retry = 0,
       watch = 0,
@@ -99,7 +111,11 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
       clearTimeout(retry);
       clearInterval(watch);
       el.cancelVideoFrameCallback(frame);
-      pc?.close();
+      const peer = pc;
+      pc = undefined;
+      peer?.close();
+      release(viewer);
+      viewer = undefined;
       el.srcObject = null;
     }
     async function connect() {
@@ -113,8 +129,6 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         seen = false;
       const restart = () => {
         if (!valid()) return;
-        pc = undefined;
-        peer.close();
         dispose();
         setStatus(backoff >= 3600 ? "Offline · retrying" : "Reconnecting");
         retry = window.setTimeout(connect, backoff);
@@ -192,17 +206,28 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
           "offer/" + id + "/" + profile,
           peer.localDescription,
         );
-        if (!valid()) return;
+        if (!valid()) return release(answer.viewer);
+        viewer = answer.viewer;
         await peer.setRemoteDescription(answer);
         if (valid()) frame = el.requestVideoFrameCallback(received);
       } catch {
         restart();
       }
     }
-    setStatus("Connecting");
-    connect();
+    const start = () => {
+      setStatus("Connecting");
+      void connect();
+    };
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) start();
+    };
+    window.addEventListener("pagehide", dispose);
+    window.addEventListener("pageshow", shown);
+    start();
     return () => {
       alive = false;
+      window.removeEventListener("pagehide", dispose);
+      window.removeEventListener("pageshow", shown);
       dispose();
     };
   }, [id, profile, listen]);

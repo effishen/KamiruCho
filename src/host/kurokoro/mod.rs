@@ -186,6 +186,7 @@ impl Eye {
         let actor = Session {
             name: format!("game:{id}"),
             grants,
+            viewers: Default::default(),
             until,
             alive: Arc::new(AtomicBool::new(true)),
             id: format!("game:{}", random()),

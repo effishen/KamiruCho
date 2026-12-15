@@ -106,6 +106,7 @@ impl Camera {
 struct Session {
     name: String,
     grants: access::Grants,
+    viewers: media::Viewers,
     until: Instant,
     alive: Arc<AtomicBool>,
     id: String,
@@ -251,6 +252,7 @@ async fn signin(
         Session {
             name: name.clone(),
             grants,
+            viewers: Default::default(),
             until: Instant::now() + Duration::from_secs(28800),
             alive: Arc::new(AtomicBool::new(true)),
             id: random(),
@@ -414,21 +416,25 @@ async fn offer(
         other => other?,
     };
     log("camera.view", &format!("{} actor={}", c.id, s.actor()));
-    let response = media::answer(
-        &a.streams,
-        &c,
-        profile,
-        offer,
-        s.until,
-        s.alive,
-        grant.listen,
-    )
-    .await
-    .map_err(|_| {
-        log("viewer.failed", &c.id);
-        BAD
-    })?;
-    Ok(Json(json!(response)))
+    let (response, viewer) = media::answer(&a.streams, &c, profile, offer, &s, grant.listen)
+        .await
+        .map_err(|_| {
+            log("viewer.failed", &c.id);
+            BAD
+        })?;
+    let mut answer = json!(response);
+    answer["viewer"] = json!(viewer);
+    Ok(Json(answer))
+}
+
+#[derive(Deserialize)]
+struct Release {
+    viewer: String,
+}
+async fn release(State(a): State<Shared>, h: HeaderMap, Json(body): Json<Release>) -> Reply {
+    let s = session(&a, &h)?;
+    s.viewers.release(&body.viewer);
+    Ok(Json(json!({})))
 }
 
 async fn asset(
@@ -604,6 +610,7 @@ async fn run() -> Result<()> {
         .route("/api/layout",post(layout::save))
         .route("/api/views",get(layout::list).post(layout::edit))
         .route("/api/offer/{id}/{profile}",post(offer))
+        .route("/api/release",post(release).layer(DefaultBodyLimit::max(256)))
         .route("/api/controllers",get(controls::owners))
         .route("/api/positions/{id}",get(controls::positions).post(controls::edit_position))
         .route("/api/control",post(controls::group))
