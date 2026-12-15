@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.15 · Development preview
+
+- Manage cameras and recall permitted local presets from a menu on the picture. Use a right click, long press or Shift+F10.
+- Minimise, maximise, restore and close a camera or an empty window. Save and restore minimised windows from the dock.
+- Keep controls usable when a window is narrow. Dragging a slider or editing a preset leaves the window in place.
+
 ## 0.1.0-dev.14 · Development preview
 
 - Set rotation and reflection per camera for live view, snapshots, analysis and new recordings. Update Recording to 0.1.0-dev.5 for oriented capture.

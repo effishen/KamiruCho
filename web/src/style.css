@@ -1418,3 +1418,162 @@ footer .account-link {
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
+
+.window-actions {
+  display: flex;
+  position: absolute;
+  top: 12px;
+  right: 13px;
+  color: #f3f6fa;
+  background: #0b1119df;
+  border: 1px solid #ffffff25;
+  backdrop-filter: blur(8px);
+  border-radius: 9px;
+  overflow: hidden;
+  z-index: 1;
+}
+.window-actions button {
+  width: 33px;
+  height: 30px;
+  border-radius: 0;
+  padding: 0;
+}
+.window-actions svg {
+  width: 15px;
+  height: 15px;
+}
+.window-actions button:hover {
+  background: #425166;
+}
+.window-actions button:last-child:hover {
+  background: #ba3548;
+}
+.desktop .bar {
+  right: 112px;
+}
+.desktop .bar > .row {
+  min-width: 0;
+  overflow: hidden;
+}
+.desktop .bar select {
+  min-width: 0;
+}
+.desktop .empty {
+  padding-top: 32px;
+}
+.dock button[data-minimised="true"] {
+  border-style: dashed;
+  color: var(--muted);
+}
+.dock button[data-minimised="true"]:hover {
+  border-color: var(--muted);
+  color: inherit;
+}
+.dock button[data-minimised="true"] svg {
+  width: 15px;
+  height: 15px;
+}
+@container (max-width:410px) {
+  .window-actions {
+    top: 10px;
+    right: 10px;
+  }
+  .window-actions button {
+    width: 28px;
+    height: 30px;
+  }
+  .desktop .bar {
+    right: 95px;
+  }
+  .desktop .bar .writer,
+  .desktop .bar .worker-tag {
+    display: none;
+  }
+}
+@container (max-width:245px) {
+  .window-actions button {
+    width: 25px;
+    height: 26px;
+  }
+  .desktop .bar {
+    right: 85px;
+  }
+  .desktop .bar .state {
+    display: none;
+  }
+  .desktop .bar select {
+    font-size: 11px;
+    height: 26px;
+    padding: 0 2px;
+  }
+}
+@container (max-width:165px) {
+  .window-actions {
+    right: 50%;
+    transform: translateX(50%);
+  }
+  .desktop .bar {
+    top: 36px;
+    right: 0;
+    justify-content: center;
+  }
+}
+@container (max-height:114px) {
+  .desktop .bottom {
+    display: none;
+  }
+  .desktop .empty select {
+    height: 24px;
+    font-size: 11px;
+  }
+}
+
+.picture {
+  -webkit-touch-callout: none;
+}
+.camera-menu {
+  position: fixed;
+  width: min(232px, calc(100vw - 16px));
+  max-height: min(420px, calc(100dvh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 5px;
+  z-index: 100;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px #0005;
+}
+.camera-menu strong,
+.camera-menu small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  letter-spacing: normal;
+}
+.camera-menu strong {
+  margin-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+}
+.camera-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 13px;
+  min-height: 38px;
+  height: auto;
+  text-align: left;
+  padding: 8px 10px;
+}
+.camera-menu button span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.camera-menu button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.camera-menu .trailing {
+  margin-left: auto;
+}

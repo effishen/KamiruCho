@@ -38,6 +38,7 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 
 ### Presets and orientation
 
+- Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Go to preset** shows only positions you may use. Select one to move. Tap outside to stop.
 - To save a direction, let the camera stop. As an administrator open **Pan and tilt → Movement options → Save current position**, enter a name and select **Save**. Select a preset and press **Go** to return. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
 - Under **Manage Kamirus → Edit → Orientation**, select **Rotate 180°** for an upside-down installation, **Mirror left and right**, **Flip top and bottom** or **Normal**. Choose **Apply orientation**. This affects live view, snapshots, movement directions, analysis and future recordings. Existing recordings stay unchanged. Review zones and re-enable paused visual rules after a change.
@@ -52,10 +53,11 @@ Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is 
 
 Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top grip to move it. Drag a border or corner to resize. Release at an edge for half the workspace or in a corner for a quarter. The highlight previews the result. Press Escape to cancel a drag.
 
+- Use the title buttons to minimise, maximise, restore or close a window. Select a minimised camera in the dock to restore it. Closing a window clears that window only. Recording and camera registration continue.
 - Select a camera name below the workspace to bring it forward and choose a snap position.
 - Focus a window and use Shift + arrow keys to snap. Unmodified arrows still control physical movement.
 - Double-click to maximise or restore. When digitally zoomed, drag the picture to pan and use the header to reposition the window.
-- Use **+** below the workspace for another window, up to 36. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes and stacking order.
+- Use **+** below the workspace for another window, up to 36. **Arrange windows** resets their positions. **Save view** stores the grid or windows layout, relative sizes, minimised windows and stacking order.
 
 ## Users and access
 

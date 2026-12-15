@@ -165,16 +165,18 @@ export function Pad({
   admin,
   ptz,
   allowAim,
+  initial,
 }: {
   cam: Cam;
   admin?: boolean;
   ptz: ReturnType<typeof usePTZ>;
   allowAim: boolean;
+  initial?: string;
 }) {
-  const [more, show] = useState(!!cam.presetOnly),
+  const [more, show] = useState(!!cam.presetOnly || initial !== undefined),
     [state, set] = useState<State>(),
     [failed, fail] = useState(false),
-    [preset, choose] = useState("");
+    [preset, choose] = useState(initial || "");
   const cap = cam.capabilities;
   useEffect(() => {
     if (!more || ptz.dir) return;

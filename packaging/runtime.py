@@ -38,6 +38,21 @@ def camera(root):
             print("required")
 
 
+def windows(root):
+    path = root / "core.sqlite"
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        rows = db.execute("SELECT v FROM settings WHERE k = 'layout' OR k GLOB 'layout.*'")
+        def needs_fields(rows):
+            return any('"open":' in raw or '"minimised":' in raw for raw, in rows)
+        if needs_fields(rows) or (
+            db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='views'").fetchone()
+            and needs_fields(db.execute("SELECT data FROM views"))
+        ):
+            print("required")
+
+
 def legacy(root):
     path = root / "core.sqlite"
     if not path.is_file():
@@ -53,6 +68,6 @@ def legacy(root):
 
 if __name__ == "__main__":
     try:
-        {"activity": activity, "legacy": legacy, "extensions": extensions, "camera": camera}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
+        {"activity": activity, "legacy": legacy, "extensions": extensions, "camera": camera, "windows": windows}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
     except Exception:
         sys.exit(1)

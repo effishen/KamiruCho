@@ -9,6 +9,10 @@ struct WindowRect {
     w: u16,
     h: u16,
     z: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    open: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    minimised: bool,
 }
 impl WindowRect {
     fn valid(&self, len: usize) -> bool {
@@ -56,9 +60,15 @@ impl Layout {
     }
     pub fn restore(data: &str, user: &Session, cameras: &[Camera]) -> Option<Self> {
         let mut view = serde_json::from_str::<Self>(data).ok()?;
-        for id in &mut view.slots {
-            if !user.permissions(id).view || !cameras.iter().any(|cam| cam.id == *id) {
+        for (i, id) in view.slots.iter_mut().enumerate() {
+            if !id.is_empty()
+                && (!user.permissions(id).view || !cameras.iter().any(|cam| cam.id == *id))
+            {
                 id.clear();
+                if let Some(w) = view.windows.as_mut().and_then(|ws| ws.get_mut(i)) {
+                    w.open = false;
+                    w.minimised = false;
+                }
             }
         }
         view.validate(user, cameras).then_some(view)

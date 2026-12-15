@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect } from "react";
-import { Pad, usePTZ } from "./controls";
+import { Pad, usePTZ, type Position } from "./controls";
+import { CameraMenu, useCameraMenu } from "./camera-menu";
 import {
   paint,
   transform,
@@ -219,6 +220,7 @@ export function Tile({
   floating = false,
   expand,
   assign,
+  manage,
   options,
   index = 0,
   drop,
@@ -233,6 +235,7 @@ export function Tile({
   floating?: boolean;
   expand?: () => void;
   assign?: (id: string) => void;
+  manage?: () => void;
   options?: Cam[];
   index?: number;
   drop?: (from: number) => void;
@@ -259,6 +262,19 @@ export function Tile({
   useEffect(() => onReady?.(live), [live, onReady]);
   const ptz = usePTZ(cam?.ptz && live && !preview ? cam.id : undefined);
   const tile = useRef<HTMLElement>(null);
+  const [quick, showOptions] = useState<string>();
+  const menu = useCameraMenu(tile, !!cam && !preview, () => {
+    ptz.stop();
+    ptz.point(false);
+    toggle(false);
+  });
+  function movement(p?: Position) {
+    if (!live || !cam?.ptz) return;
+    tile.current?.focus({ preventScroll: true });
+    showOptions(p?.id || "");
+    toggle(true);
+    if (p) ptz.start("preset", { action: "preset", preset: p.id });
+  }
   useEffect(() => {
     if (!controls) return;
     function dismiss() {
@@ -359,6 +375,7 @@ export function Tile({
         if (!e.currentTarget.contains(e.relatedTarget)) ptz.stop();
       }}
       onKeyDown={(e) => {
+        if (menu.key(e)) return;
         if (
           e.target instanceof HTMLSelectElement ||
           e.target instanceof HTMLInputElement ||
@@ -385,10 +402,13 @@ export function Tile({
             toggle(false);
           }
         }}
-        onDoubleClick={floating && !large ? undefined : expand}
+        onContextMenu={menu.context}
+        onDoubleClick={floating ? undefined : expand}
         onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
         onPointerDown={(e) => {
-          if (zoom > 1) e.currentTarget.setPointerCapture(e.pointerId);
+          menu.press(e);
+          if (zoom > 1 && e.button === 0)
+            e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
           if (zoom > 1 && e.buttons === 1) {
@@ -474,7 +494,7 @@ export function Tile({
             {status}
           </span>
         </div>
-        {!preview && expand && (
+        {!preview && !floating && expand && (
           <button title={large ? "Restore grid" : "Maximise"} onClick={expand}>
             {large ? <Minimize /> : <Maximize />}
           </button>
@@ -538,6 +558,7 @@ export function Tile({
                 onClick={() => {
                   ptz.stop();
                   ptz.point(false);
+                  showOptions(undefined);
                   toggle(!controls);
                 }}
               >
@@ -548,8 +569,29 @@ export function Tile({
         </div>
       )}
       {controls && live && cam.ptz && (
-        <Pad cam={cam} ptz={ptz} admin={admin} allowAim={!floating || large} />
+        <Pad
+          cam={cam}
+          ptz={ptz}
+          admin={admin}
+          initial={quick}
+          allowAim={!floating || large}
+        />
       )}
+      {menu.at && !preview && (
+        <CameraMenu
+          cam={cam}
+          at={menu.at}
+          close={menu.close}
+          large={large}
+          live={live}
+          expand={expand}
+          manage={manage}
+          snapshot={snapshot}
+          controls={() => movement()}
+          go={movement}
+        />
+      )}
+
       {ptz.error && (
         <button className="warning" onClick={() => ptz.warn("")}>
           {ptz.error}

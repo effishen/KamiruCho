@@ -484,7 +484,7 @@ async fn main() {
             }
             return;
         }
-        Some("--local-camera-api") => {
+        Some("--window-layout-api") | Some("--local-camera-api") => {
             println!("1");
             return;
         }

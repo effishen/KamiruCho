@@ -178,6 +178,7 @@ export function Setup({
   saved,
   removed,
   cams,
+  initial,
   manage,
 }: {
   close: () => void;
@@ -185,16 +186,17 @@ export function Setup({
   removed: (c: Cam) => void;
   cams: Cam[];
   manage: boolean;
+  initial?: Cam;
 }) {
   const [preview, setPreview] = useState<Cam>(),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [pane, go] = useState<"list" | "edit" | "connect">(
-      manage ? "list" : "connect",
+      initial ? "edit" : manage ? "list" : "connect",
     ),
-    [edit, setEdit] = useState<Cam>(),
-    [name, rename] = useState(""),
+    [edit, setEdit] = useState<Cam | undefined>(initial),
+    [name, rename] = useState(initial?.name || ""),
     [address, setAddress] = useState<Address>(),
     [tip, notify] = useState("");
   function reset() {

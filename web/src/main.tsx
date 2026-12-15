@@ -205,6 +205,7 @@ function Dashboard({ site }: { site: Site }) {
     [notice, notify] = useState(""),
     [light, theme] = useState(localStorage.theme === "light");
   const windows = useWindows(view, setView, focus, setFocus);
+  const [selected, selectCamera] = useState<string>();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -223,7 +224,13 @@ function Dashboard({ site }: { site: Site }) {
     const slots = view.slots.slice();
     slots[i] = id;
     if (!id && focus === i) setFocus(-1);
-    setView({ ...view, slots });
+    setView({
+      ...view,
+      slots,
+      windows: view.windows?.map((b, j) =>
+        i === j ? { ...b, open: !!view.floating && !id, minimised: false } : b,
+      ),
+    });
   }
   function swap(from: number, to: number) {
     if (from >= view.slots.length || from === to) return;
@@ -299,7 +306,13 @@ function Dashboard({ site }: { site: Site }) {
                 <UsersRound />
                 <span>Users</span>
               </button>
-              <button title="Manage Kamirus" onClick={() => open("manage")}>
+              <button
+                title="Manage Kamirus"
+                onClick={() => {
+                  selectCamera(undefined);
+                  open("manage");
+                }}
+              >
                 <Settings2 />
                 <span>Kamirus</span>
               </button>
@@ -422,38 +435,43 @@ function Dashboard({ site }: { site: Site }) {
       >
         {view.slots
           .slice(0, view.floating ? view.slots.length : view.count)
-          .map((id, i) => (
-            <div
-              className={
-                (focus >= 0 && focus !== i) ||
-                (view.floating && !windows.visible(i))
-                  ? "hidden"
-                  : "slot"
-              }
-              {...windows.props(i)}
-              key={i}
-            >
-              <Tile
-                key={id}
-                owner={owners[id]}
-                writer={writers[id]}
-                admin={site.admin}
-                cam={cams.find((c) => c.id === id)}
-                floating={view.floating}
-                large={focus === i || (!view.floating && view.count === 1)}
-                expand={
-                  !view.floating && view.count === 1
-                    ? undefined
-                    : () => setFocus(focus === i ? -1 : i)
-                }
-                index={i}
-                options={cams}
-                assign={(id) => assign(i, id)}
-                drop={(from) => swap(from, i)}
-              />
-              {windows.handles(i)}
-            </div>
-          ))}
+          .map((id, i) =>
+            view.floating && !windows.visible(i) ? null : (
+              <div
+                className={focus >= 0 && focus !== i ? "hidden" : "slot"}
+                {...windows.props(i)}
+                key={i}
+              >
+                <Tile
+                  key={id}
+                  owner={owners[id]}
+                  writer={writers[id]}
+                  admin={site.admin}
+                  manage={
+                    site.admin
+                      ? () => {
+                          selectCamera(id);
+                          open("manage");
+                        }
+                      : undefined
+                  }
+                  cam={cams.find((c) => c.id === id)}
+                  floating={view.floating}
+                  large={focus === i || (!view.floating && view.count === 1)}
+                  expand={
+                    !view.floating && view.count === 1
+                      ? undefined
+                      : () => setFocus(focus === i ? -1 : i)
+                  }
+                  index={i}
+                  options={cams}
+                  assign={(id) => assign(i, id)}
+                  drop={(from) => swap(from, i)}
+                />
+                {windows.handles(i)}
+              </div>
+            ),
+          )}
         {view.floating && windows.overlay}
       </div>
       {view.floating && windows.dock(cams)}
@@ -523,6 +541,11 @@ function Dashboard({ site }: { site: Site }) {
         <Setup
           cams={cams}
           manage={dialog === "manage"}
+          initial={
+            dialog === "manage"
+              ? cams.find((c) => c.id === selected)
+              : undefined
+          }
           close={() => open("")}
           removed={(c) => {
             setCams(cams.filter((cam) => cam.id !== c.id));
@@ -543,7 +566,9 @@ function Dashboard({ site }: { site: Site }) {
             setCams(
               found ? cams.map((x) => (x.id === c.id ? c : x)) : [...cams, c],
             );
-            const i = view.slots.indexOf("");
+            const i = view.slots.findIndex(
+              (id, j) => !id && !view.windows?.[j].minimised,
+            );
             if (i >= 0 && !found) assign(i, c.id);
             notify("Kamiru saved");
           }}

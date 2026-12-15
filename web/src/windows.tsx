@@ -5,11 +5,20 @@ import {
   type CSSProperties,
   type PointerEvent as Pointer,
 } from "react";
-import { GripHorizontal, Plus, RotateCcw } from "lucide-react";
+import {
+  GripHorizontal,
+  Plus,
+  RotateCcw,
+  Minus,
+  Square,
+  X,
+  Copy,
+  PanelTopOpen,
+} from "lucide-react";
 import type { Cam } from "./live";
 
 type Rect = { x: number; y: number; w: number; h: number };
-type Box = Rect & { z: number };
+type Box = Rect & { z: number; open?: boolean; minimised?: boolean };
 export type Layout = {
   count: number;
   slots: string[];
@@ -148,17 +157,46 @@ export function useWindows(
   const area = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const [zone, preview] = useState<Zone>();
-  const [empty, showEmpty] = useState(-1);
   const [menu, setMenu] = useState(-1);
   const [dragging, drag] = useState(-1);
   const boxes = view.windows ?? arrange(view.slots);
-  const visible = (i: number) =>
-    !!view.slots[i] || i === empty || (!view.slots.some(Boolean) && i === 0);
+  const present = (i: number) => !!view.slots[i] || !!boxes[i].open;
+  const visible = (i: number) => present(i) && !boxes[i].minimised;
+  function minimise(i: number) {
+    setFocus(-1);
+    setMenu(-1);
+    change({
+      ...view,
+      windows: boxes.map((b, j) => (j === i ? { ...b, minimised: true } : b)),
+    });
+  }
+  function close(i: number) {
+    setFocus(-1);
+    setMenu(-1);
+    change({
+      ...view,
+      slots: view.slots.map((id, j) => (i === j ? "" : id)),
+      windows: boxes.map((b, j) =>
+        j === i ? { ...b, minimised: false, open: false } : b,
+      ),
+    });
+  }
+  function restore(i: number) {
+    setFocus(-1);
+    setMenu(-1);
+    const windows = front(boxes, i);
+    windows[i].minimised = false;
+    change({ ...view, windows });
+  }
   function open() {
     setFocus(-1);
-    showEmpty(-1);
     setMenu(-1);
-    change({ ...view, floating: true, windows: boxes });
+    const windows = boxes.map((b, i) =>
+      !view.windows && i === 0 && !view.slots.some(Boolean)
+        ? { ...b, open: true }
+        : b,
+    );
+    change({ ...view, floating: true, windows });
   }
   function move(index: number, where: Zone) {
     const windows = front(boxes, index);
@@ -206,7 +244,11 @@ export function useWindows(
       return;
     setMenu(-1);
     const el = e.target as HTMLElement;
-    if (el.closest("button,select,.pad,.zoomed,.controller")) {
+    if (
+      el.closest(
+        "button,input,label,select,.pad,.move-panel,.zoomed,.controller",
+      )
+    ) {
       raise(index);
       return;
     }
@@ -260,11 +302,11 @@ export function useWindows(
       "data-dragging": dragging === i,
       onDoubleClick: (e: React.MouseEvent) => {
         if (
-          active &&
-          view.slots[i] &&
-          !(e.target as HTMLElement).closest("button,select,.resize")
+          !(e.target as HTMLElement).closest(
+            "button,select,input,.move-panel,.pad,.resize",
+          )
         )
-          setFocus(i);
+          setFocus(active ? i : -1);
       },
       onPointerDown: (e: Pointer<HTMLDivElement>) => begin(e, i),
       onPointerMove: (e: Pointer<HTMLDivElement>) => update(e),
@@ -273,7 +315,12 @@ export function useWindows(
         if (gesture.current?.index === i) cancel();
       },
       onKeyDownCapture: (e: React.KeyboardEvent) => {
-        if (!active || !e.shiftKey || e.target instanceof HTMLSelectElement)
+        if (
+          !active ||
+          !e.shiftKey ||
+          e.target instanceof HTMLSelectElement ||
+          e.target instanceof HTMLInputElement
+        )
           return;
         const direction = (
           {
@@ -292,18 +339,42 @@ export function useWindows(
     };
   }
   function handles(i: number) {
+    if (!view.floating) return null;
+    const enlarged = focus === i;
     return (
-      view.floating &&
-      focus < 0 && (
-        <>
-          <div className="window-grip" title="Drag to move or snap to an edge">
-            <GripHorizontal />
-          </div>
-          {edges.map((edge) => (
-            <div key={edge} className="resize" data-edge={edge} />
-          ))}
-        </>
-      )
+      <>
+        {!enlarged && (
+          <>
+            <div
+              className="window-grip"
+              title="Drag to move or snap to an edge"
+            >
+              <GripHorizontal />
+            </div>
+            {edges.map((edge) => (
+              <div key={edge} className="resize" data-edge={edge} />
+            ))}
+          </>
+        )}
+        <div
+          className="window-actions"
+          role="group"
+          aria-label={"Window " + (i + 1)}
+        >
+          <button title="Minimise" onClick={() => minimise(i)}>
+            <Minus />
+          </button>
+          <button
+            title={enlarged ? "Restore window" : "Maximise"}
+            onClick={() => setFocus(enlarged ? -1 : i)}
+          >
+            {enlarged ? <Copy /> : <Square />}
+          </button>
+          <button title="Close window" onClick={() => close(i)}>
+            <X />
+          </button>
+        </div>
+      </>
     );
   }
   const overlay = zone && (
@@ -312,7 +383,7 @@ export function useWindows(
     </div>
   );
   function dock(cams: Cam[]) {
-    const free = view.slots.indexOf("");
+    const free = view.slots.findIndex((_, i) => !present(i));
     return (
       <div className="dock">
         {menu >= 0 && (
@@ -335,54 +406,84 @@ export function useWindows(
         )}
         {view.slots.map(
           (id, i) =>
-            visible(i) && (
+            present(i) && (
               <button
                 key={i}
                 className={
+                  visible(i) &&
                   boxes[i].z ===
-                  Math.max(...boxes.map((b, j) => (visible(j) ? b.z : -1)))
+                    Math.max(...boxes.map((b, j) => (visible(j) ? b.z : -1)))
                     ? "active"
                     : ""
                 }
-                title={"Bring forward and arrange window " + (i + 1)}
-                aria-expanded={menu === i}
+                title={
+                  (boxes[i].minimised
+                    ? "Restore window "
+                    : "Bring forward and arrange window ") +
+                  (i + 1)
+                }
+                data-minimised={!!boxes[i].minimised}
+                aria-expanded={boxes[i].minimised ? undefined : menu === i}
                 onClick={() => {
+                  if (boxes[i].minimised) return restore(i);
                   setFocus(-1);
                   raise(i);
                   setMenu(menu === i ? -1 : i);
                 }}
               >
-                <span>{cams.find((c) => c.id === id)?.name || "Empty"}</span>
+                {boxes[i].minimised && <PanelTopOpen aria-hidden />}
+                <span>
+                  {cams.find((c) => c.id === id)?.name || "Empty " + (i + 1)}
+                </span>
               </button>
             ),
         )}
-        {(free >= 0 ? !visible(free) : view.slots.length < 36) && (
+        {(free >= 0 || view.slots.length < 36) && (
           <button
             title="New window"
             onClick={() => {
               setFocus(-1);
+              setMenu(-1);
+              const n = view.slots.length;
+              const offset = (boxes.filter((b) => b.open).length % 5) * 300;
+              const box = {
+                ...positions.Centre,
+                x: 1800 + offset,
+                y: 1800 + offset,
+                open: true,
+                z: n - 1,
+              };
               if (free < 0) {
-                showEmpty(view.slots.length);
                 change({
                   ...view,
                   slots: [...view.slots, ""],
-                  windows: [...boxes, { ...positions.Centre, z: boxes.length }],
+                  windows: [...boxes, { ...box, z: n }],
                 });
               } else {
-                showEmpty(free);
-                raise(free);
+                const windows = front(boxes, free);
+                windows[free] = box;
+                change({ ...view, windows });
               }
             }}
           >
             <Plus />
+            {!view.slots.some((_, i) => present(i)) && <span>New window</span>}
           </button>
         )}
         <button
           title="Arrange windows"
           onClick={() => {
             setFocus(-1);
-            showEmpty(-1);
-            change({ ...view, windows: arrange(view.slots) });
+            setMenu(-1);
+            const layout = arrange(
+              view.slots.map((_, i) => (visible(i) ? "window" : "")),
+            );
+            change({
+              ...view,
+              windows: boxes.map((box, i) =>
+                visible(i) ? { ...box, ...layout[i], z: box.z } : box,
+              ),
+            });
           }}
         >
           <RotateCcw />
