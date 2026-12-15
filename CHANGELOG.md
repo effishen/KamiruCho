@@ -4,6 +4,7 @@
 
 - Use **Manage camera → Check local connection** to verify identity, video, audio, position feedback and clock offset on the local network. Report firmware changes without interrupting a recording.
 - Compare two camera position readings after a local preset move. Check the picture even if the camera reports a match.
+- Keep the unused axis still during straight joystick moves and click-to-aim steps. Ignore subpixel rounding at the centre of each axis.
 - Check the Tapo settings protocol before trying the saved local Camera Account. Remember refused attempts across restarts and require a confirmed privacy-off reading before edits.
 - See continuous recording estimates per day and week from completed clips. Show missing samples, available space after the reserve and when local expiry is off.
 

@@ -37,6 +37,11 @@ async function command(id: string, op: Operation) {
   const res = await api("control", { ids: [id], ...op });
   if (res[id] !== "Acknowledged") throw new Error(res[id] || "Unconfirmed");
 }
+// A browser can round a pointer coordinate to a whole CSS pixel while the
+// control's centre lies between pixels. Keep the other axis stationary.
+function axis(distance: number, size: number) {
+  return Math.abs(distance) <= 1 ? 0 : distance / size;
+}
 export function usePTZ(id?: string) {
   const hold = useRef(""),
     generation = useRef(0),
@@ -122,8 +127,8 @@ export function usePTZ(id?: string) {
   function joystick(e: React.PointerEvent) {
     if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const box = e.currentTarget.getBoundingClientRect();
-    const x = (2 * (e.clientX - box.left)) / box.width - 1,
-      y = 1 - (2 * (e.clientY - box.top)) / box.height;
+    const x = axis(e.clientX - box.left - box.width / 2, box.width / 2),
+      y = axis(box.top + box.height / 2 - e.clientY, box.height / 2);
     const len = Math.hypot(x, y);
     if (len < 0.14) {
       if (hold.current === "stick") stop();
@@ -139,8 +144,8 @@ export function usePTZ(id?: string) {
     point(false);
     const r = el.getBoundingClientRect(),
       k = Math.min(r.width / el.videoWidth, r.height / el.videoHeight);
-    const x = (e.clientX - r.left - r.width / 2) / (k * el.videoWidth),
-      y = (r.top + r.height / 2 - e.clientY) / (k * el.videoHeight);
+    const x = axis(e.clientX - r.left - r.width / 2, k * el.videoWidth),
+      y = axis(r.top + r.height / 2 - e.clientY, k * el.videoHeight);
     if (Math.abs(x) > 0.5 || Math.abs(y) > 0.5 || Math.hypot(x, y) < 0.02)
       return;
     start("step", { action: "step", x: x * 0.12, y: y * 0.09 });
