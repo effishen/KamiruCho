@@ -122,7 +122,7 @@ pub fn inventory(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn recording(data: &str) -> Result<String> {
+pub fn recording(data: &str) -> Result<(String, bool)> {
     let m: Manifest = serde_json::from_str(data)?;
     if m.id != "effishen.recording"
         || m.publisher != "effishen"
@@ -145,5 +145,7 @@ pub fn recording(data: &str) -> Result<String> {
     {
         return err("unsupported extension");
     }
-    Ok(m.version)
+    let orientation = m.configuration["orientation"]["enum"]
+        == serde_json::json!(["normal", "rotate180", "mirror", "vertical"]);
+    Ok((m.version, orientation))
 }

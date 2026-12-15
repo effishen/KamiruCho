@@ -70,6 +70,37 @@ struct Camera {
     #[serde(default)]
     capabilities: onvif::Capabilities,
     token: String,
+    #[serde(default)]
+    positions: Vec<controls::Position>,
+    #[serde(default)]
+    orientation: Orientation,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Orientation {
+    #[default]
+    Normal,
+    Rotate180,
+    Mirror,
+    Vertical,
+}
+impl Orientation {
+    fn direction(self, x: f32, y: f32) -> (f32, f32) {
+        match self {
+            Self::Normal => (x, y),
+            Self::Rotate180 => (-x, -y),
+            Self::Mirror => (-x, y),
+            Self::Vertical => (x, -y),
+        }
+    }
+}
+impl Camera {
+    fn inherit(&mut self, other: &Self) {
+        self.id = other.id.clone();
+        self.positions.clone_from(&other.positions);
+        self.orientation = other.orientation;
+    }
 }
 #[derive(Clone)]
 struct Session {
@@ -244,7 +275,9 @@ async fn logout(State(a): State<Shared>, h: HeaderMap) -> Reply {
     Ok(Json(json!({})))
 }
 fn overview(c: &Camera) -> Value {
-    json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty(),"capabilities":c.capabilities})
+    let mut caps = json!(c.capabilities);
+    caps["presets"] = json!(c.positions.len());
+    json!({"id":c.id,"name":c.login.name,"model":c.model,"firmware":c.firmware,"profiles":c.formats,"ptz":!c.token.is_empty(),"capabilities":caps,"orientation":c.orientation})
 }
 async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let user = session(&a, &h)?;
@@ -260,6 +293,14 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
             let mut item = overview(cam);
             item["ptz"] = json!(grant.moves() && !cam.token.is_empty());
             item["presetOnly"] = json!(!grant.preset_ids.is_empty());
+            if !grant.preset_ids.is_empty() || !grant.moves() {
+                item["capabilities"]["presets"] = json!(
+                    cam.positions
+                        .iter()
+                        .filter(|p| grant.moves() && grant.preset_ids.contains(&p.id))
+                        .count()
+                );
+            }
             item["listen"] = json!(grant.listen);
             if user.admin() {
                 item["extensions"] = json!(a.host.overlays(&cam.id));
@@ -301,7 +342,7 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
     let existing = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
     for other in &existing {
         if other.identity == c.identity {
-            c.id = other.id.clone()
+            c.inherit(other)
         } else if other.login.ip == c.login.ip && other.login.port == c.login.port {
             return Err(StatusCode::CONFLICT);
         }
@@ -443,6 +484,10 @@ async fn main() {
             }
             return;
         }
+        Some("--local-camera-api") => {
+            println!("1");
+            return;
+        }
         Some("--extension-api") => {
             println!("{}", extensions::API);
             return;
@@ -548,12 +593,13 @@ async fn run() -> Result<()> {
         .route("/api/site",get(list)).route("/api/cameras",post(register))
         .route("/api/discover",post(discovery::discover))
         .route("/api/device/{id}",post(cameras::manage))
+        .route("/api/imaging/{id}",post(onvif::imaging::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/source/{id}/{profile}",get(cameras::source))
         .route("/api/layout",post(layout::save))
         .route("/api/views",get(layout::list).post(layout::edit))
         .route("/api/offer/{id}/{profile}",post(offer))
         .route("/api/controllers",get(controls::owners))
-        .route("/api/positions/{id}",get(controls::positions))
+        .route("/api/positions/{id}",get(controls::positions).post(controls::edit_position))
         .route("/api/control",post(controls::group))
         .route("/api/move/{id}/{dir}",post(controls::motion))
         .layer(DefaultBodyLimit::max(65536))

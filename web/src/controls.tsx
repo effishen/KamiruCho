@@ -7,6 +7,9 @@ import {
   Home,
   Square,
   LocateFixed,
+  Pencil,
+  Trash2,
+  BookmarkPlus,
   SlidersHorizontal,
   Move,
   X,
@@ -189,7 +192,7 @@ export function Pad({
     return () => {
       alive = false;
     };
-  }, [more, cam.id, ptz.dir === ""]);
+  }, [more, cam.id, cam.capabilities?.presets, ptz.dir === ""]);
   const release = {
     onPointerUp: ptz.stop,
     onPointerCancel: ptz.stop,
@@ -208,6 +211,8 @@ export function Pad({
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
+                show(false);
+                ptz.point(false);
                 ptz.start(d);
               }}
               {...release}
@@ -219,7 +224,14 @@ export function Pad({
             className="tune"
             title="Movement options"
             aria-pressed={more}
-            onClick={() => show(!more)}
+            aria-expanded={more}
+            onClick={() => {
+              if (more) {
+                ptz.stop();
+                ptz.point(false);
+              }
+              show(!more);
+            }}
           >
             <SlidersHorizontal />
           </button>
@@ -286,7 +298,7 @@ export function Pad({
             <div className="row">
               <select
                 aria-label="Named position"
-                value={preset}
+                value={state.presets.some((p) => p.id === preset) ? preset : ""}
                 onChange={(e) => choose(e.target.value)}
               >
                 <option value="">Presets</option>
@@ -298,7 +310,9 @@ export function Pad({
               </select>
               <button
                 title="Go to position"
-                disabled={!preset}
+                disabled={
+                  !state.presets.some((p) => p.id === preset) || !cap?.absolute
+                }
                 aria-disabled={!!ptz.dir || !preset}
                 onClick={() =>
                   ptz.start("preset", { action: "preset", preset })
@@ -309,6 +323,19 @@ export function Pad({
             </div>
           ) : (
             cam.presetOnly && state && <small>No available positions</small>
+          )}
+          {admin && !ptz.dir && !cam.presetOnly && state && (
+            <PresetEditor
+              key={preset}
+              cam={cam}
+              state={state}
+              selected={preset}
+              saved={(data) => {
+                set({ ...data, feedback: data.feedback || state.feedback });
+                choose(data.selected);
+                fail(false);
+              }}
+            />
           )}
           {state?.feedback && (
             <small>
@@ -338,6 +365,133 @@ export function Pad({
     </>
   );
 }
+function PresetEditor({
+  cam,
+  state,
+  selected,
+  saved,
+}: {
+  cam: Cam;
+  state: State;
+  selected: string;
+  saved: (data: State & { selected: string }) => void;
+}) {
+  const [mode, edit] = useState<"" | "save" | "rename" | "remove">(""),
+    [name, change] = useState(""),
+    [busy, wait] = useState(false),
+    [error, warn] = useState("");
+  const current = state.presets.find((p) => p.id === selected);
+  const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
+  async function apply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!mode || busy) return;
+    wait(true);
+    warn("");
+    try {
+      const result = await api("positions/" + cam.id, {
+        action: mode,
+        name: mode === "remove" ? undefined : name.trim(),
+        id: mode === "save" ? undefined : selected,
+        confirm: mode === "remove" ? true : undefined,
+      });
+      saved(result);
+      edit("");
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  if (mode)
+    return (
+      <form className="preset-form" onSubmit={apply}>
+        {mode === "remove" ? (
+          <small>
+            Delete “{current?.name}” from KamiruCho? Viewers will lose access to
+            this position.
+          </small>
+        ) : (
+          <label>
+            Preset name
+            <input
+              autoFocus
+              maxLength={48}
+              type="text"
+              required
+              value={name}
+              onChange={(e) => {
+                change(e.target.value);
+                warn("");
+              }}
+            />
+          </label>
+        )}
+        {mode === "save" && (
+          <small>
+            Save the physical direction in KamiruCho. Digital zoom is excluded.
+          </small>
+        )}
+        {error && <small role="alert">{error}</small>}
+        <div className="row">
+          <button
+            className="primary"
+            type="submit"
+            disabled={busy || (mode !== "remove" && !name.trim())}
+          >
+            {busy ? "Working…" : mode === "remove" ? "Delete" : "Save"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              edit("");
+              warn("");
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      </form>
+    );
+  return (
+    <>
+      {supported ? (
+        <button
+          className="save-position"
+          disabled={state.presets.length >= 128}
+          onClick={() => {
+            change("");
+            edit("save");
+          }}
+        >
+          <BookmarkPlus size={15} /> Save current position
+        </button>
+      ) : (
+        <small>
+          Local presets need absolute movement and position feedback.
+        </small>
+      )}
+      {current && (
+        <div className="row edit-position">
+          <button
+            onClick={() => {
+              change(current.name);
+              edit("rename");
+            }}
+          >
+            <Pencil size={13} />
+            Rename
+          </button>
+          <button onClick={() => edit("remove")}>
+            <Trash2 size={13} />
+            Delete
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function GroupMoves({
   cams,
   close,

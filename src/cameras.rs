@@ -6,6 +6,8 @@ pub struct Edit {
     action: String,
     name: Option<String>,
     confirm: Option<bool>,
+    orientation: Option<Orientation>,
+    expected: Option<Orientation>,
 }
 
 pub async fn save(a: &Shared, c: &Camera) -> std::result::Result<(), StatusCode> {
@@ -45,6 +47,20 @@ pub async fn manage(
                 c.login.name = name;
                 a.db.lock().unwrap().save(&c).map_err(|_| ERROR)?;
             }
+            "orientation" => {
+                let next = edit.orientation.ok_or(BAD)?;
+                if edit.expected != Some(c.orientation) {
+                    return Err(StatusCode::CONFLICT);
+                }
+                if next != c.orientation {
+                    c.orientation = next;
+                    let paused = recording::reorient(&a, &c).await?;
+                    log(
+                        "camera.orientation.applied",
+                        &format!("{id} paused_rules={paused}"),
+                    );
+                }
+            }
             "refresh" => {
                 log("credential.use", &format!("{id} purpose=refresh"));
                 let mut updated = onvif::inspect(c.login.clone())
@@ -53,7 +69,7 @@ pub async fn manage(
                 if updated.identity != c.identity {
                     return Err(StatusCode::CONFLICT);
                 }
-                updated.id = c.id.clone();
+                updated.inherit(&c);
                 save(&a, &updated).await?;
                 c = updated;
             }

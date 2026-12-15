@@ -280,12 +280,48 @@ fn start(a: &Shared) {
         if !ids.contains(&c.id) || s.jobs.contains_key(&c.id) {
             continue;
         }
+        if c.orientation != Orientation::Normal && !pkg.orientation {
+            s.fault = "Update Recording to support camera orientation".into();
+            continue;
+        }
         let (stop, rx) = watch::channel(false);
         let id = c.id.clone();
         let done = tokio::spawn(supervise(a.clone(), pkg.clone(), c, s.policy.audio, rx));
         s.jobs.insert(id, Task { stop, done });
     }
 }
+/// Rotate only this writer. Existing files retain their original display matrix.
+/// Lock order is camera operations, host operations, then recording operations.
+pub async fn reorient(a: &Shared, c: &Camera) -> std::result::Result<usize, StatusCode> {
+    let _host = a
+        .host
+        .operations
+        .try_lock()
+        .map_err(|_| StatusCode::CONFLICT)?;
+    let m = &a.recording;
+    let _guard = m.operations.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let keep = {
+        let s = m.state.lock().unwrap();
+        if c.orientation != Orientation::Normal
+            && s.policy.cameras.contains(&c.id)
+            && s.current.as_ref().is_some_and(|p| !p.orientation)
+        {
+            return Err(StatusCode::PRECONDITION_FAILED);
+        }
+        s.jobs
+            .keys()
+            .filter(|id| **id != c.id)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let paused = host::reorient(a, c).map_err(|_| ERROR)?;
+    a.frames.invalidate(&c.id);
+    a.controls.clear(&c.id).await;
+    m.drain(&keep).await;
+    start(a);
+    Ok(paused)
+}
+
 pub async fn device_changed(
     a: &Shared,
     id: &str,
@@ -337,6 +373,11 @@ pub async fn device_changed(
                 .map_err(|_| ERROR)?;
             }
         }
+        tx.execute(
+            "DELETE FROM settings WHERE k=?1",
+            [format!("camera.local.{id}")],
+        )
+        .map_err(|_| ERROR)?;
         tx.execute("DELETE FROM cameras WHERE id=?1", [id])
             .map_err(|_| ERROR)?;
         if updated.current.is_some() {
@@ -442,7 +483,11 @@ async fn capture(
     stop: &mut watch::Receiver<bool>,
 ) -> Result<()> {
     let mut child = pkg
-        .launch(&a.recording.media, None, Some((&c.id, audio)))
+        .launch(
+            &a.recording.media,
+            None,
+            Some((&c.id, audio, c.orientation)),
+        )
         .await?;
     let mut input = child.stdin.take().ok_or("pipe")?;
     let mut lines = BufReader::new(child.stdout.take().ok_or("worker")?).lines();
@@ -635,6 +680,17 @@ async fn change(a: Shared, req: Change) -> Reply {
     if let Some(p) = &pkg
         && !stopping
     {
+        if !p.orientation
+            && a.db
+                .lock()
+                .unwrap()
+                .cameras()
+                .map_err(|_| ERROR)?
+                .iter()
+                .any(|c| c.orientation != Orientation::Normal && policy.cameras.contains(&c.id))
+        {
+            return Err(StatusCode::PRECONDITION_FAILED);
+        }
         if matches!(req.action.as_str(), "install" | "rollback") {
             m.rpc(p, json!({"op":"check"}), false).await?;
         }

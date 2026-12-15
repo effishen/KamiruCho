@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.14 · Development preview
+
+- Set rotation and reflection per camera for live view, snapshots, analysis and new recordings. Update Recording to 0.1.0-dev.5 for oriented capture.
+- Save, rename, delete and recall local pan and tilt positions without vendor presets. Existing permissions for vendor presets grant no access to local positions. Review viewer access after upgrading.
+- Dismiss movement controls with a tap outside or Escape. Select registered cameras directly in empty tiles.
+- Read and adjust supported ONVIF image settings with confirmation from the camera.
+
 ## 0.1.0-dev.13 · Development preview
 
 - Add Automation rules, history tests, local notifications and optional recording requests.

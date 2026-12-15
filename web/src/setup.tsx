@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Imaging } from "./imaging";
+import type { Orientation } from "./orientation";
 import {
   ArrowRight,
   ChevronLeft,
@@ -90,6 +92,53 @@ function Search({ choose }: { choose: (address: Address) => void }) {
   );
 }
 
+function OrientationEditor({
+  orientation,
+  busy,
+  save,
+}: {
+  orientation: Orientation;
+  busy: boolean;
+  save: (value: Orientation) => void;
+}) {
+  const [value, choose] = useState(orientation);
+  return (
+    <div className="orientation">
+      <label htmlFor="camera-orientation">Orientation</label>
+      <select
+        id="camera-orientation"
+        value={value}
+        disabled={busy}
+        onChange={(e) => choose(e.target.value as Orientation)}
+      >
+        <option value="normal">Normal</option>
+        <option value="rotate180">Rotate 180° · ceiling mount</option>
+        <option value="mirror">Mirror left and right</option>
+        <option value="vertical">Flip top and bottom</option>
+      </select>
+      <small>
+        Applies to all KamiruCho viewers, snapshots, analysis and new
+        recordings. Existing clips and camera settings stay unchanged.
+      </small>
+      {value !== orientation && (
+        <>
+          <small>
+            Recording on this camera starts a new clip and may have a short gap.
+            Visual rules for this camera will pause. Check their zones before
+            enabling them again.
+          </small>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => save(value)}
+          >
+            Apply orientation
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 function Capabilities({ cam }: { cam: Cam }) {
   const c = cam.capabilities;
   if (!c?.streamDiscovery)
@@ -111,7 +160,7 @@ function Capabilities({ cam }: { cam: Cam }) {
           c.feedback && "Position feedback",
           c.home && "Home",
           c.presets > 0 &&
-            c.presets + (c.presets === 1 ? " preset" : " presets"),
+            c.presets + (c.presets === 1 ? " local preset" : " local presets"),
         ]
           .filter(Boolean)
           .join(" · ") || "No supported pan or tilt controls"}
@@ -161,7 +210,7 @@ export function Setup({
     rename(c?.name || "");
     go(c ? "edit" : "connect");
   }
-  async function operate(action: string) {
+  async function operate(action: string, orientation?: Orientation) {
     if (!edit) return;
     if (
       action === "remove" &&
@@ -177,13 +226,21 @@ export function Setup({
         action,
         name: action === "rename" ? name : undefined,
         confirm: action === "remove",
+        orientation,
+        expected: orientation ? edit.orientation : undefined,
       });
       if (action === "remove") removed(edit);
       else {
         saved(c);
         setEdit(c);
         rename(c.name);
-        notify(action === "rename" ? "Name saved" : "Capabilities refreshed");
+        notify(
+          action === "orientation"
+            ? "Orientation saved"
+            : action === "rename"
+              ? "Name saved"
+              : "Capabilities refreshed",
+        );
       }
     } catch (e) {
       setError((e as Error).message);
@@ -243,6 +300,13 @@ export function Setup({
         ) : pane === "edit" && edit ? (
           <>
             <Capabilities cam={edit} />
+            <OrientationEditor
+              key={edit.id + edit.orientation}
+              orientation={edit.orientation || "normal"}
+              busy={busy}
+              save={(o) => operate("orientation", o)}
+            />
+            <Imaging key={edit.id} camera={edit} />
             <label>
               Name
               <input

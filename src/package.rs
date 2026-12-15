@@ -28,6 +28,7 @@ pub struct Package {
     pub version: String,
     pub digest: String,
     pub library: bool,
+    pub orientation: bool,
     sources: Vec<u8>,
 }
 
@@ -72,7 +73,7 @@ impl Package {
         {
             return err("files");
         }
-        let version = crate::extensions::recording(&files["kamirucho.json"])?;
+        let (version, orientation) = crate::extensions::recording(&files["kamirucho.json"])?;
         let digest = openssl::sha::sha256(&data)
             .iter()
             .map(|v| format!("{v:02x}"))
@@ -85,16 +86,17 @@ impl Package {
             digest,
             sources,
             library,
+            orientation,
         })
     }
     pub fn info(&self) -> Value {
-        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library})
+        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library,"orientation":self.orientation})
     }
     pub async fn launch(
         &self,
         media: &Path,
         archive: Option<&crate::archive::Grant>,
-        stream: Option<(&str, bool)>,
+        stream: Option<(&str, bool, crate::Orientation)>,
     ) -> Result<Child> {
         let mut cmd = archive.map_or_else(|| Command::new("/usr/bin/bwrap"), |dest| dest.command());
         cmd.env_clear()
@@ -148,12 +150,18 @@ impl Package {
             "-c",
             LAUNCH,
         ]);
-        if let Some((camera, audio)) = stream {
+        if let Some((camera, audio, orientation)) = stream {
             cmd.args([
                 "/package/capture.py",
                 camera,
                 if audio { "audio" } else { "silent" },
             ]);
+            if orientation != crate::Orientation::Normal {
+                if !self.orientation {
+                    return err("recording orientation");
+                }
+                cmd.arg(json!(orientation).as_str().ok_or("orientation")?);
+            }
         } else {
             cmd.arg("/package/worker.py");
         }

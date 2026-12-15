@@ -122,8 +122,17 @@ pub struct Host {
     intelligence: intelligence::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
-    operations: tokio::sync::Mutex<()>,
+    pub(crate) operations: tokio::sync::Mutex<()>,
     closing: AtomicBool,
+}
+pub(crate) fn reorient(a: &App, camera: &Camera) -> Result<usize> {
+    let db = a.db.lock().unwrap();
+    let tx = db.db.unchecked_transaction()?;
+    db.save(camera)?;
+    let paused = automation::reorient(&a.host.automation, &db, &camera.id)?;
+    tx.commit()?;
+    a.host.vision.forget(&camera.id);
+    Ok(paused)
 }
 fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
     let mut stmt = db

@@ -124,6 +124,11 @@ impl Store {
             &mut tag,
         )?;
         let blob = [&iv[..], &tag[..], &data].concat();
+        let local = format!("camera.local.{}", c.id);
+        let requires_local = !c.positions.is_empty() || c.orientation != crate::Orientation::Normal;
+        if requires_local {
+            self.save_layout(&local, "1")?;
+        }
         if c.capabilities.stream_discovery {
             self.save_layout("camera.standard.v2", "1")?;
         }
@@ -131,6 +136,10 @@ impl Store {
             "INSERT INTO cameras VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed",
             params![c.id, blob],
         )?;
+        if !requires_local {
+            self.db
+                .execute("DELETE FROM settings WHERE k=?1", [local])?;
+        }
         Ok(())
     }
     pub fn layout(&self, key: &str) -> String {

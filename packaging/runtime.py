@@ -29,12 +29,21 @@ def extensions(root):
             print("required")
 
 
+def camera(root):
+    path = root / "core.sqlite"
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+        if db.execute("SELECT 1 FROM settings WHERE k GLOB 'camera.local.*' LIMIT 1").fetchone():
+            print("required")
+
+
 def legacy(root):
     path = root / "core.sqlite"
     if not path.is_file():
         raise ValueError("no state")
     with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        if db.execute("SELECT 1 FROM settings WHERE k IN ('auth.admin.v2','camera.standard.v2') OR k LIKE 'extension.%' LIMIT 1").fetchone():
+        if db.execute("SELECT 1 FROM settings WHERE k IN ('auth.admin.v2','camera.standard.v2') OR k LIKE 'extension.%' OR k GLOB 'camera.local.*' LIMIT 1").fetchone():
             raise ValueError("new state")
         if db.execute("SELECT 1 FROM viewers WHERE grants LIKE '%preset_ids%' OR grants LIKE '%pan_until%' LIMIT 1").fetchone():
             raise ValueError("permission model")
@@ -44,6 +53,6 @@ def legacy(root):
 
 if __name__ == "__main__":
     try:
-        {"activity": activity, "legacy": legacy, "extensions": extensions}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
+        {"activity": activity, "legacy": legacy, "extensions": extensions, "camera": camera}[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
     except Exception:
         sys.exit(1)

@@ -210,8 +210,17 @@ article:focus-within {
   color: var(--muted);
   --hover: #4f827326;
 }
-.empty button {
+.empty select {
+  width: 172px;
+  max-width: 90%;
+  height: 38px;
+  padding: 0 10px;
   border: 1px solid var(--line);
+  color: inherit;
+  background: var(--base);
+}
+.empty select:hover {
+  border-color: var(--muted);
 }
 .picture {
   overflow: hidden;
@@ -515,12 +524,6 @@ input {
   background: #102622e0;
   color: var(--accent);
   font-size: 12px;
-}
-.empty button {
-  width: auto;
-  height: 38px;
-  white-space: nowrap;
-  padding: 0 14px;
 }
 @media (max-width: 480px) {
   .bottom button {
@@ -1062,15 +1065,10 @@ input {
   .grid .bar .state {
     font-size: 11px;
   }
-  .grid .empty button {
-    min-width: 0;
-    padding: 4px;
-  }
 }
 @container (max-height:155px) or (max-width:249px) {
   .grid .bottom,
   .grid .controller,
-  .grid .empty button,
   .grid .state,
   .grid .notice svg {
     display: none;
@@ -1337,4 +1335,86 @@ footer .account-link {
   justify-content: flex-start;
   gap: 10px;
   margin-top: 8px;
+}
+
+.setup .image-controls label {
+  display: grid;
+  grid-template-columns: minmax(70px, auto) minmax(60px, 1fr) 38px;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.setup .image-controls input[type="range"] {
+  min-width: 0;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.setup .image-controls output {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.move-panel .save-position,
+.preset-form button,
+.edit-position button {
+  width: auto;
+  min-width: 0;
+  padding: 0 5px;
+  gap: 4px;
+  font-size: 11px;
+}
+.move-panel .save-position {
+  background: #1d413c;
+  color: #88edd2;
+  white-space: normal;
+}
+.move-panel .preset-form {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.move-panel .preset-form input {
+  width: 100%;
+  height: 30px;
+  padding: 0 5px;
+  font-size: 13px;
+  color: white;
+  background: #162332;
+}
+.preset-form button,
+.edit-position button {
+  flex: 1;
+}
+.preset-form [role="alert"] {
+  color: #ffbda7;
+}
+.move-panel {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setup .orientation {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.setup .orientation select {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+}
+.setup .orientation small {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }

@@ -252,7 +252,7 @@ function MovementLimits({
     <details
       className="finder"
       onToggle={async (e) => {
-        if (e.currentTarget.open && cam.capabilities?.presets && !presets) {
+        if (e.currentTarget.open && !presets) {
           try {
             const res = await api("positions/" + cam.id);
             set(res.presets);
@@ -302,9 +302,9 @@ function MovementLimits({
       {(!!presets?.length || allowed.length > 0) && (
         <>
           <p>
-            Select a position to restrict this viewer to named camera presets.
-            The device sets each location. Changes made on the device can move
-            the target.
+            Select a saved position to restrict this viewer to KamiruCho
+            presets. Deleted positions stay unavailable until you change this
+            grant.
           </p>
           <label className="row">
             <input

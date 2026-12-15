@@ -23,6 +23,7 @@ pub type Receiver = watch::Receiver<Option<Arc<Picture>>>;
 struct Source {
     frames: watch::Sender<Option<Arc<Picture>>>,
     stopped: AtomicBool,
+    orientation: Orientation,
     count: AtomicU64,
     dropped: AtomicU64,
 }
@@ -43,8 +44,14 @@ impl Pool {
         }
         let key = (c.id.clone(), profile);
         let mut map = self.0.lock().unwrap();
+        if !lookup(a, &c.id)
+            .is_ok_and(|current| current.orientation == c.orientation && current.login == c.login)
+        {
+            return err("stale camera");
+        }
         map.retain(|_, s| s.strong_count() > 0);
         if let Some(source) = map.get(&key).and_then(Weak::upgrade)
+            && source.orientation == c.orientation
             && !source.stopped.load(Ordering::Acquire)
             && source.frames.receiver_count() > 0
         {
@@ -56,6 +63,7 @@ impl Pool {
         let (frames, rx) = watch::channel(None);
         let source = Arc::new(Source {
             frames,
+            orientation: c.orientation,
             stopped: AtomicBool::new(false),
             count: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
@@ -97,12 +105,18 @@ impl Drop for Pipeline {
 }
 impl Pipeline {
     fn start(source: Arc<Source>) -> Result<Self> {
-        let pipeline=gst::parse::launch(
+        let transform = match source.orientation {
+            Orientation::Normal => "",
+            Orientation::Rotate180 => "! videoflip video-direction=180",
+            Orientation::Mirror => "! videoflip video-direction=horiz",
+            Orientation::Vertical => "! videoflip video-direction=vert",
+        };
+        let pipeline=gst::parse::launch(&format!(
             "appsrc name=input is-live=true format=time block=false max-buffers=96 max-bytes=4194304 leaky-type=downstream \
              ! video/x-h264,stream-format=byte-stream,alignment=nal ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=au \
              ! avdec_h264 max-threads=1 output-corrupt=false ! videorate drop-only=true max-rate=6 \
              ! videoscale add-borders=false ! videoconvert ! video/x-raw,format=I420,width=640,height=360,pixel-aspect-ratio=1/1 \
-             ! jpegenc quality=84 ! appsink name=frames sync=false async=false max-buffers=1 drop=true"
+             {transform} ! jpegenc quality=84 ! appsink name=frames sync=false async=false max-buffers=1 drop=true")
         )?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
         let input = pipeline
             .by_name("input")

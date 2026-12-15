@@ -5,6 +5,9 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+#[path = "imaging.rs"]
+pub mod imaging;
+
 pub fn default_port() -> u16 {
     2020
 }
@@ -13,6 +16,8 @@ pub fn default_port() -> u16 {
 pub struct Services {
     media: Option<String>,
     ptz: Option<String>,
+    #[serde(default)]
+    imaging: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -23,7 +28,6 @@ pub struct Capabilities {
     pub absolute: bool,
     pub feedback: bool,
     pub home: bool,
-    pub presets: usize,
     pub clock_delta: Option<i64>,
     pub stream_discovery: bool,
 }
@@ -31,6 +35,7 @@ fn url(login: &Login, service: &str) -> String {
     match service {
         "media" => login.services.media.as_ref(),
         "ptz" => login.services.ptz.as_ref(),
+        "imaging" => login.services.imaging.as_ref(),
         _ => None,
     }
     .cloned()
@@ -63,7 +68,11 @@ fn escape(v: &str) -> String {
 async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<String> {
     let ns = format!(
         "http://www.onvif.org/{}/{service}/wsdl",
-        if service == "ptz" { "ver20" } else { "ver10" }
+        if matches!(service, "ptz" | "imaging") {
+            "ver20"
+        } else {
+            "ver10"
+        }
     );
     let now = time::OffsetDateTime::now_utc()
         .replace_nanosecond(0)?
@@ -188,6 +197,7 @@ async fn services(login: &Login) -> Result<Services> {
     Ok(Services {
         media: endpoint("Media"),
         ptz: endpoint("PTZ"),
+        imaging: endpoint("Imaging"),
     })
 }
 fn normalized(raw: &str, name: &str) -> bool {
@@ -305,7 +315,6 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
             .is_some_and(|d| matches!(field(d.root(), "HomeSupported").as_str(), "true" | "1"));
         let args = format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&token));
         capabilities.feedback = position(&login, &args).await.is_ok();
-        capabilities.presets = presets(&login, &args).await.unwrap_or_default().len();
         if !capabilities.continuous {
             token.clear()
         }
@@ -319,6 +328,8 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         token,
         urls,
         capabilities,
+        positions: vec![],
+        orientation: Default::default(),
         login,
     })
 }
@@ -338,67 +349,18 @@ async fn position(login: &Login, args: &str) -> Result<(f32, f32)> {
     }
     Ok((x, y))
 }
-async fn presets(login: &Login, args: &str) -> Result<Vec<(String, String)>> {
-    let reply = call(login, "ptz", "GetPresets", args).await?;
-    let doc = Document::parse(&reply)?;
-    let result = doc
-        .descendants()
-        .filter(|v| v.has_tag_name("Preset"))
-        .filter_map(|p| {
-            let token = p.attribute("token")?;
-            if token.is_empty() || token.len() > 256 {
-                return None;
-            }
-            let name = field(p, "Name")
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(80)
-                .collect::<String>();
-            Some((token.into(), name))
-        })
-        .take(128)
-        .collect();
-    Ok(result)
-}
-
 fn profile(c: &Camera) -> String {
     format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&c.token))
 }
 pub async fn feedback(c: &Camera) -> Result<(f32, f32)> {
     position(&c.login, &profile(c)).await
 }
-pub struct Preset {
-    pub id: String,
-    pub name: String,
-    token: String,
-}
-pub async fn destinations(c: &Camera) -> Result<Vec<Preset>> {
-    Ok(presets(&c.login, &profile(c))
-        .await?
-        .into_iter()
-        .enumerate()
-        .map(|(i, (token, name))| {
-            // Never send an ONVIF token or accept an arbitrary token from a client.
-            let hash = openssl::sha::sha256(format!("{}:{token}", c.id).as_bytes());
-            let id = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
-            Preset {
-                id,
-                name: if name.is_empty() {
-                    format!("Position {}", i + 1)
-                } else {
-                    name
-                },
-                token,
-            }
-        })
-        .collect())
-}
 pub enum Move {
     Stop,
     Velocity(f32, f32),
     Relative(f32, f32),
     Home,
-    Preset(Preset),
+    Absolute(f32, f32),
 }
 pub async fn motion(c: &Camera, op: Move) -> Result<()> {
     let args = profile(c);
@@ -418,9 +380,11 @@ pub async fn motion(c: &Camera, op: Move) -> Result<()> {
             format!(r#"<t:Translation><x:PanTilt x="{x:.5}" y="{y:.5}"/></t:Translation>"#),
         ),
         Move::Home => ("GotoHomePosition", String::new()),
-        Move::Preset(p) => (
-            "GotoPreset",
-            format!("<t:PresetToken>{}</t:PresetToken>", escape(&p.token)),
+        Move::Absolute(x, y) => (
+            "AbsoluteMove",
+            format!(
+                r#"<t:Position><x:PanTilt x="{x:.6}" y="{y:.6}"/></t:Position><t:Speed><x:PanTilt x="0.45" y="0.45"/></t:Speed>"#
+            ),
         ),
     };
     call(&c.login, "ptz", action, &(args + &suffix)).await?;

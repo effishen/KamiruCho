@@ -205,7 +205,6 @@ function Dashboard({ site }: { site: Site }) {
     [notice, notify] = useState(""),
     [light, theme] = useState(localStorage.theme === "light");
   const windows = useWindows(view, setView, focus, setFocus);
-  const [target, setTarget] = useState(-1);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -231,10 +230,6 @@ function Dashboard({ site }: { site: Site }) {
     const s = view.slots.slice();
     [s[from], s[to]] = [s[to], s[from]];
     setView({ ...view, slots: s });
-  }
-  function add(i = -1) {
-    setTarget(i);
-    open("add");
   }
   useEffect(() => {
     if (!stopping) return;
@@ -304,13 +299,7 @@ function Dashboard({ site }: { site: Site }) {
                 <UsersRound />
                 <span>Users</span>
               </button>
-              <button
-                title="Manage Kamirus"
-                onClick={() => {
-                  setTarget(-1);
-                  open("manage");
-                }}
-              >
+              <button title="Manage Kamirus" onClick={() => open("manage")}>
                 <Settings2 />
                 <span>Kamirus</span>
               </button>
@@ -413,7 +402,7 @@ function Dashboard({ site }: { site: Site }) {
             <button
               title="Add Kamiru"
               className="primary"
-              onClick={() => add()}
+              onClick={() => open("add")}
             >
               <Plus />
               <span>Add Kamiru</span>
@@ -461,7 +450,6 @@ function Dashboard({ site }: { site: Site }) {
                 options={cams}
                 assign={(id) => assign(i, id)}
                 drop={(from) => swap(from, i)}
-                add={site.admin ? () => add(i) : undefined}
               />
               {windows.handles(i)}
             </div>
@@ -555,8 +543,8 @@ function Dashboard({ site }: { site: Site }) {
             setCams(
               found ? cams.map((x) => (x.id === c.id ? c : x)) : [...cams, c],
             );
-            const i = target >= 0 ? target : view.slots.indexOf("");
-            if (i >= 0 && (!found || target >= 0)) assign(i, c.id);
+            const i = view.slots.indexOf("");
+            if (i >= 0 && !found) assign(i, c.id);
             notify("Kamiru saved");
           }}
         />

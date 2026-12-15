@@ -94,3 +94,7 @@ Use offline Ed25519 and ML-DSA-65 signing keys named `publisher-ed25519.key` and
 The envelope contains base64 `payload`, `ed25519` and `mldsa65` and a `signer` object with both public keys in base64 DER under the same algorithm names. Both signatures cover the exact decoded payload bytes. The payload is a UTF-8 JSON map of plain filenames to source text. The signed envelope is limited to 512 KiB. Core checks the signatures and manifest before requesting trust or launching the worker.
 
 Release the package as `<repository-name>.kcp` under a tag of `v` followed by its version. Add the topic `kamirucho-plugin` or `kamirucho-driver`. Use the same keys, ID, type and repository for all updates. Source inventory with `./kamirucho.sh plugins` reads local manifests. Installation always uses a verified package. Check for changes in **Updates**. An administrator must confirm changes before applying them.
+
+## Recording orientation
+
+Recording API 1 workers that accept an optional third capture argument declare the ordered enum `normal`, `rotate180`, `mirror`, `vertical` under `configuration.orientation.enum`. Core omits the argument for normal video. Each writer uses one orientation for its lifetime. A change finalises only that camera's writer. Core refuses incompatible assignments or rollbacks. Decoded frame consumers receive pixels in the selected orientation.

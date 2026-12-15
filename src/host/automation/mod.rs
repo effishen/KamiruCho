@@ -142,6 +142,30 @@ impl Book {
     }
 }
 
+pub(super) fn reorient(engine: &Engine, db: &store::Store, camera: &str) -> Result<usize> {
+    let mut book = Book::load(db)?;
+    let mut paused = 0;
+    for rule in &mut book.rules {
+        if rule.enabled && rule.plan.camera == camera && rule.plan.visual() {
+            rule.enabled = false;
+            rule.key = random();
+            rule.fired = None;
+            paused += 1;
+        }
+    }
+    if paused != 0 {
+        book.change();
+        book.save(db)?
+    }
+    engine
+        .tests
+        .lock()
+        .unwrap()
+        .retain(|_, r| r.plan.camera != camera || !r.plan.visual());
+    engine.taps.lock().unwrap().remove(camera);
+    Ok(paused)
+}
+
 pub(super) fn check(db: &store::Store) -> Result<()> {
     Book::load(db)?;
     history::spans(db)?;

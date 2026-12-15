@@ -1,6 +1,12 @@
 import { useRef, useState, useEffect } from "react";
 import { Pad, usePTZ } from "./controls";
 import {
+  paint,
+  transform,
+  usePictureInPicture,
+  type Orientation,
+} from "./orientation";
+import {
   Move,
   Maximize,
   Minimize,
@@ -8,7 +14,6 @@ import {
   Camera,
   Volume2,
   VolumeX,
-  Plus,
   GripVertical,
   LoaderCircle,
   ZoomIn,
@@ -24,6 +29,7 @@ export type Cam = {
   firmware: string;
   ptz: boolean;
   presetOnly?: boolean;
+  orientation?: Orientation;
   extensions?: string[];
   removed?: boolean;
   capabilities?: {
@@ -49,6 +55,19 @@ export async function api(path: string, body?: unknown) {
   });
   if (r.status === 401 && path !== "login" && path !== "site")
     location.reload();
+  if (r.status === 412 && (path === "plugins" || path.startsWith("device/")))
+    throw new Error(
+      "Update Recording to support this camera orientation, or remove the camera from Recording.",
+    );
+  if (!r.ok && path.startsWith("positions/")) {
+    throw new Error(
+      r.status === 409
+        ? "Check for a duplicate name or full list. Wait for the camera to stop and try again."
+        : r.status === 404
+          ? "This preset is no longer available."
+          : "Position unavailable. Check the camera and try again.",
+    );
+  }
   if (!r.ok)
     throw new Error(
       r.status === 408
@@ -201,7 +220,6 @@ export function Tile({
   expand,
   assign,
   options,
-  add,
   index = 0,
   drop,
   owner,
@@ -216,7 +234,6 @@ export function Tile({
   expand?: () => void;
   assign?: (id: string) => void;
   options?: Cam[];
-  add?: () => void;
   index?: number;
   drop?: (from: number) => void;
   owner?: string;
@@ -233,8 +250,49 @@ export function Tile({
   const profile = quality || (large || cam?.profiles.length === 1 ? 1 : 2);
   const { video, status } = useStream(cam?.id, profile, cam?.listen !== false);
   const live = status === "Live";
+  const pictureInPicture = usePictureInPicture(
+    video,
+    cam?.id,
+    live,
+    cam?.orientation,
+  );
   useEffect(() => onReady?.(live), [live, onReady]);
   const ptz = usePTZ(cam?.ptz && live && !preview ? cam.id : undefined);
+  const tile = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!controls) return;
+    function dismiss() {
+      ptz.stop();
+      ptz.point(false);
+      toggle(false);
+    }
+    if (!cam?.ptz || !live) {
+      dismiss();
+      return;
+    }
+    function outside(e: Event) {
+      const node = e.target;
+      if (node instanceof Element && tile.current?.contains(node)) {
+        if (node.closest(".pad, .move-panel, [data-ptz-trigger]")) return;
+        if (ptz.aim && node.closest(".picture")) return;
+      }
+      dismiss();
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        dismiss();
+      }
+    }
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("click", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("click", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [controls, live, cam?.ptz, ptz.aim, ptz.stop, ptz.point]);
   const bound = (v: number, z: number) =>
     Math.min(50 * (z - 1), Math.max(-50 * (z - 1), v));
   function scale(v: number) {
@@ -247,7 +305,7 @@ export function Tile({
       canvas = document.createElement("canvas");
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
-    canvas.getContext("2d")!.drawImage(v, 0, 0);
+    paint(v, canvas, cam?.orientation);
     canvas.toBlob(
       (blob) => {
         if (blob) {
@@ -268,7 +326,9 @@ export function Tile({
       value={cam?.id || ""}
       onChange={(e) => assign?.(e.target.value)}
     >
-      <option value="">Empty tile</option>
+      <option value="" disabled={!cam}>
+        {cam ? "Empty tile" : "Select a Kamiru"}
+      </option>
       {options?.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name}
@@ -286,22 +346,13 @@ export function Tile({
   if (!cam)
     return (
       <article className="empty" {...drag}>
-        {add ? (
-          <button onClick={add}>
-            <Plus />
-            Add Kamiru
-          </button>
-        ) : (
-          <span>
-            {options?.length ? "Select a Kamiru" : "No cameras assigned"}
-          </span>
-        )}
-        {!!options?.length && select}
+        {options?.length ? select : <span>No cameras assigned</span>}
       </article>
     );
   return (
     <article
       {...drag}
+      ref={tile}
       data-state={status}
       tabIndex={0}
       onBlur={(e) => {
@@ -329,7 +380,10 @@ export function Tile({
           ptz.aim ? "picture aiming" : zoom > 1 ? "picture zoomed" : "picture"
         }
         onClick={(e) => {
-          if (ptz.aim && video.current) ptz.center(video.current, e);
+          if (ptz.aim && video.current) {
+            ptz.center(video.current, e);
+            toggle(false);
+          }
         }}
         onDoubleClick={floating && !large ? undefined : expand}
         onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
@@ -353,7 +407,14 @@ export function Tile({
           ref={video}
           style={{
             transform:
-              "translate(" + pan[0] + "%," + pan[1] + "%) scale(" + zoom + ")",
+              "translate(" +
+              pan[0] +
+              "%," +
+              pan[1] +
+              "%) scale(" +
+              zoom +
+              ")" +
+              transform(cam.orientation),
             opacity: live ? 1 : 0,
           }}
         />
@@ -449,12 +510,7 @@ export function Tile({
               <button
                 title="Picture in picture"
                 disabled={!live}
-                onClick={() => {
-                  const el = video.current;
-                  if (el && document.pictureInPictureElement === el)
-                    document.exitPictureInPicture().catch(() => {});
-                  else el?.requestPictureInPicture().catch(() => {});
-                }}
+                onClick={pictureInPicture}
               >
                 <PictureInPicture2 />
               </button>
@@ -475,6 +531,8 @@ export function Tile({
             {cam.ptz && (
               <button
                 title="Pan and tilt"
+                data-ptz-trigger
+                aria-expanded={controls}
                 disabled={!live}
                 className={controls ? "active" : ""}
                 onClick={() => {

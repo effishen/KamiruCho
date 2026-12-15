@@ -33,7 +33,12 @@ compatible_release(){
     verify_release "$dir" || { log "candidate failed integrity check";return 1; }
     if [[ -s "$dir/VERSION" ]];then
         [[ "$("$dir/kamirucho" --version)" == "$(<"$dir/VERSION")" ]] || return 1
-        local extensions
+        local extensions camera
+        camera=$(python3 -IB packaging/runtime.py camera) || return 1
+        if [[ "$camera" == required && "$("$dir/kamirucho" --local-camera-api)" != 1 ]];then
+            log "candidate cannot preserve local presets and orientation, keep the current release"
+            return 1
+        fi
         extensions=$(python3 -IB packaging/runtime.py extensions) || return 1
         if [[ "$extensions" == required ]] && ! "$dir/kamirucho" --extension-api >/dev/null;then
             log "candidate lacks the worker API, keep this release or remove the affected extensions first"

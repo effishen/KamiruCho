@@ -31,10 +31,18 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 ## Live view
 
 1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account.
-2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**.
+2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. In an empty tile, select a camera you already added.
 3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
-5. On supported heads, open **Pan and tilt** and hold an arrow. Release to stop. A focused tile also accepts arrow keys. Open the centre button for speed, a joystick, camera presets and supported home controls. To aim, choose **Move towards a point** and tap the picture. This is a short approximate step. Check the image after each move. Preset movement is time limited. **Override** lets an administrator stop an active controller. **Group movement** sends a small step to each selected camera. An acknowledgement confirms receipt only.
+5. On supported heads, open **Pan and tilt** and hold an arrow. Release to stop. A focused tile also accepts arrow keys. Open the centre button for speed, a joystick, local presets and supported home controls. To aim, choose **Move towards a point** and tap the picture. This is a short approximate step. Check the image after each move. Preset movement is time limited. **Override** lets an administrator stop an active controller. **Group movement** sends a small step to each selected camera. An acknowledgement confirms receipt only.
+
+### Presets and orientation
+
+- To save a direction, let the camera stop. As an administrator open **Pan and tilt → Movement options → Save current position**, enter a name and select **Save**. Select a preset and press **Go** to return. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
+- Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
+- Under **Manage Kamirus → Edit → Orientation**, select **Rotate 180°** for an upside-down installation, **Mirror left and right**, **Flip top and bottom** or **Normal**. Choose **Apply orientation**. This affects live view, snapshots, movement directions, analysis and future recordings. Existing recordings stay unchanged. Review zones and re-enable paused visual rules after a change.
+- Install Recording 0.1.0-dev.5 or later for oriented capture. Changing orientation closes just that camera's current segment. There can be a short gap until the next usable video key frame. Use a player that supports MP4 display matrices.
+- Under **Image settings**, read the camera's supported controls. Applying an adjustment here changes the physical camera. Check the confirmation before leaving.
 
 **Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 RTSP profile addresses. Use **Kamirus → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
 
@@ -51,7 +59,7 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 
 ## Users and access
 
-Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named camera presets. The physical device defines each preset target. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
+Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. If a preset is deleted, access to it stays revoked even if a new position uses the same name. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
 
 ## System health
 

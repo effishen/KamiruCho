@@ -23,6 +23,9 @@ pub struct Engine {
     failure: AtomicBool,
 }
 impl Engine {
+    pub(super) fn forget(&self, camera: &str) {
+        self.latest.lock().unwrap().remove(camera);
+    }
     pub(super) fn with<T>(&self, a: &App, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap();
         if db.is_none() {
@@ -255,6 +258,9 @@ async fn sample(
         if !g.valid(&a) {
             break;
         }
+        if rx.borrow().is_none() {
+            break;
+        }
         a.host.automation.accept(&camera, &g.revision, &row);
         if row["sampled"] == true
             || row["areas"].is_array()
@@ -278,7 +284,11 @@ async fn sample(
         if !g.valid(&a) {
             break;
         }
-        engine.latest.lock().unwrap().insert(
+        let mut latest = engine.latest.lock().unwrap();
+        if rx.borrow().is_none() {
+            break;
+        }
+        latest.insert(
             camera.clone(),
             Latest {
                 picture: shot,

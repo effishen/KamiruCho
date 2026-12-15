@@ -127,6 +127,24 @@ async fn watchdog(head: Head) {
     }
 }
 
+/// Stored only inside the encrypted camera record. IDs stay unique when a
+/// name is reused so a viewer never inherits access to a replacement target.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+pub struct Position {
+    pub id: String,
+    name: String,
+    x: f32,
+    y: f32,
+}
+
+fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
+    c.positions
+        .iter()
+        .filter(|p| allowed.is_empty() || allowed.contains(&p.id))
+        .map(|p| json!({"id":p.id,"name":p.name}))
+        .collect()
+}
+
 pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Reply {
     let s = session(&a, &h)?;
     let grant = s.permissions(&id);
@@ -137,27 +155,124 @@ pub async fn positions(State(a): State<Shared>, h: HeaderMap, Path(id): Path<Str
     if c.token.is_empty() {
         return Err(BAD);
     }
-    onvif::verify(&c)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let presets = if c.capabilities.presets > 0 {
-        onvif::destinations(&c)
-            .await
-            .map_err(|_| StatusCode::BAD_GATEWAY)?
-            .into_iter()
-            .filter(|p| grant.preset_ids.is_empty() || grant.preset_ids.contains(&p.id))
-            .map(|p| json!({"id":p.id,"name":p.name}))
-            .collect::<Vec<_>>()
-    } else {
-        vec![]
-    };
-    let feedback = if c.capabilities.feedback && grant.preset_ids.is_empty() {
+    let feedback = if c.capabilities.feedback
+        && grant.preset_ids.is_empty()
+        && onvif::verify(&c).await.is_ok()
+    {
         onvif::feedback(&c).await.ok()
     } else {
         None
     };
     log("ptz.read", &id);
-    Ok(Json(json!({"presets":presets,"feedback":feedback})))
+    Ok(Json(
+        json!({"presets":list(&c,&grant.preset_ids),"feedback":feedback}),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub enum EditPosition {
+    Save { name: String },
+    Rename { id: String, name: String },
+    Remove { id: String, confirm: bool },
+}
+
+fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> Result<String, StatusCode> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
+        return Err(BAD);
+    }
+    if c.positions
+        .iter()
+        .any(|p| Some(p.id.as_str()) != except && p.name.to_lowercase() == name.to_lowercase())
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(name.into())
+}
+
+pub async fn edit_position(
+    State(a): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(edit): Json<EditPosition>,
+) -> Reply {
+    let s = session(&a, &h)?;
+    s.require_admin()?;
+    let _devices = a.camera_ops.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let mut c = lookup(&a, &id)?;
+    let head = a.controls.head(&id);
+    let lease = head.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if lease.is_some() {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut feedback = None;
+    let (op, selected) = match edit {
+        EditPosition::Save { name } => {
+            if c.token.is_empty() || !c.capabilities.feedback || !c.capabilities.absolute {
+                return Err(BAD);
+            }
+            if c.positions.len() >= 128 {
+                return Err(StatusCode::CONFLICT);
+            }
+            let name = valid_name(&c, &name, None)?;
+            log("ptz.preset.read_position", &id);
+            onvif::verify(&c)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            let (a, b) = onvif::feedback(&c)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            tokio::time::sleep(Duration::from_millis(240)).await;
+            let (x, y) = onvif::feedback(&c)
+                .await
+                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            if (x - a).hypot(y - b) > 0.002 {
+                log("ptz.preset.unstable", &id);
+                return Err(StatusCode::CONFLICT);
+            }
+            feedback = Some((x, y));
+            let key = crate::random() + &crate::random();
+            c.positions.push(Position {
+                id: key.clone(),
+                name,
+                x,
+                y,
+            });
+            ("save", key)
+        }
+        EditPosition::Rename { id, name } => {
+            let name = valid_name(&c, &name, Some(&id))?;
+            c.positions
+                .iter_mut()
+                .find(|p| p.id == id)
+                .ok_or(StatusCode::NOT_FOUND)?
+                .name = name;
+            ("rename", id)
+        }
+        EditPosition::Remove { id, confirm: true } => {
+            let index = c
+                .positions
+                .iter()
+                .position(|p| p.id == id)
+                .ok_or(StatusCode::NOT_FOUND)?;
+            c.positions.remove(index);
+            ("remove", String::new())
+        }
+        _ => return Err(BAD),
+    };
+    if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    a.db.lock().unwrap().save(&c).map_err(|_| ERROR)?;
+    a.notify();
+    log(
+        &format!("ptz.preset.{op}"),
+        &format!("{id} actor={}", s.actor()),
+    );
+    Ok(Json(
+        json!({"presets":list(&c,&[]),"selected":selected,"feedback":feedback}),
+    ))
 }
 
 #[derive(Clone, Default, serde::Deserialize)]
@@ -314,7 +429,7 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             l.deadline = issued + Duration::from_millis(650);
             return Ok(());
         }
-        let (x, y) = (cmd.x, cmd.y);
+        let (x, y) = c.orientation.direction(cmd.x, cmd.y);
         let length = x.hypot(y);
         let op = match action {
             "velocity"
@@ -327,14 +442,16 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
                 onvif::Move::Relative(x, y)
             }
             "home" if c.capabilities.home => onvif::Move::Home,
-            "preset" if c.capabilities.presets > 0 => {
-                let p = onvif::destinations(&c)
-                    .await
-                    .map_err(|_| StatusCode::BAD_GATEWAY)?
-                    .into_iter()
+            "preset" if c.capabilities.absolute && c.capabilities.feedback => {
+                // Only a saved local target can be recalled. Check under the
+                // same lock used by deletion, including for restricted users.
+                let current = lookup(&a, &id)?;
+                let saved = current
+                    .positions
+                    .iter()
                     .find(|p| p.id == cmd.preset)
                     .ok_or(BAD)?;
-                onvif::Move::Preset(p)
+                onvif::Move::Absolute(saved.x, saved.y)
             }
             _ => return Err(BAD),
         };
@@ -348,7 +465,8 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
                 })?
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
         }
-        if !active() || lookup(&a, &id)?.login != c.login {
+        let current = lookup(&a, &id)?;
+        if !active() || current.login != c.login || current.orientation != c.orientation {
             log("ptz.request_expired", &id);
             return Err(StatusCode::REQUEST_TIMEOUT);
         }
