@@ -25,7 +25,8 @@ impl Process {
         cmd.env_clear().args([
             "--unshare-all",
             "--unshare-user",
-            "--disable-userns",
+            // The bootstrap denies unshare, clone and setns before any package
+            // runs. ProtectKernelTunables keeps /proc/sys read-only in service mode.
             "--die-with-parent",
             "--new-session",
             "--clearenv",
