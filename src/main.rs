@@ -521,6 +521,7 @@ async fn run() -> Result<()> {
         .route("/api/login",post(signin))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
+        .route("/api/intelligence",post(host::intelligence::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/vision",post(host::vision::handle).layer(DefaultBodyLimit::max(800000)))
         .route("/api/extensions",get(host::status).post(host::edit).layer(DefaultBodyLimit::max(600000)))
         .route("/api/plugins",get(recording::status).post(recording::edit).layer(DefaultBodyLimit::max(300000)))

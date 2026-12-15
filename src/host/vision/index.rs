@@ -149,15 +149,17 @@ pub struct Filter {
     pub clip: String,
     pub limit: Option<usize>,
     pub observations: bool,
+    pub omit_lost: bool,
     pub cursor: Option<(i64, i64)>,
 }
 
 fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<u64> {
-    if !f.label.is_empty()
-        && !item["label"]
-            .as_str()?
-            .to_ascii_lowercase()
-            .contains(&f.label.to_ascii_lowercase())
+    if f.omit_lost && item["state"] == "lost"
+        || !f.label.is_empty()
+            && !item["label"]
+                .as_str()?
+                .to_ascii_lowercase()
+                .contains(&f.label.to_ascii_lowercase())
         || !f.color.is_empty() && item["color"] != f.color
         || !f.state.is_empty() && item["state"] != f.state
         || !f.track.is_empty() && item["track"] != f.track

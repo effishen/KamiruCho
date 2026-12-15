@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.12 · Development preview
+
+- Add the Intelligence panel with local questions, linked playback, reference search and editable rule proposals.
+- Check camera permissions across plugins and distinguish a lost track from a positive detection.
+- Offer private model connections with encrypted profiles, optional key pinning and explicit single-still approval.
+
 ## 0.1.0-dev.11 · Development preview
 
 - Share a bounded frame decoder across authorised consumers of each camera profile.

@@ -1,0 +1,196 @@
+.intelligence {
+  margin-bottom: 24px;
+}
+.question-tools,
+.question,
+.rule-days,
+.rule-fields,
+.question-answer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.question-tools > *,
+.question > *,
+.rule-fields > *,
+.question-answer > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.vision-panel .question-tools > details {
+  border: 0;
+  margin: 0;
+}
+.question-tools summary {
+  color: var(--accent);
+}
+.question-tools details[open] {
+  order: 4;
+  flex-basis: 100%;
+}
+.question-tools > select {
+  flex: 1 1 154px;
+}
+.question-tools .reference-file {
+  position: relative;
+}
+.question-tools .reference-file input {
+  margin: 0;
+  height: 100%;
+}
+.question {
+  padding: 5px 0 12px;
+}
+.plugins .question input {
+  flex: 1 1 300px;
+  height: 44px;
+  margin: 0;
+  color: inherit;
+}
+.intelligence .question button {
+  height: 42px;
+}
+.intelligence .prompts button {
+  min-height: 34px;
+  white-space: normal;
+  text-align: left;
+}
+.intelligence .reply,
+.model-reply {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  background: var(--base);
+  border-radius: 12px;
+  padding: 16px;
+}
+.intelligence .reply strong {
+  color: var(--accent);
+}
+.intelligence .reply p,
+.intelligence .model-reply p {
+  margin: 8px 0;
+  color: inherit;
+  font-size: 14px;
+}
+.intelligence .model-reply p {
+  white-space: pre-wrap;
+}
+.intelligence .past,
+.intelligence .hit-list {
+  max-height: 410px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.intelligence .past button,
+.intelligence .result-time {
+  height: auto;
+  min-height: 34px;
+  padding: 5px 0;
+  text-align: left;
+  justify-content: start;
+  white-space: normal;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.intelligence .question-answer {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 1.3fr);
+  gap: 16px;
+  align-items: start;
+}
+.intelligence .hit {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+}
+.intelligence .hit:has([aria-pressed="true"]) {
+  background: var(--base);
+  border-radius: 8px;
+}
+.intelligence .result-time {
+  color: var(--accent);
+}
+.intelligence .hit .vision-tools {
+  margin: 3px 0;
+}
+.intelligence .hit .vision-tools button {
+  padding: 5px 8px;
+  min-height: 28px;
+}
+.intelligence .vision-caption {
+  margin: 0 0 6px;
+}
+.intelligence .vision-image p {
+  max-width: 90%;
+  text-align: center;
+}
+.intelligence .question-answer .prompts,
+.model-settings .vision-tools {
+  margin-top: 12px;
+}
+.model-settings .model-image {
+  margin-top: 12px;
+  max-width: 480px;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.model-image img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+.rule-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  align-items: end;
+}
+.plugins .rule-fields label {
+  font-size: 13px;
+}
+.plugins .rule-fields label :is(input:not([type="checkbox"]), select) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 5px 0 0;
+  height: 39px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+}
+.plugins .rule-days {
+  margin: 10px 0;
+}
+.plugins .rule-days .plugline {
+  border: 0;
+  min-height: 30px;
+}
+.plugins .intelligence .model-settings select {
+  max-width: 100%;
+}
+@media (max-width: 740px) {
+  .intelligence .question-answer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .intelligence .hit-list {
+    max-height: 226px;
+  }
+  .question .primary {
+    flex-grow: 1;
+  }
+  .question-tools .vision-dates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .intelligence .vision-tools button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .intelligence .vision-head strong {
+    flex: 1 1 100%;
+  }
+}

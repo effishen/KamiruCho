@@ -83,6 +83,9 @@ fn field(schema: &Value, value: &Value) -> bool {
 fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
+        "observations.read" | "rules.propose" | "model.prompt" | "frames.still" => {
+            m.id == super::intelligence::ID
+        }
         "frames.sample" | "recordings.analyze" | "observations.write" | "models.local" => {
             m.id == super::vision::ID
         }

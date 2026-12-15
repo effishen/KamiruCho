@@ -288,7 +288,9 @@ export function Plugins({
         "plugins " +
         (page === "Recordings" ||
         (page === "Installed" &&
-          selected?.pack.manifest.id === "effishen.vision" &&
+          ["effishen.vision", "effishen.intelligence"].includes(
+            selected?.pack.manifest.id || "",
+          ) &&
           selected?.worker?.online) ||
         (page === "Assignments" && registry.items.length >= 3)
           ? "wide"

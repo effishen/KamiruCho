@@ -1,5 +1,5 @@
 //! Scope every image to the active worker generation. Do not store pixels.
-mod index;
+pub(super) mod index;
 mod review;
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -23,7 +23,7 @@ pub struct Engine {
     failure: AtomicBool,
 }
 impl Engine {
-    fn with<T>(&self, a: &App, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    pub(super) fn with<T>(&self, a: &App, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let mut db = self.db.lock().unwrap();
         if db.is_none() {
             *db = Some(index::open(&a.state)?)
@@ -279,7 +279,7 @@ pub struct Command {
     jpeg: Option<String>,
     clip: Option<String>,
 }
-static READS: Semaphore = Semaphore::const_new(3);
+pub(super) static READS: Semaphore = Semaphore::const_new(3);
 static REPLAY: Semaphore = Semaphore::const_new(1);
 
 pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Command>) -> Reply {

@@ -68,6 +68,12 @@ Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `m
 
 Messages for `frame` or `replay` include a logical camera ID, a UTC timestamp in milliseconds and a base64 JPEG. Replay has a separate job ID. Returned observations include a model version, change score, scene features and objects. Image coordinates use 0–1000 on each axis. A box is an array of left, top, right and bottom. An object may carry a short track ID within one camera sequence. A new sequence can start after a gap or restart. A detection and a reviewer decision are stored separately.
 
+## Local questions
+
+The signed Intelligence worker requests `observations.read`, `rules.propose`, `model.prompt` and `frames.still`. Core intersects camera grants with the active Vision worker before searching. It validates the search fields and handles playback separately. The worker interprets questions and returns proposed fields. It cannot create active rules.
+
+Core encrypts saved model profiles in the vault. It accepts an explicit per-request destination and checks its revision. A still is bound to one session, camera and worker generation. It expires after 45 seconds, on discard or upon use. Core sends only administrator-approved content to the selected model with no HTTP redirects. The worker receives no provider keys. LAN connections require TLS 1.3 and offer X25519MLKEM768 with classical fallback for compatible endpoints.
+
 ## Build and release
 
 Run the source check from the Core checkout. Add a separate `--module name.py` for each helper. Only explicitly listed sources enter the package.

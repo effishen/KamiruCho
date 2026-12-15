@@ -155,6 +155,12 @@ Install the signed package, assign cameras and enable **Vision**. Drag over an a
 
 The index holds local observations and image features. Protect it like recordings. Detections, colour matches and tracks are approximate. Check the original clip. See [Vision instructions](https://github.com/effishen/KamiruCho-Plugin-Vision#investigate) for sampling, storage and model limits.
 
+## Questions and drafts
+
+[Get Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) to ask local questions, follow a result to a timestamp or draft an inactive rule. Assign the same cameras to Vision and Intelligence for indexed search. Select a result to play its recording when available. Use **Reference image** to look for a similar appearance. Check the interpreted filters, coverage and original clip.
+
+No model server is required. An optional private server receives only explicit requests. Stills require a separate permission and a reviewed send. Clips and audio cannot be submitted to the model. Read the [model setup and privacy instructions](https://github.com/effishen/KamiruCho-Plugin-Intelligence#optional-model-servers) before use.
+
 ## License
 
 GNU GPL version 3. See [LICENSE](LICENSE). Dependencies retain their respective licenses.

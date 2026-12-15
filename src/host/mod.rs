@@ -2,6 +2,7 @@
 //! credentials or user sessions. Each assignment change creates a new grant.
 mod bundle;
 mod github;
+pub mod intelligence;
 pub mod vision;
 mod worker;
 use crate::*;
@@ -116,6 +117,7 @@ impl Slot {
 #[derive(Default)]
 pub struct Host {
     vision: vision::Engine,
+    intelligence: intelligence::Engine,
     slots: Mutex<BTreeMap<String, Slot>>,
     quarantined: Mutex<BTreeSet<String>>,
     operations: tokio::sync::Mutex<()>,
@@ -485,6 +487,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 tx.execute("DELETE FROM vault WHERE k=?1", [retained(id)])
                     .map_err(|_| ERROR)?;
             }
+            if id == intelligence::ID {
+                intelligence::forget(&db).map_err(|_| ERROR)?;
+            }
             tx.execute("DELETE FROM vault WHERE k=?1", [key(id)])
                 .map_err(|_| ERROR)?;
             tx.commit().map_err(|_| ERROR)?;
@@ -492,6 +497,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         host.slots.lock().unwrap().remove(id);
         if id == vision::ID {
             host.vision.clear(&a, keep).map_err(|_| ERROR)?;
+        }
+        if id == intelligence::ID {
+            host.intelligence.clear();
         }
         log("extension.removed", id);
         a.notify();
@@ -635,6 +643,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         .lock()
         .unwrap()
         .insert(id.into(), Slot::new(item, worker));
+    if id == intelligence::ID {
+        host.intelligence.clear();
+    }
     log(
         "extension.applied",
         &format!("{id} action={} active={run}", c.action),

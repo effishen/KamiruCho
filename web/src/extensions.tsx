@@ -14,6 +14,7 @@ import {
 import { api, type Cam } from "./live";
 import "./extensions.css";
 import { Vision } from "./vision";
+import { Intelligence } from "./intelligence";
 
 type Field = {
   label?: string;
@@ -480,6 +481,9 @@ export function Extension({
           ? assigned.map((c) => c.name).join(", ")
           : "Assign cameras"}
       </button>
+      {m.id === "effishen.intelligence" && running && (
+        <Intelligence cams={assigned} />
+      )}
       {m.id === "effishen.vision" && running && (
         <Vision key={item.revision} cams={assigned} />
       )}
