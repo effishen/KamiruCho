@@ -6,6 +6,7 @@
 - Right-click a live picture and open **Presets**. Save the current direction by name in KamiruCho or recall a saved position. Restricted viewers see only their assigned positions.
 - Manage Intelligence from **Settings → Plugins → Intelligence**. Coverage links directly there. Disabling or removing a plugin now requires confirmation. Cancelling leaves the current settings in place.
 - Review the consequences before stopping recording, changing expiry to delete clips, removing saved items, deleting rules or revoking access.
+- Show which cameras are recording without audio under **Recordings → Settings**. With Recording 0.1.0-dev.9, the next suitable key frame can bring sound back without restarting recording. Spread clock adjustments over multiple frames.
 - Finish an H.264 recording at a complete picture boundary when stopped between slices.
 - Open **Intelligence → AI Models** to choose the built-in engine or optional models separately for search results, alerts and individual stills. Detection, indexing and rules stay local.
 - Enter a private server address to list compatible models automatically. HTTPS is preferred. A private HTTP address needs explicit approval before lookup.

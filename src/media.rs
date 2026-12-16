@@ -353,7 +353,9 @@ impl Streams {
 fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()> {
     // TCP can deliver a burst after a stall. Follow the RTP media clock
     // and bound reordering without stretching frame times to packet arrival.
-    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp buffer-mode=none latency=480 tcp-timeout=5000000 drop-on-latency=true \
+    // A returning microphone can change RTCP's video alignment. Spread a
+    // clock correction over pictures instead of introducing a jump in one.
+    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp buffer-mode=none max-ts-offset-adjustment=2000000 latency=480 tcp-timeout=5000000 drop-on-latency=true \
         src. ! application/x-rtp,media=video,encoding-name=H264 ! queue name=avc-in ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
         src. ! application/x-rtp,media=video,encoding-name=H265 ! queue name=hevc-in ! rtph265depay ! h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! appsink name=hevc sync=false async=false \
         src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue name=audio-in ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;

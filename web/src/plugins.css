@@ -382,6 +382,12 @@
   line-height: 1.5;
   color: var(--muted);
 }
+.clip-progress .audio-missing {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.clip-progress:has(.audio-missing),
 .clip-progress.overdue {
   color: inherit;
   border-left: 3px solid #dc8220;

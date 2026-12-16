@@ -611,8 +611,14 @@ async fn capture(
                 let Some(line)=line? else{healthy=false;break};
                 let data:Value=serde_json::from_str(&line)?;
                 match data["event"].as_str(){
-                    Some("writing")=>{writing=true;a.recording.report(&c.id,"Recording");},
-                    Some("audio_unavailable")=>log("recording.video_only",&c.id),
+                    Some("writing")=>{
+                        writing=true;
+                        a.recording.report(&c.id,"Recording");
+                        if audio && let Some(present)=data["audio"].as_bool(){
+                            a.recording.audio_missing(&c.id,!present);
+                        }
+                    },
+                    Some("audio_unavailable") if audio=>a.recording.audio_missing(&c.id,true),
                     Some("committed")=>{
                         a.recording.committed(&c.id);
                         host::vision::new_recordings(a);

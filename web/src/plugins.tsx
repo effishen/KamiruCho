@@ -110,6 +110,7 @@ type ClipSave = {
   lastSavedSeconds: number | null;
   awaiting: boolean;
   overdue: boolean;
+  audioMissing: boolean;
 };
 
 function ClipProgress({ save }: { save?: ClipSave }) {
@@ -123,6 +124,11 @@ function ClipProgress({ save }: { save?: ClipSave }) {
         : Math.floor(seconds / 60) + " min";
   return (
     <small className={"clip-progress" + (save.overdue ? " overdue" : "")}>
+      {save.audioMissing && (
+        <span className="audio-missing" role="status">
+          Recording video only. The camera’s audio is unavailable.
+        </span>
+      )}
       {age && "Last clip saved " + age + " ago. "}
       {save.overdue
         ? "No new clip for at least a minute. Check the camera and storage."

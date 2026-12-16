@@ -144,7 +144,7 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
       let negotiated = false,
         presented = 0,
         checking = false,
-        refreshed = false;
+        rebinds = 0;
       function attach() {
         // Share one media element binding across both tracks.
         if (
@@ -181,11 +181,10 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         }
         frame = el.requestVideoFrameCallback(received);
       };
-      // Occasionally WebKit starts decoding but paints only the first frame.
-      // Rebind the same tracks once, without opening another camera session.
+      // A WebKit renderer can decode without painting even after a rebind.
+      // Retry the same tracks and reset the media element on the second try.
       async function checkPresentation() {
-        if (checking || refreshed || document.hidden || el.srcObject !== stream)
-          return;
+        if (checking || document.hidden || el.srcObject !== stream) return;
         checking = true;
         const before = presented;
         try {
@@ -200,8 +199,15 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
               decoded = Math.max(decoded, r.framesDecoded ?? 0);
           });
           if (decoded < 6) return;
-          refreshed = true;
+          if (rebinds >= 2) {
+            if (performance.now() - last > 2500) restart();
+            return;
+          }
           el.cancelVideoFrameCallback(frame);
+          if (++rebinds === 2) {
+            el.srcObject = null;
+            el.load();
+          }
           presented = 0;
           stream = new MediaStream(stream.getTracks());
           attach();
@@ -523,7 +529,6 @@ export function Tile({
               zoom +
               ")" +
               transform(cam.orientation),
-            opacity: live ? 1 : 0,
           }}
         />
         {!live && (

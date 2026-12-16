@@ -10,6 +10,7 @@ pub(super) struct Tracker {
     saved: Option<Instant>,
     current: bool,
     warned: bool,
+    audio_missing: bool,
 }
 
 #[derive(Serialize)]
@@ -18,6 +19,7 @@ pub(super) struct Save {
     last_saved_seconds: Option<u64>,
     awaiting: bool,
     overdue: bool,
+    audio_missing: bool,
 }
 
 impl Tracker {
@@ -27,6 +29,7 @@ impl Tracker {
             saved: None,
             current: false,
             warned: false,
+            audio_missing: false,
         }
     }
 
@@ -34,6 +37,7 @@ impl Tracker {
         // Retain the last known save time across retries. A new worker must
         // commit its own clip before its connection can be confirmed.
         self.current = false;
+        self.audio_missing = false;
     }
 
     fn snapshot(&self, now: Instant) -> Save {
@@ -42,6 +46,7 @@ impl Tracker {
                 .saved
                 .map(|t| now.saturating_duration_since(t).as_secs()),
             awaiting: !self.current,
+            audio_missing: self.audio_missing,
             overdue: now.saturating_duration_since(self.saved.unwrap_or(self.started)) >= OVERDUE,
         }
     }
@@ -91,6 +96,23 @@ pub(crate) struct Activity {
 }
 
 impl Manager {
+    pub(super) fn audio_missing(&self, id: &str, missing: bool) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(job) = state.jobs.get_mut(id)
+            && job.progress.audio_missing != missing
+        {
+            job.progress.audio_missing = missing;
+            log(
+                if missing {
+                    "recording.video_only"
+                } else {
+                    "recording.audio_restored"
+                },
+                id,
+            );
+        }
+    }
+
     pub(super) fn committed(&self, id: &str) {
         let mut s = self.state.lock().unwrap();
         if s.status.get(id).is_some_and(|v| v == "Recording")

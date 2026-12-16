@@ -230,6 +230,8 @@ article:where([data-state], .empty, .review-slot):focus-within {
 .feed-notice {
   position: absolute;
   inset: 0;
+  /* Cover connecting video without hiding it from the renderer. */
+  background: #050709;
   color: #b4c0ce;
 }
 video {
