@@ -46,6 +46,28 @@ export type Incident = {
 export const matchCamera = (c: HistoryCam, clip: Clip) =>
   c.id.replaceAll("-", "") === clip.camera;
 
+export async function playbackBlob(
+  id: string,
+  signal: AbortSignal,
+  profile: "compatible" | "timeline-fast" = "compatible",
+) {
+  // Stagger retries when concurrent verification or decoding fills the
+  // bounded slots. Permission and integrity failures remain immediate.
+  for (let n = 0; ; n++) {
+    const r = await fetch("/api/recordings/" + id, {
+      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": profile },
+      signal,
+    });
+    if (r.status === 401) location.reload();
+    if (r.status === 429 && n < 8 && !signal.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 250 * (n + 1)));
+      continue;
+    }
+    if (!r.ok) throw Error();
+    return r.blob();
+  }
+}
+
 export async function download(
   ids: string[],
   evidence = false,

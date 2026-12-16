@@ -204,9 +204,11 @@ Use an empty directory with durable sync and atomic hard links or no-replace ren
 
 ### Investigations
 
-Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse and extreme speeds use a series of muted seeks. The frames you see depend on the browser and decoder.
+Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse plays silently. At 4× and above, silent views use a series of seeks timed to the shared playhead. The selected audio view can play forward with sound from 0.25× to 8× where supported. The browser and decoder determine how many frames you see.
 
 The timeline prepares adjacent clips as you play. At up to 8× the shared clock can wait for another camera to catch up. A buffering label identifies the last frame held during a slow handoff. Gaps have a **No footage at this time** message. **Retry** reloads a clip that failed. For multiple cameras at 4× or faster, newly loaded HEVC previews are limited to 960 × 540 pixels to reduce processing and transfer time. Use **Open clip** for a closer look. Playback leaves original recordings and exports untouched.
+
+In **Recordings → Clips**, start playback to continue through nearby recordings from the same camera on the current page. Contiguous clips load ahead while you watch. A short buffering notice can appear between them. Switching cameras clears the old picture and leaving the page pauses playback.
 
 Select clips and open **Incidents** to protect them with a title and notes. Releasing an incident restores normal retention and leaves independent pins intact. **Evidence & redaction** can mute audio or black out a fixed area throughout the selected clips. Check each view before exporting. The original files stay unchanged. Keep downloads private.
 

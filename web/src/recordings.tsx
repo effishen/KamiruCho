@@ -25,6 +25,7 @@ import {
   Incidents,
   download,
   matchCamera,
+  playbackBlob,
   type HistoryCam,
   type Clip,
   type Incident,
@@ -229,6 +230,15 @@ export function LibraryView({
     </Workspace>
   );
 }
+function loadClip(id: string) {
+  const controller = new AbortController();
+  return {
+    id,
+    controller,
+    bytes: playbackBlob(id, controller.signal).catch(() => undefined),
+  };
+}
+
 function Clips({
   cams,
   admin,
@@ -278,7 +288,10 @@ function Clips({
   const video = useRef<HTMLVideoElement>(null);
   const [speed, setSpeed] = useState(1);
   const [auto, advance] = useState(false);
-  const seq = useRef(0);
+  const pending = useRef<ReturnType<typeof loadClip> | undefined>(undefined);
+  const lastFrame = useRef<HTMLCanvasElement>(null);
+  const [holding, hold] = useState("");
+  const audio = useRef({ muted: false, volume: 1 });
   const name = (c: Clip) =>
     cams.find((v) => v.id.replaceAll("-", "") === c.camera)?.name ||
     "Removed camera";
@@ -380,36 +393,40 @@ function Clips({
       if (player.readyState >= 1)
         resume.current = { clip: pick, seconds: player.currentTime };
       player.pause();
-      advance(false);
     };
   }, [url]);
+  // Leaving the workspace stops playback and cancels any speculative read.
+  useLayoutEffect(
+    () => () => {
+      advance(false);
+      hold("");
+      pending.current?.controller.abort();
+      pending.current = undefined;
+    },
+    [],
+  );
   useEffect(() => {
     setFile(undefined);
+    const prepared = pending.current;
+    pending.current = undefined;
+    if (prepared?.id !== pick) prepared?.controller.abort();
     if (!pick) return;
     let link: string | undefined;
-    const controller = new AbortController();
-    const n = ++seq.current;
+    const request = prepared?.id === pick ? prepared : loadClip(pick);
     fail("");
-    fetch("/api/recordings/" + pick, {
-      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
-      signal: controller.signal,
-    })
-      .then(async (r) => {
-        if (r.status === 401) location.reload();
-        if (!r.ok) throw Error();
-        const blob = await r.blob();
-        if (!controller.signal.aborted && n === seq.current) {
-          link = URL.createObjectURL(blob);
-          fail("");
-          setFile({ id: pick, url: link });
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          fail("Clip unavailable. Check the disk, archive and file integrity.");
-      });
+    request.bytes.then((blob) => {
+      if (request.controller.signal.aborted) return;
+      if (!blob) {
+        hold("");
+        advance(false);
+        fail("Clip unavailable. Check the disk, archive and file integrity.");
+        return;
+      }
+      link = URL.createObjectURL(blob);
+      setFile({ id: pick, url: link });
+    });
     return () => {
-      controller.abort();
+      request.controller.abort();
       if (link) URL.revokeObjectURL(link);
     };
   }, [pick, refresh]);
@@ -440,6 +457,7 @@ function Clips({
     limit(undefined);
     page(0);
     advance(false);
+    hold("");
     select("");
     list([]);
   }
@@ -448,10 +466,85 @@ function Clips({
     .slice(0, Math.max(0, index))
     .reverse()
     .find((r) => r.camera === clip?.camera);
-  function skip(c: Clip) {
-    advance(true);
+  function prepareNext(player: HTMLVideoElement) {
+    if (
+      !newer ||
+      newer.startMs !== clip.endMs ||
+      player.paused ||
+      player.duration - player.currentTime > speed * 5 ||
+      pending.current?.id === newer.id
+    )
+      return;
+    pending.current?.controller.abort();
+    pending.current = loadClip(newer.id);
+  }
+  function skip(c: Clip, follow = false) {
+    const player = video.current,
+      canvas = lastFrame.current;
+    hold("");
+    if (player) {
+      audio.current = { muted: player.muted, volume: player.volume };
+      // A held picture belongs only to a continuous, same-camera handoff.
+      if (
+        follow &&
+        canvas &&
+        player.readyState >= 2 &&
+        player.videoWidth &&
+        c.camera === clip.camera &&
+        c.startMs === clip.endMs
+      ) {
+        const ctx = canvas.getContext("2d", { alpha: false });
+        if (ctx) {
+          canvas.width = player.videoWidth;
+          canvas.height = player.videoHeight;
+          ctx.drawImage(player, 0, 0);
+          hold(c.id);
+        }
+      }
+    }
+    const playing = !!player && !player.paused && !player.ended;
+    advance(follow || (playing && c.camera === clip.camera));
     select(c.id);
   }
+  const waiting = !!holding && holding === pick;
+  const [presentedUrl, present] = useState("");
+  useLayoutEffect(() => {
+    if (!url) return;
+    const player = video.current;
+    if (!player) return;
+    // Loaded metadata and canplay can both precede presentation. Wait for
+    // the decoder to submit a frame before retiring the held picture.
+    let presented = !player.requestVideoFrameCallback;
+    const callback = player.requestVideoFrameCallback?.(() => {
+      presented = true;
+    });
+    let readySince = 0;
+    let tick = requestAnimationFrame(reveal);
+    function reveal(now: number) {
+      if (player!.readyState >= 2 && !player!.seeking) {
+        readySince ||= now;
+        // Some browsers suppress callbacks while the video is covered or
+        // autoplay is blocked. Let a decoded surface settle in that case.
+        if ((presented && now > readySince) || now - readySince > 450) {
+          present(url!);
+          hold("");
+          return;
+        }
+      } else readySince = 0;
+      tick = requestAnimationFrame(reveal);
+    }
+    return () => {
+      cancelAnimationFrame(tick);
+      if (callback !== undefined) player.cancelVideoFrameCallback(callback);
+    };
+  }, [url]);
+  useLayoutEffect(() => {
+    const canvas = lastFrame.current;
+    if (canvas && !waiting) canvas.width = canvas.height = 0;
+    return () => {
+      if (canvas && waiting) canvas.width = canvas.height = 0;
+    };
+  }, [waiting]);
   return (
     <>
       <div className="filters clip-filters">
@@ -548,6 +641,9 @@ function Clips({
               {url ? (
                 <video
                   key={url}
+                  style={{
+                    visibility: presentedUrl === url ? "visible" : "hidden",
+                  }}
                   controls
                   controlsList={canExport ? "" : "nodownload"}
                   playsInline
@@ -563,22 +659,82 @@ function Clips({
                     if (seek > 0 && seek < e.currentTarget.duration)
                       e.currentTarget.currentTime = seek;
                     e.currentTarget.playbackRate = speed;
-                    if (auto)
-                      e.currentTarget.play().catch(() => advance(false));
+                    const player = e.currentTarget;
+                    if (player.volume !== audio.current.volume)
+                      player.volume = audio.current.volume;
+                    player.muted = audio.current.muted;
+                    if (auto) {
+                      const start = player.play();
+                      // Some media backends reset mute as playback starts.
+                      if (audio.current.muted) player.muted = true;
+                      start
+                        .then(() => {
+                          if (video.current === player && audio.current.muted)
+                            player.muted = true;
+                        })
+                        .catch(() => {
+                          if (video.current === player) advance(false);
+                        });
+                    }
                   }}
-                  onPlay={() => advance(true)}
+                  onTimeUpdate={(e) => prepareNext(e.currentTarget)}
+                  onVolumeChange={(e) => {
+                    const player = e.currentTarget;
+                    if (
+                      player.paused &&
+                      !player.ended &&
+                      player.readyState >= 1
+                    )
+                      audio.current = {
+                        muted: player.muted,
+                        volume: player.volume,
+                      };
+                  }}
+                  onPlay={(e) => {
+                    if (audio.current.muted) e.currentTarget.muted = true;
+                    advance(true);
+                    prepareNext(e.currentTarget);
+                  }}
+                  onPause={(e) => {
+                    const player = e.currentTarget;
+                    if (player === video.current && !player.ended) {
+                      audio.current = {
+                        muted: player.muted,
+                        volume: player.volume,
+                      };
+                      advance(false);
+                    }
+                  }}
                   onEnded={() => {
                     if (auto && newer && newer.start <= clip.end + 2)
-                      skip(newer);
+                      skip(newer, true);
                   }}
-                  onError={() =>
+                  onError={() => {
+                    setFile(undefined);
+                    hold("");
+                    advance(false);
                     fail(
                       "This browser could not decode the clip. Try exporting the MP4.",
-                    )
-                  }
+                    );
+                  }}
                 />
-              ) : (
-                <small>{error ? "Unavailable" : "Verifying clip…"}</small>
+              ) : !waiting ? (
+                <small>
+                  {error ? (
+                    <>
+                      Unavailable <button onClick={update}>Retry</button>
+                    </>
+                  ) : (
+                    "Verifying clip…"
+                  )}
+                </small>
+              ) : null}
+              {url && presentedUrl !== url && !waiting && (
+                <small style={{ position: "absolute" }}>Opening clip…</small>
+              )}
+              <canvas ref={lastFrame} aria-hidden="true" hidden={!waiting} />
+              {waiting && (
+                <small className="clip-buffer">Buffering next frame…</small>
               )}
             </div>
             <div className="clipmeta">

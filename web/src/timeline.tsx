@@ -15,7 +15,12 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { api } from "./live";
-import { type HistoryCam, type Clip, matchCamera } from "./review";
+import {
+  type HistoryCam,
+  type Clip,
+  matchCamera,
+  playbackBlob,
+} from "./review";
 
 const time = (ms: number, precise = false) =>
   new Date(ms).toLocaleTimeString([], {
@@ -82,7 +87,9 @@ function Segment({
   const video = useRef<HTMLVideoElement>(null);
   const id = clip.id;
   // Speed adjustments and pauses must not reload an in-flight clip.
-  const [profile] = useState(fast ? "timeline-fast" : "compatible");
+  const [profile] = useState<"compatible" | "timeline-fast">(
+    fast ? "timeline-fast" : "compatible",
+  );
   useLayoutEffect(() => {
     const element = video.current;
     return () => {
@@ -98,32 +105,16 @@ function Segment({
     fail(false);
     let link = "";
     const cancel = new AbortController();
-    async function load() {
-      // Stagger retries when multiple verified reads or transcodes
-      // compete for bounded slots. Keep permission errors immediate.
-      for (let n = 0; n < 9; n++) {
-        const r = await fetch("/api/recordings/" + id, {
-          headers: { "X-Kamiru": "1", "X-Kamiru-Playback": profile },
-          signal: cancel.signal,
-        });
-        if (r.status === 401) location.reload();
-        if (r.status === 429 && n < 8 && !cancel.signal.aborted) {
-          await new Promise((resolve) => setTimeout(resolve, 250 * (n + 1)));
-          continue;
-        }
-        if (!r.ok) throw Error();
-        const b = await r.blob();
+    playbackBlob(id, cancel.signal, profile)
+      .then((blob) => {
         if (!cancel.signal.aborted) {
-          link = URL.createObjectURL(b);
+          link = URL.createObjectURL(blob);
           source(link);
         }
-        return;
-      }
-      throw Error();
-    }
-    load().catch(() => {
-      if (!cancel.signal.aborted) fail(true);
-    });
+      })
+      .catch(() => {
+        if (!cancel.signal.aborted) fail(true);
+      });
     return () => {
       cancel.abort();
       if (link) URL.revokeObjectURL(link);
@@ -161,7 +152,11 @@ function Segment({
     context.drawImage(v, 0, 0);
     if (!visible) ready();
   }
-  const forward = active && playing && rate >= 0.25 && rate <= 8;
+  // At high speed a silent decoder's independent clock can advance by
+  // several seconds while the browser is presenting other cameras. Drive
+  // those frames from the shared playhead, just as for reverse playback.
+  const forward =
+    active && playing && rate >= 0.25 && rate <= 8 && (rate < 4 || audio);
   useLayoutEffect(() => {
     const v = video.current;
     if (!v || !forward || !visible || !v.requestVideoFrameCallback) return;
@@ -172,6 +167,12 @@ function Segment({
     }
     return () => v.cancelVideoFrameCallback(frame);
   }, [src, forward, visible]);
+  function quiet(player: HTMLVideoElement) {
+    if (!audio || !forward) {
+      if (!player.muted) player.muted = true;
+      if (player.volume !== 0) player.volume = 0;
+    }
+  }
   function sync() {
     if (fault) {
       if (active) failed();
@@ -179,7 +180,10 @@ function Segment({
     }
     const v = video.current;
     if (!src || !v || v.readyState < 1) return;
-    v.muted = !audio || !forward;
+    if (audio && forward) {
+      if (v.volume !== 1) v.volume = 1;
+      v.muted = false;
+    } else quiet(v);
     if (!forward) v.pause();
     const last = Math.max(0, v.duration - 0.5 / (clip.fps || 15));
     const t = active
@@ -196,12 +200,15 @@ function Segment({
     if (!visible || (forward && !v.requestVideoFrameCallback)) reveal();
     if (forward) {
       if (v.playbackRate !== rate) v.playbackRate = rate;
-      if (v.paused && !v.ended)
-        v.play().catch((e) => {
+      if (v.paused && !v.ended) {
+        const started = v.play();
+        quiet(v);
+        started.catch((e) => {
           if (e.name !== "NotAllowedError" || !v.isConnected || v.muted) return;
           v.muted = true;
           v.play().catch(() => {});
         });
+      }
     }
   }
   useLayoutEffect(sync, [
@@ -223,6 +230,9 @@ function Segment({
       aria-hidden="true"
       data-active={active}
       src={src}
+      onPlay={(e) => quiet(e.currentTarget)}
+      onPlaying={(e) => quiet(e.currentTarget)}
+      onVolumeChange={(e) => quiet(e.currentTarget)}
       onLoadedMetadata={sync}
       onLoadedData={reveal}
       onCanPlay={reveal}
