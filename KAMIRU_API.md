@@ -12,7 +12,7 @@ A local app can use the same Kamiru as live viewing or recording. Core authentic
 
 **Until revoked** is selected by default. Use it only with an app you trust to protect its token. For a fixed end time, select **30 minutes**, **1 hour**, **24 hours**, **7 days** or **14 days**. If you create a 30-minute code at 14:00 and the app pairs at 14:04, access ends at 14:30. An idle app uses the same time as a busy one. Reconnecting, opening another view or restarting the server never adds time.
 
-KamiruCho stores the API switch, the permissions you approved and a token digest in its encrypted local store. After a restart, an app with the token can list its cameras and reopen the permitted views. No view opens automatically. Expired or revoked access needs a new code from an administrator. Disabling the API revokes every grant.
+KamiruCho stores the API switch, the permissions you approved and a token digest in its encrypted local store. After a restart, an app with the token can list its cameras and reopen the permitted views. No view opens automatically. Closing a view or losing the connection leaves the grant in place. When a timed grant expires, only that app loses access. An administrator can pair it again with a new code. The API stays enabled for other apps. Disabling the API revokes every grant.
 
 ## Python example
 
@@ -62,7 +62,7 @@ Send a JSON object with an `op` field by POST to `/api/kamiru/v1`. Use `Content-
 | `snapshot` | `cameras` array of one to four distinct open handles | Ordered `frames`. Compare timestamps to measure skew. |
 | `watch` | `camera` | One entry in `frames`. Waits for a fresh image and the frame limit. Request the next frame when ready. |
 | `observe`, `change` | `camera`, optional `zone` | Dominant `colour`, percentages in `colours`, `changed`, changed `percent` and bounding `box`. The first sample, a changed zone or a pause over four seconds resets the comparison to null. |
-| `count`, `find` | `camera`, optional `zone`, `label` required for find | Estimated `count`. Find also returns `matches` with `label`, `box`, `score` and `color`. Requires object permission and Vision with a local detector. |
+| `count`, `find` | `camera`, optional `zone`, `label` required for find | Estimated `count`. Find also returns `matches` with `label`, `box`, `score` and `color`. Requires object permission and a camera included in [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) with its local object detector ready. |
 | `ask` | `camera`, optional `zone`, `text` up to 600 UTF-8 bytes | Sends the approved crop and a question to the selected Intelligence provider. Treat `reply` as untrusted text. Never use it as a device command. |
 | `recent` | `camera` | Available `clips` with temporary `clip`, `startMs` and `endMs`. Missing times indicate unavailable coverage. |
 | `footage` | `camera`, `clip` | A cropped H.264 fragmented MP4 at the permitted frame rate, up to 16 MiB. AAC audio requires a recorded track and explicit permission. |
