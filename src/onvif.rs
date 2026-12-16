@@ -338,7 +338,10 @@ impl PositionSpace {
         }
         if let Some(limits) = config.children().find(|n| n.has_tag_name("PanTiltLimits")) {
             let range = limits.children().find(|n| n.has_tag_name("Range"))?;
-            if Self::parse(range)? != bounds || field(range, "URI") != uri {
+            // Some profiles repeat the numeric limits without repeating
+            // the space URI. A named limit must agree with the node.
+            let limits_uri = field(range, "URI");
+            if Self::parse(range)? != bounds || (!limits_uri.is_empty() && limits_uri != uri) {
                 return None;
             }
         }
