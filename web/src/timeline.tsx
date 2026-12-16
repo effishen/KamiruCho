@@ -175,6 +175,13 @@ function Segment({
   // Keep the last presented frame during a seek. Some decoders discard
   // their video surface before assigning the next frame, even with a blob.
   const painted = useRef<number | undefined>(undefined);
+  const seekFrame = useRef<number | undefined>(undefined);
+  const desired = useRef(0);
+  function cancelSeek() {
+    if (seekFrame.current !== undefined)
+      cancelAnimationFrame(seekFrame.current);
+    seekFrame.current = undefined;
+  }
   function reveal() {
     const v = video.current,
       canvas = screen.current;
@@ -188,7 +195,8 @@ function Segment({
       !v.videoHeight
     )
       return;
-    if (!visible && !hasPlaybackFrame(v)) return;
+    if (!visible && (seekFrame.current !== undefined || !hasPlaybackFrame(v)))
+      return;
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) {
       fail(true);
@@ -257,9 +265,22 @@ function Segment({
       // reaches React. Paint that surface before beginning the next seek.
       if (visible && !forward && playing && painted.current !== v.currentTime)
         reveal();
-      lastSeek.current = forward ? undefined : t;
-      v.currentTime = t;
-    }
+      if (forward) {
+        cancelSeek();
+        v.currentTime = t;
+      } else {
+        // A completed seek can still be presenting its frame. Starting
+        // another from that event can flush the decoder before it paints.
+        // Coalesce scrub requests and let the browser finish the frame.
+        desired.current = t;
+        seekFrame.current ??= requestAnimationFrame(() => {
+          seekFrame.current = undefined;
+          if (v !== video.current || !v.isConnected || v.seeking) return;
+          lastSeek.current = desired.current;
+          v.currentTime = desired.current;
+        });
+      }
+    } else if (!v.seeking) cancelSeek();
     if (!visible || (forward && !v.requestVideoFrameCallback)) reveal();
     if (forward) {
       lastSeek.current = undefined;
@@ -278,6 +299,7 @@ function Segment({
   useLayoutEffect(() => {
     lastSeek.current = undefined;
     painted.current = undefined;
+    return cancelSeek;
   }, [src]);
   useLayoutEffect(() => {
     if (!active || visible || !src || fault) return;

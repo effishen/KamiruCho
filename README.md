@@ -173,7 +173,7 @@ Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversi
 
 ## Recording and playback
 
-Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. Standard playback uses a local H.264 preview of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
+Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. Standard playback uses a local H.264 preview of HEVC video at up to 1080p. These previews include a keyframe at least every four frames so you can change speed or direction without a long decode from the previous keyframe. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 

@@ -301,12 +301,15 @@ async fn render(
             "-c:v","libx264","-preset","veryfast","-tune","zerolatency","-crf","20","-threads","2"]);
     } else if profile == Playback::FastTimeline {
         // A fast multi-camera timeline needs a new set of clips every few
-        // seconds. Keep frame timing and audio policy, reduce HEVC preview size.
+        // seconds. Keep frame timing and audio policy. Short groups limit
+        // the dependencies a decoder has to reconstruct on each rapid seek.
         cmd.args(["-vf","scale=w='min(iw,960)':h='min(ih,540)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p",
-            "-c:v","libx264","-preset","ultrafast","-crf","25","-g","15","-threads","1"]);
+            "-c:v","libx264","-preset","ultrafast","-crf","27","-g","4","-threads","1"]);
     } else if profile == Playback::Compatible {
+        // A clip opened at normal speed can also be scrubbed or reversed
+        // without a reload. Keep the same bound on dependent frames.
         cmd.args(["-vf","scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p",
-            "-c:v","libx264","-preset","ultrafast","-crf","21","-g","30","-threads","2"]);
+            "-c:v","libx264","-preset","ultrafast","-crf","25","-g","4","-threads","2"]);
     } else {
         cmd.args(["-c:v", "copy"]);
     }

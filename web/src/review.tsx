@@ -159,7 +159,7 @@ export function attachPlayback(
   const direct = () => attach(clip);
   if (
     clip.size < 1024 * 1024 ||
-    clip.size > 32 * 1024 * 1024 ||
+    clip.size > 64 * 1024 * 1024 ||
     typeof MediaSource === "undefined"
   ) {
     direct();
