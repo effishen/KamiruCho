@@ -418,6 +418,51 @@ export function Pad({
     </>
   );
 }
+export function CheckPresets({
+  cam,
+  menu = false,
+}: {
+  cam: Cam;
+  menu?: boolean;
+}) {
+  const [status, tell] = useState<"idle" | "checking" | "failed" | "checked">(
+    "idle",
+  );
+  const check = async () => {
+    if (status === "checking") return;
+    tell("checking");
+    try {
+      await api("positions/" + cam.id, { action: "check" });
+      tell("checked");
+    } catch {
+      tell("failed");
+    }
+  };
+  return (
+    <>
+      <small role={status === "failed" ? "alert" : "status"}>
+        {status === "failed"
+          ? "Could not verify position feedback and absolute movement. Check the camera connection and refresh its capabilities in Cameras."
+          : status === "checked"
+            ? "Position verified. Updating controls…"
+            : "Check whether this camera can report and recall a position. The camera stays still."}
+      </small>
+      <button
+        type="button"
+        className={menu ? undefined : "save-position"}
+        role={menu ? "menuitem" : undefined}
+        disabled={status === "checking"}
+        onClick={check}
+      >
+        <LocateFixed size={15} />
+        <span>
+          {status === "checking" ? "Checking…" : "Check preset support"}
+        </span>
+      </button>
+    </>
+  );
+}
+
 function PresetEditor({
   cam,
   state,
@@ -489,9 +534,7 @@ function PresetEditor({
           <BookmarkPlus size={15} /> Save current position
         </button>
       ) : (
-        <small>
-          Local presets need absolute movement and position feedback.
-        </small>
+        <CheckPresets cam={cam} />
       )}
       {current && (
         <div className="row edit-position">

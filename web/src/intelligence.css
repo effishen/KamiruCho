@@ -66,6 +66,7 @@
   padding: 16px;
 }
 .intelligence .reply strong {
+  overflow-wrap: anywhere;
   color: var(--accent);
 }
 .intelligence .reply p,
@@ -76,6 +77,18 @@
 }
 .intelligence .model-reply p {
   white-space: pre-wrap;
+}
+.intelligence .reply .answer-when {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.intelligence .answer-when svg {
+  flex-shrink: 0;
+  color: var(--accent);
 }
 .intelligence .past,
 .intelligence .hit-list {
@@ -125,6 +138,11 @@
   max-width: 90%;
   text-align: center;
 }
+.intelligence .question-preview .vision-caption {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 6px;
+}
 .intelligence .question-answer .prompts {
   margin-top: 12px;
 }
@@ -159,6 +177,9 @@
 @media (max-width: 740px) {
   .intelligence .question-answer {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .intelligence .question-preview {
+    grid-row: 1;
   }
   .intelligence .hit-list {
     max-height: 226px;

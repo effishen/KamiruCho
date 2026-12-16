@@ -180,6 +180,7 @@ pub struct Filter {
     pub region: Option<Rect>,
     pub color: String,
     pub label: String,
+    pub exact_label: bool,
     pub state: String,
     pub reference: Option<String>,
     pub similarity: Option<u64>,
@@ -188,6 +189,8 @@ pub struct Filter {
     pub limit: Option<usize>,
     pub observations: bool,
     pub omit_lost: bool,
+    pub oldest_first: bool,
+    pub recorded_only: bool,
     pub cursor: Option<(i64, i64)>,
     #[serde(skip)]
     pub archives: bool,
@@ -195,11 +198,16 @@ pub struct Filter {
 
 pub fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<u64> {
     if f.omit_lost && item["state"] == "lost"
-        || !f.label.is_empty()
-            && !item["label"]
-                .as_str()?
-                .to_ascii_lowercase()
-                .contains(&f.label.to_ascii_lowercase())
+        || !f.label.is_empty() && {
+            let label = item["label"].as_str()?;
+            if f.exact_label {
+                !label.eq_ignore_ascii_case(&f.label)
+            } else {
+                !label
+                    .to_ascii_lowercase()
+                    .contains(&f.label.to_ascii_lowercase())
+            }
+        }
         || !f.color.is_empty() && item["color"] != f.color
         || !f.state.is_empty() && item["state"] != f.state
         || !f.track.is_empty() && item["track"] != f.track
@@ -226,6 +234,9 @@ fn object_keys(db: &Connection, f: &Filter) -> Result<Vec<String>> {
         return Ok(vec![format!("t:{}", f.track.to_ascii_lowercase())]);
     }
     if !f.label.is_empty() {
+        if f.exact_label {
+            return Ok(vec![format!("l:{}", f.label.to_ascii_lowercase())]);
+        }
         let mut query =
             db.prepare("SELECT name FROM object_classes WHERE instr(name,lower(?1))>0 LIMIT 17")?;
         let mut keys = query
@@ -280,7 +291,14 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
     let mut result = vec![];
     let mut windows = BTreeMap::<String, (i64, i64, usize)>::new();
     let mut cursor = None;
-    let (end, row) = f.cursor.unwrap_or((until, i64::MAX));
+    // Reverse the entire (timestamp, rowid) key, including both cursor
+    // bounds. Ties across cameras must advance exactly once in either order.
+    let (order, advance, through, origin) = if f.oldest_first {
+        ("ASC", ">", "<=", (f.since, i64::MIN))
+    } else {
+        ("DESC", "<", ">=", (until, i64::MAX))
+    };
+    let (boundary, row) = f.cursor.unwrap_or(origin);
     // Hold one read snapshot for the search, its cursor and coverage counts.
     let _snapshot = db.unchecked_transaction()?;
     let archives = f.archives
@@ -289,14 +307,14 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
             [],
             |row| row.get::<_, bool>(0),
         )?;
-    let mut condition = String::from(
-        "o.stamp>=?1 AND o.stamp<?2 AND (o.stamp,o.rowid)<(?3,?4)
-        AND o.camera IN (SELECT value FROM json_each(?5))",
+    let mut condition = format!(
+        "o.stamp>=?1 AND o.stamp<?2 AND (o.stamp,o.rowid){advance}(?3,?4)
+        AND o.camera IN (SELECT value FROM json_each(?5))"
     );
     let mut values = vec![
         rusqlite::types::Value::from(f.since),
         until.into(),
-        end.into(),
+        boundary.into(),
         row.into(),
         serde_json::to_string(allowed)?.into(),
     ];
@@ -308,14 +326,22 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
         condition.push_str(&format!(" AND o.camera=?{}", values.len() + 1));
         values.push(camera.clone().into());
     }
-    if !archives {
+    if f.recorded_only {
+        // A live observation can outlast its footage, or have none. Only
+        // return samples tied to a completed recording in the granted scope.
+        condition.push_str(" AND o.clip!='' AND EXISTS(SELECT 1 FROM clip_index i WHERE i.clip=o.clip AND i.camera=o.camera AND i.state=1");
+        if !archives {
+            condition.push_str(" AND i.remote=0");
+        }
+        condition.push(')');
+    } else if !archives {
         condition.push_str(" AND (o.clip='' OR NOT EXISTS(SELECT 1 FROM clip_index i WHERE i.clip=o.clip AND remote=1))");
     }
     let mut query_values = values.clone();
     let keys = object_keys(db, f)?;
     let sql = if keys.is_empty() {
         format!(
-            "SELECT o.camera,o.stamp,o.rowid,o.body FROM observations o WHERE {condition} ORDER BY o.stamp DESC,o.rowid DESC LIMIT 12001"
+            "SELECT o.camera,o.stamp,o.rowid,o.body FROM observations o WHERE {condition} ORDER BY o.stamp {order},o.rowid {order} LIMIT 12001"
         )
     } else {
         let mut parts = Vec::new();
@@ -325,11 +351,11 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
             parts.push(format!(
                 "SELECT o.camera AS camera,k.stamp AS stamp,k.sample AS sample,o.body AS body
                  FROM object_keys k CROSS JOIN observations o ON o.rowid=k.sample WHERE {condition}
-                 AND k.tag=?{arg} AND k.stamp>=?1 AND k.stamp<?2 AND (k.stamp,k.sample)<(?3,?4)"
+                 AND k.tag=?{arg} AND k.stamp>=?1 AND k.stamp<?2 AND (k.stamp,k.sample){advance}(?3,?4)"
             ));
         }
         format!(
-            "{} ORDER BY stamp DESC,sample DESC LIMIT 12001",
+            "{} ORDER BY stamp {order},sample {order} LIMIT 12001",
             parts.join(" UNION ")
         )
     };
@@ -351,7 +377,8 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
             continue;
         }
         let window = windows.entry(cam).or_insert((stamp, stamp, 0));
-        window.0 = stamp;
+        window.0 = window.0.min(stamp);
+        window.1 = window.1.max(stamp);
         window.2 += 1;
         let mut body: Value = serde_json::from_str(&r.get::<_, String>(3)?)?;
         let entries = body["objects"].as_array_mut().ok_or("objects")?;
@@ -373,7 +400,7 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
         // The sparse keys skip non-matching rows. Report all samples in the
         // examined interval, including cameras with no matching class.
         if let Some((stamp, sample)) = cursor.filter(|_| more) {
-            condition.push_str(" AND (o.stamp,o.rowid)>=(?,?)");
+            condition.push_str(&format!(" AND (o.stamp,o.rowid){through}(?,?)"));
             values.push(stamp.into());
             values.push(sample.into());
         }

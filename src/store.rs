@@ -5,11 +5,14 @@ use openssl::{
     symm::{Cipher, decrypt_aead, encrypt_aead},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{fs, io::Write, path::Path};
+use std::{collections::HashMap, fs, io::Write, path::Path};
 
 pub struct Store {
     pub(crate) db: Connection,
     key: [u8; 32],
+    // A read-only capability check must not rewrite a registration. Bind
+    // the temporary result to the current encrypted row's random nonce.
+    checked_spaces: HashMap<String, ([u8; 12], crate::onvif::PositionSpace)>,
 }
 impl Store {
     pub fn inspect(path: &Path, conf: &Path) -> Result<Self> {
@@ -17,7 +20,11 @@ impl Store {
         let key = fs::read(conf.join("vault.key"))?
             .try_into()
             .map_err(|_| "invalid key")?;
-        Ok(Self { db, key })
+        Ok(Self {
+            db,
+            key,
+            checked_spaces: Default::default(),
+        })
     }
     pub fn open(root: &Path, conf: &Path) -> Result<Self> {
         let db = Connection::open(root.join("core.sqlite"))?;
@@ -33,7 +40,11 @@ impl Store {
             file.sync_all()?;
         }
         let key = fs::read(path)?.try_into().map_err(|_| "invalid key")?;
-        Ok(Self { db, key })
+        Ok(Self {
+            db,
+            key,
+            checked_spaces: Default::default(),
+        })
     }
     pub fn seal(&self, name: &str, value: &[u8]) -> Result<()> {
         let mut nonce = [0; 12];
@@ -107,9 +118,26 @@ impl Store {
                 &b[28..],
                 &b[12..28],
             )?;
-            out.push(serde_json::from_slice(&data)?);
+            let mut c: Camera = serde_json::from_slice(&data)?;
+            if let Some((nonce, space)) = self.checked_spaces.get(&id)
+                && b[..12] == *nonce
+            {
+                c.position_space = Some(*space);
+                c.capabilities.feedback = true;
+                c.capabilities.absolute = true;
+            }
+            out.push(c);
         }
         Ok(out)
+    }
+    pub fn remember_space(&mut self, id: &str, space: crate::onvif::PositionSpace) -> Result<()> {
+        let nonce = self.db.query_row(
+            "SELECT substr(sealed,1,12) FROM cameras WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        self.checked_spaces.insert(id.to_owned(), (nonce, space));
+        Ok(())
     }
     pub fn save(&self, c: &Camera) -> Result<()> {
         let mut iv = [0; 12];

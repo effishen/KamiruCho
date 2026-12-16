@@ -72,6 +72,8 @@ struct Camera {
     capabilities: onvif::Capabilities,
     token: String,
     #[serde(default)]
+    position_space: Option<onvif::PositionSpace>,
+    #[serde(default)]
     positions: Vec<controls::Position>,
     #[serde(default)]
     orientation: Orientation,

@@ -152,6 +152,8 @@ pub struct Position {
     name: String,
     x: f32,
     y: f32,
+    #[serde(default)]
+    space: Option<onvif::PositionSpace>,
 }
 
 pub(crate) fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
@@ -211,6 +213,9 @@ pub async fn positions(
             .iter()
             .find(|p| p.id == target)
             .ok_or(StatusCode::NOT_FOUND)?;
+        if !onvif::PositionSpace::equivalent(saved.space, c.position_space) {
+            return Err(StatusCode::CONFLICT);
+        }
         let mut state = "unavailable";
         if let Some((x, y)) = feedback {
             tokio::time::sleep(Duration::from_millis(240)).await;
@@ -219,6 +224,8 @@ pub async fn positions(
                 let current = lookup(&a, &id)?;
                 if current.identity != c.identity
                     || current.login != c.login
+                    || current.position_space != c.position_space
+                    || current.token != c.token
                     || !current.positions.iter().any(|p| p.id == target)
                 {
                     return Err(StatusCode::CONFLICT);
@@ -247,6 +254,7 @@ pub async fn positions(
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum EditPosition {
+    Check {},
     Save { name: String },
     Rename { id: String, name: String },
     Remove { id: String, confirm: bool },
@@ -283,6 +291,39 @@ pub async fn edit_position(
     }
     let mut feedback = None;
     let (op, selected) = match edit {
+        EditPosition::Check {} => {
+            if c.token.is_empty() {
+                return Err(BAD);
+            }
+            log("credential.use", &format!("{id} purpose=position_check"));
+            log("ptz.preset.check", &format!("{id} actor={}", s.actor()));
+            let Ok(Ok(space)) =
+                tokio::time::timeout(Duration::from_secs(10), onvif::check_positions(&c)).await
+            else {
+                log("ptz.preset.unverified", &id);
+                return Err(StatusCode::BAD_GATEWAY);
+            };
+            if !s.valid() {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let current = lookup(&a, &id)?;
+            if c.identity != current.identity
+                || c.login != current.login
+                || c.token != current.token
+                || c.firmware != current.firmware
+                || (c.capabilities.absolute
+                    && !onvif::PositionSpace::equivalent(Some(space), c.position_space))
+            {
+                return Err(StatusCode::CONFLICT);
+            }
+            a.db.lock()
+                .unwrap()
+                .remember_space(&id, space)
+                .map_err(|_| ERROR)?;
+            a.notify();
+            log("ptz.preset.supported", &id);
+            return Ok(Json(json!({"supported":true})));
+        }
         EditPosition::Save { name } => {
             if c.token.is_empty() || !c.capabilities.feedback || !c.capabilities.absolute {
                 return Err(BAD);
@@ -292,9 +333,12 @@ pub async fn edit_position(
             }
             let name = valid_name(&c, &name, None)?;
             log("ptz.preset.read_position", &id);
-            onvif::verify(&c)
+            if !onvif::verify_firmware(&c)
                 .await
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+                .map_err(|_| StatusCode::BAD_GATEWAY)?
+            {
+                return Err(StatusCode::CONFLICT);
+            }
             let (a, b) = onvif::feedback(&c)
                 .await
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
@@ -313,6 +357,7 @@ pub async fn edit_position(
                 name,
                 x,
                 y,
+                space: c.position_space,
             });
             ("save", key)
         }
@@ -557,22 +602,38 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
                     .iter()
                     .find(|p| p.id == cmd.preset)
                     .ok_or(BAD)?;
+                if !onvif::PositionSpace::equivalent(saved.space, c.position_space) {
+                    return Err(StatusCode::CONFLICT);
+                }
                 onvif::Move::Absolute(saved.x, saved.y)
             }
             _ => return Err(BAD),
         };
         // A previous stream does not establish the identity of a new PTZ connection.
-        if lease.is_none() || lease.as_ref().is_some_and(|l| l.direction == "override") {
-            tokio::time::timeout(Duration::from_millis(450), onvif::verify(&c))
-                .await
-                .map_err(|_| {
-                    log("ptz.deferred", &id);
-                    StatusCode::REQUEST_TIMEOUT
-                })?
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if action == "preset"
+            || lease.is_none()
+            || lease.as_ref().is_some_and(|l| l.direction == "override")
+        {
+            let unchanged =
+                tokio::time::timeout(Duration::from_millis(450), onvif::verify_firmware(&c))
+                    .await
+                    .map_err(|_| {
+                        log("ptz.deferred", &id);
+                        StatusCode::REQUEST_TIMEOUT
+                    })?
+                    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+            if action == "preset" && !unchanged {
+                return Err(StatusCode::CONFLICT);
+            }
         }
         let current = lookup(&a, &id)?;
-        if !active() || current.login != c.login || current.orientation != c.orientation {
+        if !active()
+            || current.login != c.login
+            || current.orientation != c.orientation
+            || current.position_space != c.position_space
+            || current.token != c.token
+            || current.identity != c.identity
+        {
             log("ptz.request_expired", &id);
             return Err(StatusCode::REQUEST_TIMEOUT);
         }

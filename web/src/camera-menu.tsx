@@ -24,7 +24,7 @@ import {
   Settings2,
 } from "lucide-react";
 import { api, type Cam } from "./live";
-import { PresetForm, type Position } from "./controls";
+import { CheckPresets, PresetForm, type Position } from "./controls";
 
 type Anchor = { x: number; y: number; trigger: HTMLElement | null };
 export function useCameraMenu(
@@ -300,10 +300,7 @@ export function CameraMenu({
                   <span>Save current as preset</span>
                 </button>
                 {!supported ? (
-                  <small>
-                    This camera needs absolute movement and position feedback to
-                    save presets.
-                  </small>
+                  <CheckPresets cam={cam} menu />
                 ) : full ? (
                   <small>
                     All 128 slots are in use. Remove a position in Movement

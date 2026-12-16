@@ -118,7 +118,7 @@ async fn execute(a: &Shared, g: &Grant, r: Request, v: Option<&Grant>) -> Http<V
         log("intelligence.reference", id);
         return Ok(json!({"signature":result["signature"],"color":result["color"]}));
     }
-    let plan = if r.op == "earlier" {
+    let plan = if matches!(r.op.as_str(), "earlier" | "later") {
         json!({"intent":"search","query":r.query.ok_or(BAD)?})
     } else {
         let text = r.text.filter(|t| text_ok(t, 1024)).ok_or(BAD)?;
@@ -180,6 +180,9 @@ async fn execute(a: &Shared, g: &Grant, r: Request, v: Option<&Grant>) -> Http<V
             json!({"intent":"clarify","note":"Include this camera in Intelligence to search its observations."}),
         );
     }
+    if (r.op == "later" && !f.oldest_first) || (r.op == "earlier" && f.oldest_first) {
+        return Err(BAD);
+    }
     if f.region.is_some() && f.camera.is_none() {
         return Err(BAD);
     }
@@ -190,7 +193,13 @@ async fn execute(a: &Shared, g: &Grant, r: Request, v: Option<&Grant>) -> Http<V
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let app = a.clone();
     let targets = allowed.clone();
-    log("intelligence.search", "admin");
+    log(
+        "intelligence.search",
+        &format!(
+            "admin oldest_first={} recorded_only={}",
+            f.oldest_first, f.recorded_only
+        ),
+    );
     let data = tokio::task::spawn_blocking(move || {
         let db = vision::index::open(&app.state)?;
         vision::index::search(&db, &targets, &f)
@@ -281,7 +290,7 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
     user.require_admin()?;
     let op = req.op.as_str();
     let cap = match op {
-        "ask" | "options" | "earlier" | "reference" => "observations.read",
+        "ask" | "options" | "earlier" | "later" | "reference" => "observations.read",
         "preview" | "discard" => "frames.still",
         "account" | "signIn" | "submitLogin" | "cancelLogin" | "loginState" | "signOut" => {
             "model.prompt"

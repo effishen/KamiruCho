@@ -255,6 +255,150 @@ fn normalized(raw: &str, name: &str) -> bool {
         })
 }
 
+// Keep one coordinate system for local presets. Some devices report physical
+// limits even for the ONVIF generic space. Accept only a unique, matching
+// profile, node and status. Velocity and relative moves use separate spaces.
+const GENERIC: &str = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace";
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PositionSpace {
+    x: [f64; 2],
+    y: [f64; 2],
+}
+impl PositionSpace {
+    const NORMAL: Self = Self {
+        x: [-1., 1.],
+        y: [-1., 1.],
+    };
+
+    pub fn equivalent(left: Option<Self>, right: Option<Self>) -> bool {
+        left.unwrap_or(Self::NORMAL) == right.unwrap_or(Self::NORMAL)
+    }
+
+    fn parse(node: roxmltree::Node<'_, '_>) -> Option<Self> {
+        let axis = |name: &str| {
+            let range = node.children().find(|n| n.has_tag_name(name))?;
+            let low = field(range, "Min").parse::<f64>().ok()?;
+            let high = field(range, "Max").parse::<f64>().ok()?;
+            (low >= -360. && high <= 360. && high - low >= 0.00001).then_some([low, high])
+        };
+        Some(Self {
+            x: axis("XRange")?,
+            y: axis("YRange")?,
+        })
+    }
+
+    fn detect(profiles: &str, nodes: &str, token: &str) -> Option<Self> {
+        let profiles = Document::parse(profiles).ok()?;
+        let nodes = Document::parse(nodes).ok()?;
+        let mut profiles = profiles
+            .descendants()
+            .filter(|n| n.has_tag_name("Profiles") && n.attribute("token") == Some(token));
+        let config = profiles
+            .next()?
+            .children()
+            .find(|n| n.has_tag_name("PTZConfiguration"))?;
+        if profiles.next().is_some() {
+            return None;
+        }
+        let id = field(config, "NodeToken");
+        let mut matches = nodes.descendants().filter(|n| {
+            n.has_tag_name("PTZNode")
+                && (id.is_empty() || n.attribute("token") == Some(id.as_str()))
+        });
+        let node = match matches.next() {
+            Some(n) if matches.next().is_none() => n,
+            None if id.is_empty() => nodes.root(),
+            _ => return None,
+        };
+        // ONVIF spells the default element with an extra "t" in "PantTilt".
+        let default = config
+            .children()
+            .find(|n| {
+                n.has_tag_name("DefaultAbsolutePantTiltPositionSpace")
+                    || n.has_tag_name("DefaultAbsolutePanTiltPositionSpace")
+            })
+            .and_then(|n| n.text())
+            .unwrap_or_default()
+            .trim();
+        if !default.is_empty() && default != GENERIC {
+            return None;
+        }
+        let mut spaces = node.descendants().filter(|n| {
+            n.has_tag_name("AbsolutePanTiltPositionSpace")
+                && (default.is_empty() || field(*n, "URI") == default)
+        });
+        let space = spaces.next()?;
+        let bounds = Self::parse(space)?;
+        let uri = field(space, "URI");
+        if spaces.next().is_some()
+            || (!uri.is_empty() && uri != GENERIC)
+            || (bounds != Self::NORMAL && (default != GENERIC || uri != GENERIC))
+        {
+            return None;
+        }
+        if let Some(limits) = config.children().find(|n| n.has_tag_name("PanTiltLimits")) {
+            let range = limits.children().find(|n| n.has_tag_name("Range"))?;
+            if Self::parse(range)? != bounds || field(range, "URI") != uri {
+                return None;
+            }
+        }
+        Some(bounds)
+    }
+
+    fn read(self, node: roxmltree::Node<'_, '_>) -> Result<(f32, f32)> {
+        let uri = node.attribute("space").unwrap_or_default();
+        if uri != GENERIC && (!uri.is_empty() || self != Self::NORMAL) {
+            return err("position space");
+        }
+        let coord = |name: &str, [lo, hi]: [f64; 2]| -> Result<f32> {
+            let v = node.attribute(name).ok_or("coordinate")?.parse::<f64>()?;
+            if !(lo..=hi).contains(&v) {
+                return err("coordinate");
+            }
+            Ok(((v - lo) * 2. / (hi - lo) - 1.) as f32)
+        };
+        Ok((coord("x", self.x)?, coord("y", self.y)?))
+    }
+
+    fn command(self, x: f32, y: f32) -> Result<String> {
+        if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+            return err("coordinate");
+        }
+        if self == Self::NORMAL {
+            return Ok(format!(
+                r#"<t:Position><x:PanTilt x="{x:.6}" y="{y:.6}"/></t:Position><t:Speed><x:PanTilt x="0.45" y="0.45"/></t:Speed>"#
+            ));
+        }
+        let native = |v: f32, [lo, hi]: [f64; 2]| {
+            let raw = lo + (f64::from(v) + 1.) * (hi - lo) / 2.;
+            // Drop round-off from the saved f32 for integer-valued devices.
+            if (raw - raw.round()).abs() <= (hi - lo) * f64::from(f32::EPSILON) / 2. {
+                raw.round().clamp(lo, hi)
+            } else {
+                raw.clamp(lo, hi)
+            }
+        };
+        let (x, y) = (native(x, self.x), native(y, self.y));
+        // The camera supplies its own default speed in this space.
+        Ok(format!(
+            r#"<t:Position><x:PanTilt space="{GENERIC}" x="{x}" y="{y}"/></t:Position>"#
+        ))
+    }
+}
+
+/// Refresh only the position mapping. Do not open a stream, move the head,
+/// or query, import or write the camera's preset list.
+pub async fn check_positions(c: &Camera) -> Result<PositionSpace> {
+    if !verify_firmware(c).await.map_err(|_| "device check")? {
+        return err("firmware changed");
+    }
+    let profiles = call(&c.login, "media", "GetProfiles", "").await?;
+    let nodes = call(&c.login, "ptz", "GetNodes", "").await?;
+    let space = PositionSpace::detect(&profiles, &nodes, &c.token).ok_or("position space")?;
+    position(&c.login, &profile(c), space).await?;
+    Ok(space)
+}
+
 pub async fn inspect(mut login: Login) -> Result<Camera> {
     if !login.ip.is_private()
         || login.port == 0
@@ -340,18 +484,26 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         stream_discovery: true,
         ..Default::default()
     };
+    let mut position_space = None;
     if !token.is_empty() {
         let nodes = call(&login, "ptz", "GetNodes", "")
             .await
             .unwrap_or_default();
         capabilities.continuous = normalized(&nodes, "ContinuousPanTiltVelocitySpace");
         capabilities.relative = normalized(&nodes, "RelativePanTiltTranslationSpace");
-        capabilities.absolute = normalized(&nodes, "AbsolutePanTiltPositionSpace");
+        position_space = PositionSpace::detect(&profiles, &nodes, &token);
+        capabilities.absolute = position_space.is_some();
         capabilities.home = Document::parse(&nodes)
             .ok()
             .is_some_and(|d| matches!(field(d.root(), "HomeSupported").as_str(), "true" | "1"));
         let args = format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&token));
-        capabilities.feedback = position(&login, &args).await.is_ok();
+        capabilities.feedback = position(
+            &login,
+            &args,
+            position_space.unwrap_or(PositionSpace::NORMAL),
+        )
+        .await
+        .is_ok();
         if !capabilities.continuous {
             token.clear()
         }
@@ -365,13 +517,14 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         token,
         urls,
         capabilities,
+        position_space,
         positions: vec![],
         orientation: Default::default(),
         login,
     })
 }
 
-async fn position(login: &Login, args: &str) -> Result<(f32, f32)> {
+async fn position(login: &Login, args: &str, space: PositionSpace) -> Result<(f32, f32)> {
     let response = call(login, "ptz", "GetStatus", args).await?;
     let xml = Document::parse(&response)?;
     let node = xml
@@ -379,18 +532,18 @@ async fn position(login: &Login, args: &str) -> Result<(f32, f32)> {
         .find(|p| p.has_tag_name("Position"))
         .and_then(|p| p.descendants().find(|x| x.has_tag_name("PanTilt")))
         .ok_or("feedback")?;
-    let x = node.attribute("x").ok_or("pan")?.parse::<f32>()?;
-    let y = node.attribute("y").ok_or("tilt")?.parse::<f32>()?;
-    if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
-        return err("coordinate");
-    }
-    Ok((x, y))
+    space.read(node)
 }
 fn profile(c: &Camera) -> String {
     format!("<t:ProfileToken>{}</t:ProfileToken>", escape(&c.token))
 }
 pub async fn feedback(c: &Camera) -> Result<(f32, f32)> {
-    position(&c.login, &profile(c)).await
+    position(
+        &c.login,
+        &profile(c),
+        c.position_space.unwrap_or(PositionSpace::NORMAL),
+    )
+    .await
 }
 pub enum Move {
     Stop,
@@ -419,9 +572,9 @@ pub async fn motion(c: &Camera, op: Move) -> Result<()> {
         Move::Home => ("GotoHomePosition", String::new()),
         Move::Absolute(x, y) => (
             "AbsoluteMove",
-            format!(
-                r#"<t:Position><x:PanTilt x="{x:.6}" y="{y:.6}"/></t:Position><t:Speed><x:PanTilt x="0.45" y="0.45"/></t:Speed>"#
-            ),
+            c.position_space
+                .unwrap_or(PositionSpace::NORMAL)
+                .command(x, y)?,
         ),
     };
     call(&c.login, "ptz", action, &(args + &suffix)).await?;

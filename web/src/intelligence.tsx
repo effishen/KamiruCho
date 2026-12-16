@@ -33,6 +33,8 @@ type Query = {
   until: number;
   reference?: string;
   similarity?: number;
+  oldestFirst?: boolean;
+  recordedOnly?: boolean;
 };
 type Reply = {
   intent: "clarify" | "search" | "proposal" | "time";
@@ -49,7 +51,12 @@ type Reply = {
     more: boolean;
   };
 };
-type Turn = { question: string; answer: string };
+type Turn = {
+  question: string;
+  page?: string;
+  answer: string;
+  match?: { stamp: number; camera: string };
+};
 export function Intelligence({
   cams,
   days,
@@ -99,6 +106,17 @@ export function Intelligence({
   const media = useRef<HTMLVideoElement | HTMLImageElement | null>(null);
   const job = useRef(0);
   const field = useRef<HTMLInputElement>(null);
+  const answerBox = useRef<HTMLDivElement>(null);
+  const preview = useRef<HTMLDivElement>(null);
+  function editQuestion(value: string) {
+    write(value);
+    field.current?.focus({ preventScroll: true });
+    field.current?.scrollIntoView({ block: "center" });
+  }
+  useEffect(() => {
+    if (reply?.samples?.results.length || reply?.point)
+      answerBox.current?.scrollIntoView({ block: "start" });
+  }, [reply]);
   const caption = (id: string) =>
     cams.find((c) => c.id === id)?.name || "Camera";
   const index = options.indexed;
@@ -106,6 +124,8 @@ export function Intelligence({
   const last = history.at(-1);
   const query = reply?.query;
   const samples = reply?.samples;
+  const oldest = !!query?.oldestFirst;
+  const nextPage = oldest ? "Later samples" : "Earlier samples";
   const result =
     samples?.results.find(
       (r) => r.camera === anchor?.camera && r.stamp === anchor.stamp,
@@ -164,6 +184,11 @@ export function Intelligence({
     until("");
     setPeriod(days);
     update((v) => v + 1);
+  }
+  function inspect(row: Observation | Anchor, i = 0) {
+    void select(row, i);
+    if (window.matchMedia("(max-width: 740px)").matches)
+      preview.current?.scrollIntoView({ block: "start" });
   }
   async function select(row: Observation | Anchor, i = 0) {
     const current = ++job.current;
@@ -224,13 +249,22 @@ export function Intelligence({
   async function send(propose = false, more = false) {
     if (busy || (!more && !text.trim())) return;
     explain(undefined);
-    wait(more ? "Searching earlier samples…" : "Checking local observations…");
+    wait(
+      more
+        ? oldest
+          ? "Searching later samples…"
+          : "Searching earlier samples…"
+        : "Checking local observations…",
+    );
     fail(false);
     tell("");
     job.current++;
     try {
       const body = more
-        ? { op: "earlier", query: { ...query, cursor: samples?.cursor } }
+        ? {
+            op: oldest ? "later" : "earlier",
+            query: { ...query, cursor: samples?.cursor },
+          }
         : {
             op: "ask",
             text: text.trim(),
@@ -250,8 +284,17 @@ export function Intelligence({
       const data: Reply = await api("intelligence", body);
       answer(data);
       if (data.intent !== "clarify") draft(data.draft);
-      const question = more ? "Earlier samples" : text.trim();
-      add((p) => [...p.slice(-11), { question, answer: data.note }]);
+      const question = more && last ? last.question : text.trim();
+      const match = data.samples?.results[0];
+      add((p) => [
+        ...p.slice(-11),
+        {
+          question,
+          page: more ? nextPage : undefined,
+          answer: data.note,
+          match: match && { camera: match.camera, stamp: match.stamp },
+        },
+      ]);
       if (!more) write("");
       const first = data.point || data.samples?.results[0];
       if (first) select(first);
@@ -433,7 +476,15 @@ export function Intelligence({
           <div className="past">
             {history.slice(0, -1).map((t, i) => (
               <div key={i}>
-                <button onClick={() => write(t.question)}>{t.question}</button>
+                <button onClick={() => editQuestion(t.question)}>
+                  {t.question}
+                </button>
+                {t.page && <small>{t.page}</small>}
+                {t.match && (
+                  <small>
+                    {caption(t.match.camera)} · {when(t.match.stamp)}
+                  </small>
+                )}
                 <p>{t.answer}</p>
               </div>
             ))}
@@ -450,7 +501,11 @@ export function Intelligence({
         <input
           aria-label="Ask a question"
           disabled={!!busy}
-          placeholder="When was a person last seen?"
+          placeholder={
+            last
+              ? "Ask a follow-up or start another search"
+              : "When was a person first seen?"
+          }
           ref={field}
           maxLength={512}
           value={text}
@@ -474,6 +529,7 @@ export function Intelligence({
       {!last && (
         <div className="vision-tools prompts">
           {[
+            "When was a person first seen?",
             "What changed today?",
             "How many people were seen?",
             "Notify me if a dog stays for 2 minutes",
@@ -494,13 +550,26 @@ export function Intelligence({
       {busy && <p role="status">{busy}</p>}
       {notice && <p role={failed ? "alert" : "status"}>{notice}</p>}
       {last && (
-        <div className="reply" aria-live="polite">
+        <div className="reply" aria-live="polite" ref={answerBox}>
           <strong>{last.question}</strong>
+          {last.page && <small> · {last.page}</small>}
+          {last.match && (
+            <p className="answer-when">
+              <Clock3 size={16} aria-hidden />
+              <span>
+                {caption(last.match.camera)} · {when(last.match.stamp)}
+              </span>
+            </p>
+          )}
           <p>{last.answer}</p>
           {query && (
             <small>
               {[
-                query.camera ? caption(query.camera) : "Shared cameras",
+                query.camera ? caption(query.camera) : "All included cameras",
+                query.recordedOnly
+                  ? "Indexed recordings"
+                  : "Live and recorded samples",
+                oldest ? "Oldest first" : "Newest first",
                 reply?.zone,
                 query.color,
                 query.label,
@@ -514,6 +583,12 @@ export function Intelligence({
           )}
           <div className="model-controls">
             <small>Built-in engine</small>
+            <button
+              disabled={!!busy}
+              onClick={() => editQuestion(last.question)}
+            >
+              Edit question
+            </button>
             <button
               onClick={() =>
                 explain(review === "search" ? undefined : "search")
@@ -590,7 +665,10 @@ export function Intelligence({
         </fieldset>
       )}
       {samples && (
-        <details open>
+        <details
+          key={history.length + "-" + (samples.cursor?.[0] ?? 0)}
+          open={!samples.results.length}
+        >
           <summary>Sampled coverage</summary>
           {reply?.scope?.map((id) => {
             const span = samples.coverage[id];
@@ -616,7 +694,14 @@ export function Intelligence({
       {(samples || reply?.point) && (
         <div className="question-answer">
           <div>
-            <div className="hit-list">
+            <div
+              className="hit-list"
+              key={
+                samples?.results[0]?.stamp +
+                "-" +
+                (samples?.cursor?.join("-") ?? "")
+              }
+            >
               {samples?.results.map((r, i) => (
                 <div className="hit" key={i}>
                   <button
@@ -625,7 +710,7 @@ export function Intelligence({
                       r.stamp === anchor?.stamp && r.camera === anchor.camera
                     }
                     disabled={!!busy}
-                    onClick={() => select(r)}
+                    onClick={() => inspect(r)}
                   >
                     <Clock3 />
                     {when(r.stamp)} · {caption(r.camera)}
@@ -634,10 +719,11 @@ export function Intelligence({
                     {r.objects.slice(0, 8).map((o, j) => (
                       <button
                         key={j}
-                        onClick={() => select(r, j)}
+                        onClick={() => inspect(r, j)}
                         title="Use this detection for follow-ups"
                       >
-                        {o.color} {o.label} · {o.state}
+                        {o.label}
+                        {o.color ? " · " + o.color : ""} · {o.state}
                         {o.similarity !== undefined
                           ? " · " + o.similarity + "% similar"
                           : ""}
@@ -662,23 +748,19 @@ export function Intelligence({
             </div>
             {samples?.more && (
               <button disabled={!!busy} onClick={() => send(false, true)}>
-                Earlier samples
+                {nextPage}
               </button>
             )}
           </div>
           {anchor && (
-            <div>
+            <div className="question-preview" ref={preview}>
               <div className="vision-caption">
-                Selected · {when(anchor.stamp)} · {caption(anchor.camera)}
-              </div>
-              <Scene
-                playback={playback}
-                media={media}
-                waiting={missing || "Opening…"}
-              />
-              <div className="vision-tools prompts">
+                <span>
+                  Selected · {when(anchor.stamp)} · {caption(anchor.camera)}
+                </span>
                 {playback && (
                   <button
+                    className="primary"
                     onClick={() =>
                       nav.go("clips", {
                         clip: playback.clip,
@@ -689,6 +771,13 @@ export function Intelligence({
                     Open recording
                   </button>
                 )}
+              </div>
+              <Scene
+                playback={playback}
+                media={media}
+                waiting={missing || "Opening…"}
+              />
+              <div className="vision-tools prompts">
                 <button
                   onClick={() =>
                     nav.go("visual", {
@@ -704,8 +793,7 @@ export function Intelligence({
                   <button
                     disabled={!!busy}
                     onClick={() => {
-                      write("Where did it go?");
-                      field.current?.focus();
+                      editQuestion("Where did it go?");
                     }}
                   >
                     Where did it go?
@@ -716,8 +804,7 @@ export function Intelligence({
                   onClick={() => {
                     choose("");
                     region("");
-                    write("Show me five minutes before that");
-                    field.current?.focus();
+                    editQuestion("Show me five minutes before that");
                   }}
                 >
                   Five minutes before

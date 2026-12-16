@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-dev.24 · Development preview
+
+- With Intelligence 0.1.0-dev.3, ask for the first or last recorded sighting across included cameras. The answer shows the camera and local time. Open the selected recording at the matching sample.
+- Search indexed recordings in either direction. Keep the camera and archive permissions in effect on every page. Match known object classes exactly in questions.
+- Edit a question from the answer. On narrow screens, review the selected video before the list of other matches.
+- Support local direction presets on compatible ONVIF cameras with different pan and tilt scales. Use **Presets → Check preset support** to verify a registered camera without moving it or changing its settings.
+- Check camera identity, firmware and position limits before using saved directions. Leave the device’s own presets untouched.
+
 ## 0.1.0-dev.23 · Development preview
 
 - Show a three-second notice on manual terminal starts with instructions to enable startup at boot using `./kamirucho.sh --install-service`. Installed services and scripts skip the wait.
