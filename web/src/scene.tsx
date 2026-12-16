@@ -1,6 +1,6 @@
 import { useRef, useState, useEffect, type RefObject } from "react";
 import { Pause, Play } from "lucide-react";
-import type { Clip } from "./review";
+import { type Clip, attachPlayback, playbackReady } from "./review";
 export type Region = [number, number, number, number];
 export type Finding = {
   label: string;
@@ -136,7 +136,6 @@ export function Scene({
     play(false);
     if (!id) return;
     const signal = new AbortController();
-    let url = "";
     fetch("/api/recordings/" + id, {
       headers: { "X-Kamiru": "1", "X-Kamiru-Scene": scene },
       signal: signal.signal,
@@ -144,22 +143,17 @@ export function Scene({
       .then(async (r) => {
         if (!r.ok) throw Error();
         const blob = await r.blob();
-        if (!signal.signal.aborted) {
-          url = URL.createObjectURL(blob);
-          setClip({ url, id });
-        }
+        attachPlayback(blob, signal.signal, (url) => setClip({ url, id }));
       })
       .catch(() => {
         if (!signal.signal.aborted) fail(true);
       });
-    return () => {
-      signal.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
+    return () => signal.abort();
   }, [id, scene]);
   const jump = () => {
     const el = media.current;
-    if (el instanceof HTMLVideoElement && el.readyState > 0) {
+    if (el instanceof HTMLVideoElement && playbackReady(el)) {
+      setDuration(el.duration);
       const time = playback?.seek || 0;
       el.pause();
       const target = Math.max(0, Math.min(time, el.duration - 0.04));
@@ -230,10 +224,8 @@ export function Scene({
               ref={ref}
               muted
               playsInline
-              onLoadedMetadata={(e) => {
-                setDuration(e.currentTarget.duration);
-                jump();
-              }}
+              onLoadedData={jump}
+              onDurationChange={jump}
               onTimeUpdate={(e) => seek(e.currentTarget.currentTime)}
               onPlay={() => play(true)}
               onPause={() => play(false)}

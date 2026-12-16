@@ -26,6 +26,9 @@ import {
   download,
   matchCamera,
   playbackBlob,
+  attachPlayback,
+  hasPlaybackFrame,
+  playbackReady,
   type HistoryCam,
   type Clip,
   type Incident,
@@ -281,7 +284,11 @@ function Clips({
     [more, next] = useState(false),
     [clips, list] = useState<Clip[]>([]);
   const [pick, select] = useState(""),
-    [file, setFile] = useState<{ id: string; url: string }>();
+    [file, setFile] = useState<{
+      id: string;
+      url: string;
+      signal: AbortSignal;
+    }>();
   const [error, fail] = useState(""),
     [loading, setLoading] = useState(true),
     [refresh, change] = useState(0);
@@ -385,14 +392,52 @@ function Clips({
       );
     }
   }
-  const url = file?.id === pick ? file.url : undefined;
+  const opened = useRef<HTMLVideoElement | null>(null);
+  function initialise(player: HTMLVideoElement) {
+    if (
+      player !== video.current ||
+      opened.current === player ||
+      !playbackReady(player)
+    )
+      return;
+    opened.current = player;
+    const seek =
+      resume.current?.clip === pick
+        ? resume.current.seconds
+        : target?.stamp && target.clip?.id === pick
+          ? (target.stamp - clip.startMs) / 1000
+          : 0;
+    if (seek > 0 && seek < player.duration) player.currentTime = seek;
+    if (player.playbackRate !== speed) player.playbackRate = speed;
+    if (player.volume !== audio.current.volume)
+      player.volume = audio.current.volume;
+    player.muted = audio.current.muted;
+    if (auto) {
+      const start = player.play();
+      // Some media backends reset mute as playback starts.
+      if (audio.current.muted) player.muted = true;
+      start
+        .then(() => {
+          if (video.current === player && audio.current.muted)
+            player.muted = true;
+        })
+        .catch(() => {
+          if (video.current === player) advance(false);
+        });
+    }
+  }
+  const url = file?.id === pick && !file.signal.aborted ? file.url : undefined;
   useLayoutEffect(() => {
     const player = video.current;
-    if (!player) return;
+    if (!player || !url) return;
+    player.src = url;
     return () => {
-      if (player.readyState >= 1)
+      if (opened.current === player && player.readyState >= 2)
         resume.current = { clip: pick, seconds: player.currentTime };
+      opened.current = null;
       player.pause();
+      player.removeAttribute("src");
+      player.load();
     };
   }, [url]);
   // Leaving the workspace stops playback and cancels any speculative read.
@@ -405,13 +450,12 @@ function Clips({
     },
     [],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     setFile(undefined);
     const prepared = pending.current;
     pending.current = undefined;
     if (prepared?.id !== pick) prepared?.controller.abort();
     if (!pick) return;
-    let link: string | undefined;
     const request = prepared?.id === pick ? prepared : loadClip(pick);
     fail("");
     request.bytes.then((blob) => {
@@ -422,13 +466,11 @@ function Clips({
         fail("Clip unavailable. Check the disk, archive and file integrity.");
         return;
       }
-      link = URL.createObjectURL(blob);
-      setFile({ id: pick, url: link });
+      attachPlayback(blob, request.controller.signal, (url) =>
+        setFile({ id: pick, url, signal: request.controller.signal }),
+      );
     });
-    return () => {
-      request.controller.abort();
-      if (link) URL.revokeObjectURL(link);
-    };
+    return () => request.controller.abort();
   }, [pick, refresh]);
   async function pin() {
     if (
@@ -478,36 +520,118 @@ function Clips({
     pending.current?.controller.abort();
     pending.current = loadClip(newer.id);
   }
-  function skip(c: Clip, follow = false) {
+  const waiting = !!holding && holding === pick;
+  // Some decoders release their final picture before the ended event.
+  // Keep a recent presented frame only for a contiguous same-camera handoff.
+  const drawn = useRef("");
+  const [finishing, finish] = useState("");
+  const [starting, begin] = useState("");
+  useLayoutEffect(() => {
     const player = video.current,
       canvas = lastFrame.current;
+    if (!canvas || waiting) return;
+    canvas.width = canvas.height = 0;
+    drawn.current = "";
+    finish("");
+    begin("");
+    if (!player || !url || !clip || newer?.startMs !== clip.endMs) return;
+    const remember = () => {
+      // A rate change at Play can briefly release a paused frame. Keep
+      // that picture until the decoder delivers the first advancing frame.
+      if (!player.paused && player.currentTime > 0.05) begin("");
+      if (
+        player.readyState < 2 ||
+        player.seeking ||
+        player.ended ||
+        !player.videoWidth ||
+        !player.videoHeight ||
+        (drawn.current &&
+          !player.paused &&
+          player.duration - player.currentTime >
+            Math.max(0.5, player.playbackRate * 0.4))
+      )
+        return;
+      const ctx = canvas.getContext("2d", { alpha: false });
+      if (!ctx) return;
+      if (
+        canvas.width !== player.videoWidth ||
+        canvas.height !== player.videoHeight
+      ) {
+        canvas.width = player.videoWidth;
+        canvas.height = player.videoHeight;
+      }
+      ctx.drawImage(player, 0, 0);
+      drawn.current = url;
+      // Cover the native surface before the decoder tears it down. Keep
+      // updating the overlay with the final presented frames.
+      if (
+        !player.paused &&
+        player.duration - player.currentTime <=
+          Math.max(0.25, player.playbackRate * 0.25)
+      )
+        finish(url);
+    };
+    if (typeof player.requestVideoFrameCallback === "function") {
+      const tick = () => {
+        remember();
+        frame = player.requestVideoFrameCallback(tick);
+      };
+      let frame = player.requestVideoFrameCallback(tick);
+      return () => player.cancelVideoFrameCallback(frame);
+    }
+    player.addEventListener("timeupdate", remember);
+    player.addEventListener("loadeddata", remember);
+    return () => {
+      player.removeEventListener("timeupdate", remember);
+      player.removeEventListener("loadeddata", remember);
+    };
+  }, [url, waiting, newer?.startMs, clip?.endMs]);
+  function skip(c: Clip, follow = false) {
+    const player = video.current;
     hold("");
     if (player) {
       audio.current = { muted: player.muted, volume: player.volume };
-      // A held picture belongs only to a continuous, same-camera handoff.
       if (
         follow &&
-        canvas &&
-        player.readyState >= 2 &&
-        player.videoWidth &&
+        url &&
+        drawn.current === url &&
         c.camera === clip.camera &&
         c.startMs === clip.endMs
-      ) {
-        const ctx = canvas.getContext("2d", { alpha: false });
-        if (ctx) {
-          canvas.width = player.videoWidth;
-          canvas.height = player.videoHeight;
-          ctx.drawImage(player, 0, 0);
-          hold(c.id);
-        }
-      }
+      )
+        hold(c.id);
     }
     const playing = !!player && !player.paused && !player.ended;
     advance(follow || (playing && c.camera === clip.camera));
     select(c.id);
   }
-  const waiting = !!holding && holding === pick;
   const [presentedUrl, present] = useState("");
+  const retried = useRef("");
+  // A decoder can reject the first load or stall after reading metadata.
+  // Allow one fresh, reauthorised read before surfacing a persistent fault.
+  function mediaFailure(message: string) {
+    if (url && url !== presentedUrl && retried.current !== pick) {
+      retried.current = pick;
+      update();
+      return;
+    }
+    retried.current = "";
+    setFile(undefined);
+    hold("");
+    advance(false);
+    fail(message);
+  }
+  useEffect(() => {
+    if (!url) return;
+    if (url === presentedUrl) {
+      retried.current = "";
+      return;
+    }
+    const timer = setTimeout(
+      () => mediaFailure("Playback stalled. Retry to reopen the recording."),
+      5500,
+    );
+    return () => clearTimeout(timer);
+  }, [url, presentedUrl, pick]);
   useLayoutEffect(() => {
     if (!url) return;
     const player = video.current;
@@ -521,11 +645,18 @@ function Clips({
     let readySince = 0;
     let tick = requestAnimationFrame(reveal);
     function reveal(now: number) {
-      if (player!.readyState >= 2 && !player!.seeking) {
+      if (
+        opened.current === player &&
+        player!.readyState >= 2 &&
+        !player!.seeking
+      ) {
         readySince ||= now;
         // Some browsers suppress callbacks while the video is covered or
         // autoplay is blocked. Let a decoded surface settle in that case.
-        if ((presented && now > readySince) || now - readySince > 450) {
+        if (
+          ((presented && now > readySince) || now - readySince > 450) &&
+          hasPlaybackFrame(player!)
+        ) {
           present(url!);
           hold("");
           return;
@@ -538,13 +669,6 @@ function Clips({
       if (callback !== undefined) player.cancelVideoFrameCallback(callback);
     };
   }, [url]);
-  useLayoutEffect(() => {
-    const canvas = lastFrame.current;
-    if (canvas && !waiting) canvas.width = canvas.height = 0;
-    return () => {
-      if (canvas && waiting) canvas.width = canvas.height = 0;
-    };
-  }, [waiting]);
   return (
     <>
       <div className="filters clip-filters">
@@ -648,34 +772,13 @@ function Clips({
                   controlsList={canExport ? "" : "nodownload"}
                   playsInline
                   ref={video}
-                  src={url}
-                  onLoadedMetadata={(e) => {
-                    const seek =
-                      resume.current?.clip === pick
-                        ? resume.current.seconds
-                        : target?.stamp && target.clip?.id === pick
-                          ? (target.stamp - clip.startMs) / 1000
-                          : 0;
-                    if (seek > 0 && seek < e.currentTarget.duration)
-                      e.currentTarget.currentTime = seek;
-                    e.currentTarget.playbackRate = speed;
-                    const player = e.currentTarget;
-                    if (player.volume !== audio.current.volume)
-                      player.volume = audio.current.volume;
-                    player.muted = audio.current.muted;
-                    if (auto) {
-                      const start = player.play();
-                      // Some media backends reset mute as playback starts.
-                      if (audio.current.muted) player.muted = true;
-                      start
-                        .then(() => {
-                          if (video.current === player && audio.current.muted)
-                            player.muted = true;
-                        })
-                        .catch(() => {
-                          if (video.current === player) advance(false);
-                        });
-                    }
+                  preload="auto"
+                  onLoadedData={(e) => initialise(e.currentTarget)}
+                  onDurationChange={(e) => initialise(e.currentTarget)}
+                  onSeeking={() => {
+                    finish("");
+                    begin("");
+                    drawn.current = "";
                   }}
                   onTimeUpdate={(e) => prepareNext(e.currentTarget)}
                   onVolumeChange={(e) => {
@@ -692,6 +795,12 @@ function Clips({
                   }}
                   onPlay={(e) => {
                     if (audio.current.muted) e.currentTarget.muted = true;
+                    if (
+                      url &&
+                      drawn.current === url &&
+                      e.currentTarget.currentTime < 0.05
+                    )
+                      begin(url);
                     advance(true);
                     prepareNext(e.currentTarget);
                   }}
@@ -709,13 +818,11 @@ function Clips({
                     if (auto && newer && newer.start <= clip.end + 2)
                       skip(newer, true);
                   }}
-                  onError={() => {
-                    setFile(undefined);
-                    hold("");
-                    advance(false);
-                    fail(
-                      "This browser could not decode the clip. Try exporting the MP4.",
-                    );
+                  onError={(e) => {
+                    if (e.currentTarget === video.current)
+                      mediaFailure(
+                        "This browser could not decode the clip. Try exporting the MP4.",
+                      );
                   }}
                 />
               ) : !waiting ? (
@@ -732,7 +839,14 @@ function Clips({
               {url && presentedUrl !== url && !waiting && (
                 <small style={{ position: "absolute" }}>Opening clip…</small>
               )}
-              <canvas ref={lastFrame} aria-hidden="true" hidden={!waiting} />
+              <canvas
+                ref={lastFrame}
+                aria-hidden="true"
+                hidden={
+                  !waiting &&
+                  !(auto && url && (finishing === url || starting === url))
+                }
+              />
               {waiting && (
                 <small className="clip-buffer">Buffering next frame…</small>
               )}

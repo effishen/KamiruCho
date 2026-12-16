@@ -46,26 +46,201 @@ export type Incident = {
 export const matchCamera = (c: HistoryCam, clip: Clip) =>
   c.id.replaceAll("-", "") === clip.camera;
 
+// A verified read occupies one of Core's three slots. Queue locally while
+// other tiles load, and drop obsolete requests when scrubbing or switching.
+let availableReads = 3;
+const waitingReads = new Set<() => void>();
+function acquireRead(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    if (availableReads > 0) {
+      availableReads--;
+      resolve();
+      return;
+    }
+    const start = () => {
+      signal.removeEventListener("abort", cancel);
+      waitingReads.delete(start);
+      resolve();
+    };
+    const cancel = () => {
+      waitingReads.delete(start);
+      reject(signal.reason);
+    };
+    waitingReads.add(start);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+}
+function releaseRead() {
+  const next = waitingReads.values().next();
+  if (next.done) availableReads++;
+  else next.value();
+}
+
+export type PlaybackProfile =
+  "compatible" | "timeline-fast" | "timeline-native";
+
 export async function playbackBlob(
   id: string,
   signal: AbortSignal,
-  profile: "compatible" | "timeline-fast" = "compatible",
+  profile: PlaybackProfile = "compatible",
 ) {
   // Stagger retries when concurrent verification or decoding fills the
   // bounded slots. Permission and integrity failures remain immediate.
   for (let n = 0; ; n++) {
-    const r = await fetch("/api/recordings/" + id, {
-      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": profile },
-      signal,
-    });
-    if (r.status === 401) location.reload();
-    if (r.status === 429 && n < 8 && !signal.aborted) {
-      await new Promise((resolve) => setTimeout(resolve, 250 * (n + 1)));
-      continue;
+    await acquireRead(signal);
+    try {
+      const r = await fetch("/api/recordings/" + id, {
+        headers: { "X-Kamiru": "1", "X-Kamiru-Playback": profile },
+        signal,
+      });
+      if (r.status === 401) location.reload();
+      if (r.ok) return await r.blob();
+      if (r.status !== 429 || n >= 8 || signal.aborted) throw Error();
+    } finally {
+      releaseRead();
     }
-    if (!r.ok) throw Error();
-    return r.blob();
+    await new Promise((resolve) => setTimeout(resolve, 250 * (n + 1)));
   }
+}
+
+// A fragmented MP4 can fire loadeddata halfway through an append.
+// A seek at that point is silently clamped to the end of the available
+// range. We end the stream after the last append to set the duration.
+export const playbackReady = (video: HTMLVideoElement) =>
+  video.readyState >= 2 && Number.isFinite(video.duration);
+
+// A decoder may report ready before the first video surface is available.
+// Check opacity locally, once at handoff. True black video is still opaque.
+export function hasPlaybackFrame(video: HTMLVideoElement) {
+  if (
+    video.readyState < 2 ||
+    video.seeking ||
+    !video.videoWidth ||
+    !video.videoHeight
+  )
+    return false;
+  const test = document.createElement("canvas");
+  test.width = test.height = 1;
+  const ctx = test.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return true;
+  try {
+    ctx.drawImage(video, 0, 0, 1, 1, 0, 0, 1, 1);
+    return ctx.getImageData(0, 0, 1, 1).data[3] !== 0;
+  } catch {
+    // Some browsers disallow canvas reads even for local media.
+    return true;
+  } finally {
+    test.width = 0;
+  }
+}
+
+// Some media backends read a large blob from the wrong offset on a seek.
+// Append a verified fragmented MP4 in order, in bounded pieces.
+// Keep direct playback for ordinary MP4s and unsupported codecs or devices.
+export function attachPlayback(
+  clip: Blob,
+  signal: AbortSignal,
+  show: (url: string) => void,
+) {
+  if (signal.aborted) return;
+  let url = "";
+  const release = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+  };
+  signal.addEventListener("abort", release, { once: true });
+  function attach(source: Blob | MediaSource) {
+    if (signal.aborted) return;
+    release();
+    url = URL.createObjectURL(source);
+    show(url);
+  }
+  const direct = () => attach(clip);
+  if (
+    clip.size < 1024 * 1024 ||
+    clip.size > 32 * 1024 * 1024 ||
+    typeof MediaSource === "undefined"
+  ) {
+    direct();
+    return;
+  }
+  async function prepare() {
+    const head = new Uint8Array(await clip.slice(0, 65536).arrayBuffer());
+    if (signal.aborted) return;
+    const mp4 = new TextDecoder("iso-8859-1").decode(head);
+    const movie = mp4.indexOf("moov");
+    const fragment = mp4.indexOf("moof");
+    if (movie < 0 || fragment <= movie) return direct();
+    const header = mp4.slice(movie, fragment);
+    const avc = header.indexOf("avcC"),
+      hevc = header.indexOf("hvcC");
+    let video;
+    if (avc >= 0 && avc + 8 <= header.length && head[movie + avc + 4] === 1) {
+      const bytes = head.subarray(movie + avc + 5, movie + avc + 8);
+      video =
+        "avc1." +
+        Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    } else if (
+      hevc >= 0 &&
+      hevc + 17 <= header.length &&
+      header.includes("hvc1") &&
+      head[movie + hevc + 4] === 1 &&
+      head[movie + hevc + 5] === 1
+    ) {
+      video = "hvc1.1.6.L" + head[movie + hevc + 16] + ".B0";
+    } else return direct();
+    const audio = header.includes("mp4a") ? ", mp4a.40.2" : "";
+    const type = 'video/mp4; codecs="' + video + audio + '"';
+    if (!MediaSource.isTypeSupported(type)) return direct();
+    const source = new MediaSource();
+    source.addEventListener(
+      "sourceopen",
+      () => {
+        let failed = false;
+        const fallback = () => {
+          if (failed || signal.aborted) return;
+          failed = true;
+          direct();
+        };
+        try {
+          const buffer = source.addSourceBuffer(type);
+          buffer.addEventListener("error", fallback, { once: true, signal });
+          // A single large append can exceed the decoder's initial quota.
+          // Do not allocate a second full copy of the recording.
+          let offset = 0;
+          async function append() {
+            if (failed || signal.aborted || source.readyState !== "open")
+              return;
+            try {
+              if (offset === clip.size) {
+                source.endOfStream();
+                return;
+              }
+              const end = Math.min(offset + 4 * 1024 * 1024, clip.size);
+              const data = await clip.slice(offset, end).arrayBuffer();
+              if (failed || signal.aborted || source.readyState !== "open")
+                return;
+              offset = end;
+              buffer.addEventListener("updateend", append, {
+                once: true,
+                signal,
+              });
+              buffer.appendBuffer(data);
+            } catch {
+              fallback();
+            }
+          }
+          void append();
+        } catch {
+          fallback();
+        }
+      },
+      { once: true, signal },
+    );
+    attach(source);
+  }
+  prepare().catch(direct);
 }
 
 export async function download(
@@ -125,30 +300,14 @@ export function ExportEditor({
   useEffect(() => {
     if (!redact) return;
     const controller = new AbortController();
-    let url = "";
     link("");
-    fetch("/api/recordings/" + clips[index].id, {
-      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
-      signal: controller.signal,
-    })
-      .then((r) => {
-        if (!r.ok) throw Error();
-        return r.blob();
-      })
-      .then((b) => {
-        if (!controller.signal.aborted) {
-          url = URL.createObjectURL(b);
-          link(url);
-        }
-      })
+    playbackBlob(clips[index].id, controller.signal)
+      .then((blob) => attachPlayback(blob, controller.signal, link))
       .catch(() => {
         if (!controller.signal.aborted)
           fail("Preview unavailable. Check the clip and storage.");
       });
-    return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
+    return () => controller.abort();
   }, [redact, index]);
   const point = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

@@ -149,6 +149,101 @@ pub enum Playback {
     FastTimeline,
 }
 
+// Only private, short-lived HEVC timeline conversions. A hit still requires
+// reading and hashing the original, checking the current camera permissions
+// and auditing the request. Keep separate audio and silent results.
+#[derive(Default)]
+pub struct FastPreviews(Mutex<std::collections::VecDeque<Preview>>);
+
+struct Preview {
+    session: std::sync::Weak<AtomicBool>,
+    deadline: Instant,
+    clip: String,
+    digest: String,
+    mute: bool,
+    media: axum::body::Bytes,
+}
+
+impl Preview {
+    fn valid(&self) -> bool {
+        Instant::now() < self.deadline
+            && self
+                .session
+                .upgrade()
+                .is_some_and(|s| s.load(Ordering::Acquire))
+    }
+}
+
+impl FastPreviews {
+    const CAPACITY: usize = 48 * 1024 * 1024;
+    pub fn expire(&self) {
+        self.0.lock().unwrap().retain(Preview::valid);
+    }
+    pub fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+    pub fn remove(&self, id: &str) {
+        self.0.lock().unwrap().retain(|p| p.clip != id);
+    }
+
+    pub async fn get(
+        &self,
+        s: &Session,
+        id: &str,
+        digest: &str,
+        mute: bool,
+        bytes: Vec<u8>,
+    ) -> Http<axum::body::Bytes> {
+        if !hevc(&bytes) {
+            return render(bytes, mute, None, Playback::Original)
+                .await
+                .map(Into::into);
+        }
+        let session = Arc::downgrade(&s.alive);
+        let matches = |p: &Preview| {
+            p.session.ptr_eq(&session) && p.clip == id && p.digest == digest && p.mute == mute
+        };
+        let hit = self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|p| matches(p) && p.valid())
+            .map(|p| p.media.clone());
+        if let Some(media) = hit {
+            log("recording.preview_reused", &s.actor());
+            return Ok(media);
+        }
+        let result = render(bytes, mute, None, Playback::FastTimeline).await?;
+        if !s.valid() {
+            return Err(DENIED);
+        }
+        // Reserve only the finished length, not the decoder's spare capacity.
+        let media = axum::body::Bytes::from(result.into_boxed_slice());
+        if media.len() <= Self::CAPACITY {
+            let mut entries = self.0.lock().unwrap();
+            entries.retain(|p| p.valid() && !matches(p));
+            let mut used = entries.iter().map(|p| p.media.len()).sum::<usize>() + media.len();
+            while entries.len() >= 24 || used > Self::CAPACITY {
+                let Some(first) = entries.pop_front() else {
+                    break;
+                };
+                used -= first.media.len();
+            }
+            let deadline = Instant::now() + Duration::from_secs(60);
+            entries.push_back(Preview {
+                session,
+                deadline: s.until.map_or(deadline, |t| t.min(deadline)),
+                clip: id.to_owned(),
+                digest: digest.to_owned(),
+                mute,
+                media: media.clone(),
+            });
+        }
+        Ok(media)
+    }
+}
+
 pub async fn playback(bytes: Vec<u8>, mute: bool, mode: Playback) -> Http<Vec<u8>> {
     let profile = if mode != Playback::Original && hevc(&bytes) {
         mode

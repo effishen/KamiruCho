@@ -173,7 +173,7 @@ Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversi
 
 ## Recording and playback
 
-Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. During playback the browser requests a local H.264 copy of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
+Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. Standard playback uses a local H.264 preview of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 
@@ -206,7 +206,11 @@ Use an empty directory with durable sync and atomic hard links or no-replace ren
 
 Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse plays silently. At 4× and above, silent views use a series of seeks timed to the shared playhead. The selected audio view can play forward with sound from 0.25× to 8× where supported. The browser and decoder determine how many frames you see.
 
-The timeline prepares adjacent clips as you play. At up to 8× the shared clock can wait for another camera to catch up. A buffering label identifies the last frame held during a slow handoff. Gaps have a **No footage at this time** message. **Retry** reloads a clip that failed. For multiple cameras at 4× or faster, newly loaded HEVC previews are limited to 960 × 540 pixels to reduce processing and transfer time. Use **Open clip** for a closer look. Playback leaves original recordings and exports untouched.
+The timeline prepares adjacent clips as you play. At up to 8× the shared clock can wait for another camera to catch up. A buffering label identifies the last frame held during a slow handoff. Gaps have a **No footage at this time** message. **Retry** reloads a clip that failed. Use **Open clip** for a closer look. Playback leaves original recordings and exports untouched.
+
+At 4× or faster with multiple cameras, the timeline can play HEVC directly if your browser reports efficient decoding. Otherwise the server prepares H.264 previews at up to 960 × 540 pixels. The selected speed applies while the timeline is moving. If you see frequent buffering, try fewer simultaneous views or a lower speed.
+
+To speed up reversing over recent footage, Core can keep up to 24 of these converted previews in memory for up to one minute. The shared limit is 48 MiB. Each preview belongs to one sign-in session. Core checks your current access and verifies the original on every request. A missing or damaged original remains unavailable.
 
 In **Recordings → Clips**, start playback to continue through nearby recordings from the same camera on the current page. Contiguous clips load ahead while you watch. A short buffering notice can appear between them. Switching cameras clears the old picture and leaving the page pauses playback.
 

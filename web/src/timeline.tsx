@@ -18,8 +18,12 @@ import { api } from "./live";
 import {
   type HistoryCam,
   type Clip,
+  type PlaybackProfile,
   matchCamera,
   playbackBlob,
+  attachPlayback,
+  hasPlaybackFrame,
+  playbackReady,
 } from "./review";
 
 const time = (ms: number, precise = false) =>
@@ -55,6 +59,28 @@ function bound(value: number, min: number, max: number) {
 // Browsers that cannot play backwards or faster than 8x use time-based seeks.
 const rates = [0.1, 0.25, 0.5, 1, 1.5, 2, 4, 8, 16, 32, 64, 128];
 
+// Ask the browser about sustained HEVC decoding. If it is unsure, use
+// server previews. A decoder failure also disables this path for the review.
+async function efficientHevc() {
+  const contentType = 'video/mp4; codecs="hvc1.1.6.L150.B0"';
+  if (
+    !navigator.mediaCapabilities ||
+    document.createElement("video").canPlayType(contentType) !== "probably"
+  )
+    return false;
+  const info = await navigator.mediaCapabilities.decodingInfo({
+    type: "file",
+    video: {
+      contentType,
+      width: 3840,
+      height: 2160,
+      bitrate: 8000000,
+      framerate: 30,
+    },
+  });
+  return info.supported && info.smooth && info.powerEfficient;
+}
+
 // A mounted clip owns one verified blob URL. Keep the adjacent clip mounted
 // across the boundary so its decoded frame is ready when the clock reaches it.
 function Segment({
@@ -65,7 +91,8 @@ function Segment({
   rate,
   playing,
   audio,
-  fast,
+  initialProfile,
+  fallback,
   screen,
   ready,
   failed,
@@ -77,56 +104,77 @@ function Segment({
   rate: number;
   playing: boolean;
   audio: boolean;
-  fast: boolean;
+  initialProfile: PlaybackProfile;
+  fallback: () => void;
   screen: React.RefObject<HTMLCanvasElement | null>;
   ready: () => void;
   failed: () => void;
 }) {
-  const [src, source] = useState("");
+  const [media, source] = useState<{ url: string; signal: AbortSignal }>();
+  const src = media && !media.signal.aborted ? media.url : "";
   const [fault, fail] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const id = clip.id;
   // Speed adjustments and pauses must not reload an in-flight clip.
-  const [profile] = useState<"compatible" | "timeline-fast">(
-    fast ? "timeline-fast" : "compatible",
-  );
+  const [profile, setProfile] = useState(initialProfile);
+  const [retried, retry] = useState(false);
+  function decodeError() {
+    if (profile !== "timeline-native") {
+      if (!visible && !retried) retry(true);
+      else fail(true);
+      return;
+    }
+    fallback();
+    setProfile("timeline-fast");
+  }
   useLayoutEffect(() => {
     const element = video.current;
+    if (!element || !src) return;
+    // Hidden workspaces can still render while a read finishes. Attach
+    // sources only in a visible layout and release them when it is hidden.
+    element.src = src;
     return () => {
-      if (!element) return;
       element.pause();
       element.muted = true;
       element.removeAttribute("src");
       element.load();
     };
   }, [src]);
-  useEffect(() => {
-    source("");
+  useLayoutEffect(() => {
+    source(undefined);
     fail(false);
-    let link = "";
     const cancel = new AbortController();
     playbackBlob(id, cancel.signal, profile)
-      .then((blob) => {
-        if (!cancel.signal.aborted) {
-          link = URL.createObjectURL(blob);
-          source(link);
-        }
-      })
+      .then((blob) =>
+        attachPlayback(blob, cancel.signal, (url) =>
+          source({ url, signal: cancel.signal }),
+        ),
+      )
       .catch(() => {
         if (!cancel.signal.aborted) fail(true);
       });
-    return () => {
-      cancel.abort();
-      if (link) URL.revokeObjectURL(link);
-    };
-  }, [id, profile]);
+    return () => cancel.abort();
+  }, [id, profile, retried]);
   useEffect(() => {
     if (!active || visible || fault) return;
     const timer = setTimeout(() => fail(true), 90000);
     return () => clearTimeout(timer);
   }, [active, visible, fault]);
+  useEffect(() => {
+    if (!src || !active || visible || fault) return;
+    const timer = setTimeout(
+      () => {
+        if (profile === "timeline-native") decodeError();
+        else if (!retried) retry(true);
+        else fail(true);
+      },
+      profile === "timeline-native" ? 3500 : 5500,
+    );
+    return () => clearTimeout(timer);
+  }, [src, profile, active, visible, fault, retried]);
   // Keep the last presented frame during a seek. Some decoders discard
   // their video surface before assigning the next frame, even with a blob.
+  const painted = useRef<number | undefined>(undefined);
   function reveal() {
     const v = video.current,
       canvas = screen.current;
@@ -140,6 +188,7 @@ function Segment({
       !v.videoHeight
     )
       return;
+    if (!visible && !hasPlaybackFrame(v)) return;
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) {
       fail(true);
@@ -150,6 +199,7 @@ function Segment({
       canvas.height = v.videoHeight;
     }
     context.drawImage(v, 0, 0);
+    painted.current = v.currentTime;
     if (!visible) ready();
   }
   // At high speed a silent decoder's independent clock can advance by
@@ -173,18 +223,19 @@ function Segment({
       if (player.volume !== 0) player.volume = 0;
     }
   }
+  const lastSeek = useRef<number | undefined>(undefined);
   function sync() {
     if (fault) {
       if (active) failed();
       return;
     }
     const v = video.current;
-    if (!src || !v || v.readyState < 1) return;
+    if (!src || !v || !playbackReady(v)) return;
     if (audio && forward) {
       if (v.volume !== 1) v.volume = 1;
       v.muted = false;
     } else quiet(v);
-    if (!forward) v.pause();
+    if (!forward && !v.paused) v.pause();
     const last = Math.max(0, v.duration - 0.5 / (clip.fps || 15));
     const t = active
       ? bound((at - start(clip)) / 1000, 0, last)
@@ -195,10 +246,23 @@ function Segment({
     // A tick spans several frames at high speeds. Continually seeking to
     // correct one tick of drift can starve the decoder.
     const tolerance = forward ? Math.max(0.16, rate * 0.1) : 0.002;
-    if (Math.abs(v.currentTime - t) > tolerance && (!v.seeking || !playing))
+    // Never interrupt a decoder flush. If the user scrubs again before it
+    // finishes, the seeked event will pick up the latest paused position.
+    if (
+      !v.seeking &&
+      Math.abs(v.currentTime - t) > tolerance &&
+      (forward || lastSeek.current !== t)
+    ) {
+      // The decoder can finish between ticks before its seeked event
+      // reaches React. Paint that surface before beginning the next seek.
+      if (visible && !forward && playing && painted.current !== v.currentTime)
+        reveal();
+      lastSeek.current = forward ? undefined : t;
       v.currentTime = t;
+    }
     if (!visible || (forward && !v.requestVideoFrameCallback)) reveal();
     if (forward) {
+      lastSeek.current = undefined;
       if (v.playbackRate !== rate) v.playbackRate = rate;
       if (v.paused && !v.ended) {
         const started = v.play();
@@ -211,6 +275,16 @@ function Segment({
       }
     }
   }
+  useLayoutEffect(() => {
+    lastSeek.current = undefined;
+    painted.current = undefined;
+  }, [src]);
+  useLayoutEffect(() => {
+    if (!active || visible || !src || fault) return;
+    // Recheck a delayed first surface even if no further event arrives.
+    const timer = setInterval(sync, 65);
+    return () => clearInterval(timer);
+  }, [src, active, visible, fault, at, playing, rate, audio]);
   useLayoutEffect(sync, [
     src,
     active,
@@ -223,21 +297,28 @@ function Segment({
   ]);
   return src && !fault ? (
     <video
+      key={src}
       ref={video}
       muted
       playsInline
       preload="auto"
       aria-hidden="true"
       data-active={active}
-      src={src}
       onPlay={(e) => quiet(e.currentTarget)}
       onPlaying={(e) => quiet(e.currentTarget)}
       onVolumeChange={(e) => quiet(e.currentTarget)}
-      onLoadedMetadata={sync}
-      onLoadedData={reveal}
-      onCanPlay={reveal}
-      onSeeked={reveal}
-      onError={() => fail(true)}
+      onDurationChange={sync}
+      onLoadedData={sync}
+      onCanPlay={visible ? reveal : sync}
+      onSeeked={(e) => {
+        if (visible) reveal();
+        const behind = Math.abs(
+          at - start(clip) - e.currentTarget.currentTime * 1000,
+        );
+        if (!playing || !visible || (active && !forward && behind > 500))
+          sync();
+      }}
+      onError={decodeError}
     />
   ) : null;
 }
@@ -251,7 +332,8 @@ function Tile({
   clip,
   adjacent,
   buffering,
-  multi,
+  profile,
+  fallback,
   onReady,
   at,
   playing,
@@ -266,7 +348,8 @@ function Tile({
   clip?: Clip;
   adjacent?: Clip;
   buffering: boolean;
-  multi: boolean;
+  profile: PlaybackProfile;
+  fallback: () => void;
   onReady: (camera: string, clip: string) => void;
   at: number;
   playing: boolean;
@@ -356,7 +439,8 @@ function Tile({
             at={at}
             playing={playing && !buffering}
             rate={rate}
-            fast={multi && Math.abs(rate) >= 4}
+            initialProfile={profile}
+            fallback={fallback}
             audio={audio && !!cam.listen}
             screen={screen}
             ready={() => show(part)}
@@ -446,6 +530,18 @@ export function Timeline({
     [rate, speed] = useState(1);
   const [skip, gaps] = useState(true),
     [audio, listen] = useState("");
+  const [native, preferNative] = useState(false);
+  useEffect(() => {
+    let active = true;
+    efficientHevc()
+      .then((supported) => {
+        if (active && supported) preferNative(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [list, include] = useState(() => {
     const first = anchor && cams.find((c) => matchCamera(c, anchor));
     return (first ? [first, ...cams.filter((c) => c.id !== first.id)] : cams)
@@ -542,25 +638,44 @@ export function Timeline({
     }
     return point;
   }
-  useEffect(() => {
+  // At normal review speeds, land on the first available frame of the
+  // adjoining clip before advancing again. A delayed render can otherwise
+  // carry the clock past a handoff while the old tile is still on screen.
+  const edge = active.reduce(
+    (nearest, c) => {
+      if (!c || Math.abs(rate) > 8) return nearest;
+      return rate < 0
+        ? Math.max(nearest, start(c) - 1)
+        : Math.min(nearest, end(c));
+    },
+    rate < 0 ? -Infinity : Infinity,
+  );
+  useLayoutEffect(() => {
     if (!playing || busy || buffering) return;
     let last = performance.now();
-    const timer = setInterval(() => {
-      const now = performance.now();
-      const delta = Math.min(now - last, 200) * rate;
-      last = now;
-      seek((t) => {
-        let target = t + delta;
-        if (skip && !all.some((c) => start(c) <= target && end(c) > target)) {
-          const next = adjacent(target, rate < 0);
-          if (Number.isFinite(next)) target = next;
-          else if (all.length) target = rate < 0 ? left : right;
-        }
-        return bound(target, left, right);
-      });
-    }, 40);
+    const timer = setInterval(
+      () => {
+        const now = performance.now();
+        // A busy display can deliver timers in bursts. Bound catch-up
+        // steps so a delayed paint does not skip a long span of footage.
+        const delta = Math.min(now - last, 110) * rate;
+        last = now;
+        seek((t) => {
+          let target =
+            rate < 0 ? Math.max(edge, t + delta) : Math.min(edge, t + delta);
+          if (skip && !all.some((c) => start(c) <= target && end(c) > target)) {
+            const next = adjacent(target, rate < 0);
+            if (Number.isFinite(next)) target = next;
+            else if (all.length) target = rate < 0 ? left : right;
+          }
+          return bound(target, left, right);
+        });
+      },
+      // Leave time for a seek and paint before asking for the next one.
+      Math.abs(rate) >= 4 ? 80 : 40,
+    );
     return () => clearInterval(timer);
-  }, [playing, busy, buffering, all, rate, skip, left, right]);
+  }, [playing, busy, buffering, all, rate, skip, left, right, edge]);
   useEffect(() => {
     if ((rate > 0 && at >= right) || (rate < 0 && at <= left)) play(false);
   }, [at, left, right, rate]);
@@ -697,7 +812,14 @@ export function Timeline({
             cam={cam}
             clip={active[i]}
             buffering={buffering}
-            multi={rows.length > 1}
+            profile={
+              rows.length > 1 && Math.abs(rate) >= 4
+                ? native
+                  ? "timeline-native"
+                  : "timeline-fast"
+                : "compatible"
+            }
+            fallback={() => preferNative(false)}
             onReady={onReady}
             adjacent={clips[indices[i] + (rate < 0 ? -1 : 1)]}
             at={at}

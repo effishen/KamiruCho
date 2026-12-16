@@ -66,6 +66,7 @@ pub struct Manager {
     maintenance: tokio::sync::Mutex<()>,
     closing: AtomicBool,
     reads: Semaphore,
+    fast_previews: exports::FastPreviews,
 }
 impl Manager {
     pub(crate) fn recent_enabled(&self, id: &str) -> bool {
@@ -115,6 +116,7 @@ impl Manager {
             maintenance: Default::default(),
             closing: AtomicBool::new(false),
             reads: Semaphore::new(3),
+            fast_previews: Default::default(),
         }
     }
     fn current(&self) -> std::result::Result<Package, StatusCode> {
@@ -219,6 +221,7 @@ async fn scheduler(a: std::sync::Weak<App>) {
         if m.closing.load(Ordering::SeqCst) {
             break;
         }
+        m.fast_previews.expire();
         let Ok(_guard) = m.operations.try_lock() else {
             continue;
         };
@@ -484,8 +487,12 @@ async fn maintain(a: &Shared, pkg: &Package, policy: &Policy) -> Reply {
         && ids.len() <= 128
         && result["evicted"] == ids.len()
     {
+        for id in &ids {
+            m.fast_previews.remove(id);
+        }
         host::vision::changed_recordings(a, ids, policy.archive).await;
     } else if result["evicted"] != 0 {
+        m.fast_previews.clear();
         host::vision::rescan(a);
     }
     Ok(Json(result))
@@ -890,6 +897,7 @@ async fn change(a: Shared, req: Change) -> Reply {
         s.policy = policy;
         s.fault.clear();
     }
+    m.fast_previews.clear();
     start(&a);
     log("plugin.changed", &req.action);
     Ok(snapshot(m))
@@ -1005,6 +1013,7 @@ pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<
     if action == "delete"
         && let Some(id) = data["removed"].as_str()
     {
+        m.fast_previews.remove(id);
         host::vision::changed_recordings(&a, vec![id.to_owned()], false).await;
     }
     if !caller.valid() {
@@ -1046,16 +1055,34 @@ pub async fn file(
     Path(id): Path<String>,
 ) -> std::result::Result<Response, StatusCode> {
     let s = session(&a, &h)?;
-    let data = if let Some(route) = h.get("x-kamiru-scene") {
-        host::vision::scene(&a, &s, &id, route.to_str().map_err(|_| BAD)?).await?
+    let data: axum::body::Bytes = if let Some(route) = h.get("x-kamiru-scene") {
+        host::vision::scene(&a, &s, &id, route.to_str().map_err(|_| BAD)?)
+            .await?
+            .into()
     } else {
-        let (_, bytes, grant) = read(&a, &s, &id, false).await?;
-        let mode = match h.get("x-kamiru-playback").map(|v| v.as_bytes()) {
-            Some(b"compatible") => exports::Playback::Compatible,
-            Some(b"timeline-fast") => exports::Playback::FastTimeline,
-            _ => exports::Playback::Original,
-        };
-        exports::playback(bytes, !grant.listen, mode).await?
+        let (meta, bytes, grant) = read(&a, &s, &id, false).await?;
+        match h.get("x-kamiru-playback").map(|v| v.as_bytes()) {
+            Some(b"timeline-fast") => {
+                a.recording
+                    .fast_previews
+                    .get(
+                        &s,
+                        &id,
+                        meta["digest"].as_str().ok_or(UNAVAILABLE)?,
+                        !grant.listen,
+                        bytes,
+                    )
+                    .await?
+            }
+            Some(b"compatible") => {
+                exports::playback(bytes, !grant.listen, exports::Playback::Compatible)
+                    .await?
+                    .into()
+            }
+            _ => exports::playback(bytes, !grant.listen, exports::Playback::Original)
+                .await?
+                .into(),
+        }
     };
     if !s.valid() {
         return Err(DENIED);

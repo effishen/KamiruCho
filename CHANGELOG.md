@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.27 · Development preview
+
+- Keep playback visible across clip transitions and improve support for larger videos in WebKit browsers.
+- Open Intelligence matches at the requested time even if the browser starts decoding before the whole clip is ready.
+- Play HEVC directly on a fast multi-camera timeline where the browser reports efficient decoding. Switch to a local H.264 preview if the decoder fails.
+- Queue simultaneous playback requests. When you change direction, reuse recent converted previews for up to one minute within your session. Every request still checks access, audio permissions and the original recording.
+
 ## 0.1.0-dev.26 · Development preview
 
 - Select **Reverse play** beside Play to change direction at the selected timeline speed. Select the active button again to pause.
