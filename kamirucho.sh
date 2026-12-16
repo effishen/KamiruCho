@@ -107,7 +107,7 @@ restart_core(){
     # A camera can be offline while Core is healthy. Keep the other writers
     # running and report missing saves separately from activation failures.
     if ! python3 -IB packaging/runtime.py confirm "$before";then
-        log "recording verification incomplete, check Plugins > Installed > Recording"
+        log "recording verification incomplete, check Recordings > Settings"
         return 2
     fi
 }

@@ -21,6 +21,50 @@ pub fn open(root: &Dir) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS floor(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY,modified INTEGER NOT NULL,body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS regions(camera TEXT,name TEXT,rect TEXT,PRIMARY KEY(camera,name));")?;
+    db.execute_batch(super::library::SCHEMA)?;
+    db.execute_batch("PRAGMA recursive_triggers=ON;")?;
+    // Keep sparse object keys separate from the observation documents. The
+    // camera/time index covers sample-count queries without reading pixels or
+    // parsing every document in a multi-day window.
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='observation_insert')",[],|row|row.get::<_,bool>(0))? {
+        let tx=db.unchecked_transaction()?;
+        tx.execute_batch("
+            -- Only keep observations that have known local or archive scope.
+            -- The catalogue pass will resample any eligible older clips.
+            DELETE FROM observations WHERE clip!='' AND NOT EXISTS (
+                SELECT 1 FROM clip_index i WHERE i.clip=observations.clip AND i.camera=observations.camera);
+            CREATE INDEX IF NOT EXISTS obs_coverage ON observations(camera,stamp);
+            CREATE TABLE IF NOT EXISTS object_keys (
+               tag TEXT NOT NULL, stamp INTEGER NOT NULL, sample INTEGER NOT NULL,
+               PRIMARY KEY(tag,stamp,sample)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS object_source ON object_keys(sample);
+            CREATE TABLE IF NOT EXISTS object_classes (name TEXT PRIMARY KEY) WITHOUT ROWID;
+            CREATE TRIGGER IF NOT EXISTS observation_delete AFTER DELETE ON observations BEGIN
+                DELETE FROM object_keys WHERE sample=old.rowid;
+            END;
+            CREATE TRIGGER IF NOT EXISTS observation_insert AFTER INSERT ON observations BEGIN
+                INSERT OR IGNORE INTO object_keys
+                SELECT 'o:',new.stamp,new.rowid WHERE json_array_length(new.body,'$.objects')>0;
+                INSERT OR IGNORE INTO object_keys
+                SELECT DISTINCT substr(k.key,1,1) || ':' || lower(k.value),new.stamp,new.rowid
+                FROM json_each(new.body,'$.objects') obj JOIN json_each(obj.value) k
+                WHERE k.key IN ('label','color','state','track') AND k.type='text' AND length(k.value) BETWEEN 1 AND 80;
+                INSERT OR IGNORE INTO object_classes
+                SELECT DISTINCT lower(obj.value->>'label') FROM json_each(new.body,'$.objects') obj
+                WHERE length(obj.value->>'label') BETWEEN 1 AND 80;
+            END;
+            INSERT OR IGNORE INTO object_keys
+                SELECT 'o:',stamp,rowid FROM observations WHERE json_array_length(body,'$.objects')>0;
+            INSERT OR IGNORE INTO object_keys
+                SELECT substr(k.key,1,1) || ':' || lower(k.value),o.stamp,o.rowid
+                FROM observations o JOIN json_each(o.body,'$.objects') obj JOIN json_each(obj.value) k
+                WHERE k.key IN ('label','color','state','track') AND k.type='text' AND length(k.value) BETWEEN 1 AND 80;
+            INSERT OR IGNORE INTO object_classes
+                SELECT substr(tag,3) FROM object_keys WHERE tag>='l:' AND tag<'l;';
+        ")?;
+        tx.commit()?;
+    }
     Ok(db)
 }
 pub fn store(db: &Connection, row: &Value) -> Result<()> {
@@ -42,22 +86,16 @@ pub fn store(db: &Connection, row: &Value) -> Result<()> {
     Ok(())
 }
 pub fn expire(db: &Connection, days: i64) -> Result<usize> {
-    let oldest = frames::now_ms() - days.clamp(1, 90) * 86_400_000;
-    let n = db.execute("DELETE FROM observations WHERE indexed<?1", [oldest])?;
-    let extra = (db.query_row("SELECT count(*) FROM observations", [], |r| {
-        r.get::<_, i64>(0)
-    })? - 300000)
-        .max(0);
-    let n = n
-        + if extra > 0 {
-            db.execute("DELETE FROM observations WHERE rowid IN (SELECT rowid FROM observations ORDER BY indexed LIMIT ?1)",[extra])?
-        } else {
-            0
-        };
-    Ok(n)
+    // Recording observations live exactly as long as the indexed clip.
+    // The selected window controls independent live observations.
+    let oldest = frames::now_ms() - days.clamp(1, 14) * 86_400_000;
+    Ok(db.execute(
+        "DELETE FROM observations WHERE indexed<?1 AND clip=''",
+        [oldest],
+    )?)
 }
 pub fn erase(db: &Connection) -> Result<()> {
-    db.execute_batch("BEGIN IMMEDIATE; DELETE FROM observations; DELETE FROM regions; DELETE FROM floor; DELETE FROM reviews; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);")?;
+    db.execute_batch("BEGIN IMMEDIATE; DELETE FROM observations; DELETE FROM object_keys; DELETE FROM object_classes; DELETE FROM clip_index; DELETE FROM indexing; DELETE FROM regions; DELETE FROM floor; DELETE FROM reviews; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);")?;
     Ok(())
 }
 
@@ -151,6 +189,8 @@ pub struct Filter {
     pub observations: bool,
     pub omit_lost: bool,
     pub cursor: Option<(i64, i64)>,
+    #[serde(skip)]
+    pub archives: bool,
 }
 
 pub fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<u64> {
@@ -174,6 +214,43 @@ pub fn retain(item: &Value, f: &Filter, signature: Option<&[u8; 27]>) -> Option<
         return (score >= f.similarity.unwrap_or(70)).then_some(score);
     }
     Some(0)
+}
+
+// Select a necessary predicate. Keep the full per-object match below so
+// colour, location and appearance must refer to the same detection.
+fn object_keys(db: &Connection, f: &Filter) -> Result<Vec<String>> {
+    if !f.clip.is_empty() {
+        return Ok(vec![]);
+    }
+    if !f.track.is_empty() {
+        return Ok(vec![format!("t:{}", f.track.to_ascii_lowercase())]);
+    }
+    if !f.label.is_empty() {
+        let mut query =
+            db.prepare("SELECT name FROM object_classes WHERE instr(name,lower(?1))>0 LIMIT 17")?;
+        let mut keys = query
+            .query_map([&f.label], |r| {
+                r.get::<_, String>(0).map(|name| format!("l:{name}"))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if keys.is_empty() {
+            keys.push("l:".to_owned());
+        }
+        if keys.len() <= 16 {
+            return Ok(keys);
+        }
+    }
+    for (name, term) in [("c", &f.color), ("s", &f.state)] {
+        if !term.is_empty() {
+            return Ok(vec![format!("{name}:{}", term.to_ascii_lowercase())]);
+        }
+    }
+    // Unlabelled image and area searches can skip samples without
+    // detections. A request for all observations must still include them.
+    if !f.observations || f.region.is_some() || f.reference.is_some() || !f.label.is_empty() {
+        return Ok(vec!["o:".to_owned()]);
+    }
+    Ok(vec![])
 }
 
 pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> {
@@ -204,13 +281,61 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
     let mut windows = BTreeMap::<String, (i64, i64, usize)>::new();
     let mut cursor = None;
     let (end, row) = f.cursor.unwrap_or((until, i64::MAX));
-    let mut stmt = db.prepare(
-        "SELECT camera,stamp,rowid,body FROM observations
-        WHERE stamp>=?1 AND stamp<?2 AND (stamp,rowid)<(?3,?4)
-        AND (?5 IS NULL OR camera=?5) AND (?6='' OR clip=?6)
-        ORDER BY stamp DESC,rowid DESC LIMIT 12001",
-    )?;
-    let mut rows = stmt.query(params![f.since, until, end, row, f.camera, f.clip])?;
+    // Hold one read snapshot for the search, its cursor and coverage counts.
+    let _snapshot = db.unchecked_transaction()?;
+    let archives = f.archives
+        || !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clip_index WHERE remote=1)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+    let mut condition = String::from(
+        "o.stamp>=?1 AND o.stamp<?2 AND (o.stamp,o.rowid)<(?3,?4)
+        AND o.camera IN (SELECT value FROM json_each(?5))",
+    );
+    let mut values = vec![
+        rusqlite::types::Value::from(f.since),
+        until.into(),
+        end.into(),
+        row.into(),
+        serde_json::to_string(allowed)?.into(),
+    ];
+    if !f.clip.is_empty() {
+        condition.push_str(&format!(" AND o.clip!='' AND o.clip=?{}", values.len() + 1));
+        values.push(f.clip.clone().into());
+    }
+    if let Some(camera) = &f.camera {
+        condition.push_str(&format!(" AND o.camera=?{}", values.len() + 1));
+        values.push(camera.clone().into());
+    }
+    if !archives {
+        condition.push_str(" AND (o.clip='' OR NOT EXISTS(SELECT 1 FROM clip_index i WHERE i.clip=o.clip AND remote=1))");
+    }
+    let mut query_values = values.clone();
+    let keys = object_keys(db, f)?;
+    let sql = if keys.is_empty() {
+        format!(
+            "SELECT o.camera,o.stamp,o.rowid,o.body FROM observations o WHERE {condition} ORDER BY o.stamp DESC,o.rowid DESC LIMIT 12001"
+        )
+    } else {
+        let mut parts = Vec::new();
+        for key in keys {
+            query_values.push(key.into());
+            let arg = query_values.len();
+            parts.push(format!(
+                "SELECT o.camera AS camera,k.stamp AS stamp,k.sample AS sample,o.body AS body
+                 FROM object_keys k CROSS JOIN observations o ON o.rowid=k.sample WHERE {condition}
+                 AND k.tag=?{arg} AND k.stamp>=?1 AND k.stamp<?2 AND (k.stamp,k.sample)<(?3,?4)"
+            ));
+        }
+        format!(
+            "{} ORDER BY stamp DESC,sample DESC LIMIT 12001",
+            parts.join(" UNION ")
+        )
+    };
+    let keyed = query_values.len() != values.len();
+    let mut stmt = db.prepare(&sql)?;
+    let mut rows = stmt.query(rusqlite::params_from_iter(query_values))?;
     let mut checked = 0;
     let mut more = false;
     while let Some(r) = rows.next()? {
@@ -243,6 +368,21 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
             continue;
         }
         result.push(body);
+    }
+    if keyed {
+        // The sparse keys skip non-matching rows. Report all samples in the
+        // examined interval, including cameras with no matching class.
+        if let Some((stamp, sample)) = cursor.filter(|_| more) {
+            condition.push_str(" AND (o.stamp,o.rowid)>=(?,?)");
+            values.push(stamp.into());
+            values.push(sample.into());
+        }
+        let mut counts=db.prepare(&format!("SELECT camera,min(stamp),max(stamp),count(*) FROM observations o WHERE {condition} GROUP BY camera"))?;
+        let mut records = counts.query(rusqlite::params_from_iter(values))?;
+        windows.clear();
+        while let Some(r) = records.next()? {
+            windows.insert(r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?));
+        }
     }
     Ok(json!({"results":result,"coverage":windows,"more":more,"cursor":if more{cursor}else{None}}))
 }

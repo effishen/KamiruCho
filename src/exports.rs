@@ -339,7 +339,7 @@ pub async fn download(
             files.remove(0).1,
         )
     };
-    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
+    if !s.valid() {
         return Err(DENIED);
     }
     log(
@@ -365,10 +365,28 @@ pub async fn download(
 /// Decode an immutable segment in the same isolated media environment used
 /// for exports. Sound, data tracks and the original metadata are excluded.
 pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8>>> {
+    extract(data, max_frames, None).await
+}
+
+pub async fn index_frames(data: Vec<u8>, step: u64) -> Http<Vec<Vec<u8>>> {
+    extract(data, 60, Some(step)).await
+}
+
+async fn extract(data: Vec<u8>, max_frames: usize, step: Option<u64>) -> Http<Vec<Vec<u8>>> {
     let _permit = FILTERS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let mut cmd = sandbox();
+    let filter = match step {
+        Some(sec) => format!(
+            "fps=fps=1/{}:start_time=0:round=up:eof_action=pass,scale=640:360:flags=fast_bilinear",
+            sec.max(1)
+        ),
+        None => "fps=fps=1:start_time=0:round=near,scale=640:360".into(),
+    };
+    if step.is_some() {
+        cmd.args(["/usr/bin/nice", "-n", "12"]);
+    }
     cmd.args([
         "/usr/bin/ffmpeg",
         "-nostdin",
@@ -381,6 +399,13 @@ pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8
         "1",
         "-threads",
         "1",
+    ]);
+    // The automatic pass samples random access pictures. A detailed
+    // inspection uses the normal decoder and one image per second.
+    if step.is_some() {
+        cmd.args(["-skip_frame", "nokey"]);
+    }
+    cmd.args([
         "-i",
         "pipe:0",
         "-map",
@@ -391,7 +416,7 @@ pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8
         "-map_metadata",
         "-1",
         "-vf",
-        "fps=fps=1:start_time=0:round=near,scale=640:360",
+        &filter,
         "-threads",
         "1",
         "-frames:v",

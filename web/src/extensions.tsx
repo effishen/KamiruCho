@@ -13,11 +13,8 @@ import {
 } from "lucide-react";
 import { api, type Cam } from "./live";
 import "./extensions.css";
-import { Vision } from "./vision";
-import { Tapo } from "./tapo";
-import { Intelligence } from "./intelligence";
-import type { RulePlan } from "./rule";
-import { Automation } from "./automation";
+import { Period } from "./period";
+import { useNav } from "./navigation";
 
 type Field = {
   label?: string;
@@ -58,7 +55,7 @@ export type Item = {
     latency: number;
     uptime: number;
   } | null;
-  selection: { config: Config; cameras: string[] };
+  selection: { config: Config; cameras: string[]; archive?: boolean };
   events: { time: number; message: string; camera?: string }[];
 };
 export type Remote = { pack: Pack; raw?: string };
@@ -72,6 +69,7 @@ type Edit = (
 
 export function useRegistry(active: boolean) {
   const [items, set] = useState<Item[]>([]);
+  const [loaded, mark] = useState(false);
   const [available, local] = useState<Pack[]>([]);
   const [remote, select] = useState<Remote>();
   const [busy, working] = useState(false);
@@ -81,6 +79,11 @@ export function useRegistry(active: boolean) {
   const [selected, focus] = useState("");
   const n = useRef(0);
   useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => say(""), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => {
     if (!active || busy) return;
     const refresh = async () => {
       const id = ++n.current;
@@ -88,6 +91,7 @@ export function useRegistry(active: boolean) {
         const data = await api("extensions");
         if (n.current === id) {
           set(data.installed);
+          mark(true);
           block(data.quarantined || 0);
         }
       } catch {
@@ -129,6 +133,9 @@ export function useRegistry(active: boolean) {
         v.message ||
           (
             {
+              enable: "Enabled",
+              disable: "Disabled",
+              archives: "Archive preference saved",
               save: "Changes saved",
               install: "Package installed",
               remove: "Extension removed",
@@ -154,6 +161,7 @@ export function useRegistry(active: boolean) {
   }
   return {
     items,
+    loaded,
     available,
     remote,
     select,
@@ -360,7 +368,14 @@ function fields(m: Spec, config: Config, set: (v: Config) => void) {
     return (
       <label key={k} className="plugline">
         {s.label || k}
-        {s.type === "integer" ? (
+        {m.id === "effishen.intelligence" && ["hours", "days"].includes(k) ? (
+          <Period
+            label={s.label || k}
+            value={Number(config[k])}
+            change={change}
+            unit={k === "hours" ? 24 : 1}
+          />
+        ) : s.type === "integer" ? (
           <input
             type="number"
             required
@@ -393,27 +408,58 @@ function fields(m: Spec, config: Config, set: (v: Config) => void) {
   });
 }
 
+export type Registry = ReturnType<typeof useRegistry>;
+export function SettingsForm({
+  item,
+  registry,
+}: {
+  item: Item;
+  registry: Registry;
+}) {
+  const {
+    selection,
+    pack: { manifest: m },
+  } = item;
+  const [config, set] = useState(selection.config);
+  return (
+    <form
+      className="extension-config"
+      onSubmit={(e) => {
+        e.preventDefault();
+        registry.edit("save", item, { selection: { ...selection, config } });
+      }}
+    >
+      <fieldset disabled={registry.busy}>
+        <legend>Settings in KamiruCho</legend>
+        {fields(m, config, set)}
+        <button
+          className="primary"
+          disabled={JSON.stringify(config) === JSON.stringify(selection.config)}
+        >
+          <Check />
+          Save settings
+        </button>
+      </fieldset>
+    </form>
+  );
+}
+
 export function Extension({
   item,
   cams,
   registry,
   assign,
-  proposal,
-  onDraft,
-  onUnread,
 }: {
   item: Item;
   cams: Cam[];
   registry: ReturnType<typeof useRegistry>;
   assign: () => void;
-  proposal?: RulePlan;
-  onDraft: (v?: RulePlan) => void;
-  onUnread: (count: number) => void;
 }) {
   const { pack, worker, enabled, selection } = item;
   const m = pack.manifest;
+  const nav = useNav();
+  const smart = m.id === "effishen.intelligence";
   const { edit, busy } = registry;
-  const [config, set] = useState(selection.config);
   const [keep, preserve] = useState(true);
   const running = !!worker?.online;
   const actions = m.gui.filter((i) => i.view === "action");
@@ -444,10 +490,14 @@ export function Extension({
         <button
           disabled={busy}
           className={enabled ? "" : "primary"}
-          onClick={() => edit(enabled ? "disable" : "enable", item)}
+          onClick={() =>
+            smart && !enabled
+              ? nav.go("coverage")
+              : edit(enabled ? "disable" : "enable", item)
+          }
         >
           <Power />
-          {enabled ? "Disable" : "Enable"}
+          {enabled ? "Disable" : smart ? "Set up Intelligence" : "Enable"}
         </button>
         {enabled && (
           <>
@@ -484,60 +534,47 @@ export function Extension({
           The worker is unavailable. Core will retry automatically.
         </p>
       )}
-      <button className="extassign" onClick={assign}>
+      <button
+        className="extassign"
+        onClick={smart ? () => nav.go("coverage") : assign}
+      >
         <SlidersHorizontal />
-        {assigned.length
-          ? assigned.map((c) => c.name).join(", ")
-          : "Assign cameras"}
+        {smart
+          ? "Camera coverage and settings"
+          : assigned.length
+            ? assigned.map((c) => c.name).join(", ")
+            : "Assign cameras"}
       </button>
-      {m.id === "effishen.intelligence" && running && (
-        <Intelligence
-          cams={assigned}
-          onDraft={
-            registry.items.some(
-              (i) =>
-                i.pack.manifest.id === "effishen.automation" &&
-                i.worker?.online,
-            )
-              ? onDraft
-              : undefined
-          }
-        />
+      {m.id === "effishen.tapo" && (
+        <section className="driver-controls">
+          <h3>Camera controls</h3>
+          <p>
+            KamiruCho stores driver permissions and camera assignments here.
+            Open a camera to check its connection, manage its certificate or
+            change device settings.
+          </p>
+          {running && assigned.length > 0 ? (
+            <div className="plugactions">
+              {assigned.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() =>
+                    nav.go("cameras", { camera: c.id, driver: m.id })
+                  }
+                >
+                  Manage {c.name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <small>
+              Enable the driver and assign a camera to use its controls.
+            </small>
+          )}
+        </section>
       )}
-      {m.id === "effishen.automation" && running && (
-        <Automation
-          cams={assigned}
-          proposal={proposal}
-          onConsume={() => onDraft()}
-          onUnread={onUnread}
-        />
-      )}
-      {m.id === "effishen.tapo" && running && (
-        <Tapo key={item.revision} cams={assigned} />
-      )}
-      {m.id === "effishen.vision" && running && (
-        <Vision key={item.revision} cams={assigned} />
-      )}
-      {Object.keys(m.configuration).length > 0 && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            edit("save", item, { selection: { ...selection, config } });
-          }}
-        >
-          <fieldset disabled={busy}>
-            <legend>Settings</legend>
-            {fields(m, config, set)}
-            <button
-              disabled={
-                JSON.stringify(config) === JSON.stringify(selection.config)
-              }
-            >
-              <Check />
-              Save settings
-            </button>
-          </fieldset>
-        </form>
+      {!smart && Object.keys(m.configuration).length > 0 && (
+        <SettingsForm item={item} registry={registry} />
       )}
       {running && (actions.length > 0 || controls.length > 0) && (
         <fieldset disabled={busy}>
@@ -671,8 +708,8 @@ export function Assignments({
     <div className="extension">
       <h2>Camera assignments</h2>
       <p>
-        Changes apply immediately. Enable each application separately. Clearing
-        a row leaves live view available.
+        Changes apply immediately. Each box grants access to one camera. Camera
+        assignments are stored in KamiruCho.
       </p>
       {!apps.length ? (
         <p>Install a plugin or driver to get started.</p>

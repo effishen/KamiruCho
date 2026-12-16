@@ -21,6 +21,8 @@ const MAX_COUNT: usize = 24;
 struct Selection {
     config: Value,
     cameras: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -138,9 +140,13 @@ pub(crate) fn reorient(a: &App, camera: &Camera) -> Result<usize> {
     a.host.vision.forget(&camera.id);
     Ok(paused)
 }
-// A retired extension cannot grant access to the built-in API. Ignore it
-// during read-only upgrade checks and discard only its own state at boot.
-const RETIRED: &str = "effishen.kurokoro";
+// Retired standalone workers cannot grant access to their successors.
+// Discard obsolete packages at boot, leaving the recording and search data.
+const RETIRED: &[&str] = &[
+    "effishen.kurokoro",
+    "effishen.vision",
+    "effishen.automation",
+];
 fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
     let mut stmt = db
         .db
@@ -150,7 +156,7 @@ fn load(db: &store::Store, host: Option<&Host>) -> Result<Vec<Installed>> {
     let mut result = vec![];
     for k in keys {
         let name = k?;
-        if name == key(RETIRED) {
+        if RETIRED.iter().any(|id| name == key(id)) {
             continue;
         }
         let item = Installed::load(db, &name).and_then(|installed| {
@@ -182,7 +188,7 @@ pub fn check(db: &store::Store) -> Result<()> {
     let list = load(db, None)?;
     for item in &list {
         let m = &item.current.manifest;
-        if m.id == automation::ID {
+        if m.id == intelligence::ID {
             automation::check(db)?;
         }
         log(
@@ -205,12 +211,14 @@ impl Host {
         let list = {
             let db = db.lock().unwrap();
             let items = load(&db, Some(self))?;
-            if db.db.execute(
-                "DELETE FROM vault WHERE k IN (?1,?2)",
-                [key(RETIRED), retained(RETIRED)],
-            )? > 0
-            {
-                log("extension.retired", RETIRED);
+            for id in RETIRED {
+                if db.db.execute(
+                    "DELETE FROM vault WHERE k IN (?1,?2)",
+                    [key(id), retained(id)],
+                )? > 0
+                {
+                    log("extension.retired", id);
+                }
             }
             items
         };
@@ -229,6 +237,13 @@ impl Host {
         self.closing.store(true, Ordering::Release);
         let _guard = self.operations.lock().await;
         self.slots.lock().unwrap().clear();
+    }
+    pub fn excluded(&self, id: &str) -> bool {
+        self.slots
+            .lock()
+            .unwrap()
+            .get(intelligence::ID)
+            .is_some_and(|slot| !slot.install.selection.cameras.iter().any(|v| v == id))
     }
     pub fn external_activity(&self) -> (usize, usize) {
         self.kamiru_api.counts()
@@ -283,13 +298,11 @@ impl Host {
             return Err(StatusCode::FORBIDDEN);
         }
         let worker = slot.worker.as_ref().ok_or(UNAVAILABLE)?;
-        if worker.info()["online"] != true {
-            return Err(UNAVAILABLE);
-        }
+        let client = worker.client(cap).ok_or(UNAVAILABLE)?;
         Ok(Grant {
             id: id.into(),
             revision: slot.revision.clone(),
-            client: worker.client(),
+            client,
             pkg: pkg.clone(),
             selection: sel.clone(),
         })
@@ -323,10 +336,63 @@ impl Grant {
         Ok(response)
     }
 }
+/// The camera and its default coverage become visible in one transaction.
+/// A restored opt-out takes precedence over automatic inclusion.
+pub async fn add_camera(
+    a: &Shared,
+    c: &Camera,
+    excluded: bool,
+) -> std::result::Result<(), StatusCode> {
+    let host = &a.host;
+    let _guard = host.operations.lock().await;
+    let existing = host
+        .slots
+        .lock()
+        .unwrap()
+        .get(intelligence::ID)
+        .filter(|_| !excluded)
+        .map(|s| (s.install.clone(), s.worker.is_some()));
+    let mut next = None;
+    if let Some((mut item, running)) = existing {
+        if item.selection.cameras.len() >= 128 {
+            return Err(StatusCode::CONFLICT);
+        }
+        item.selection.cameras.push(c.id.clone());
+        let job = if running {
+            Some(
+                Worker::start(item.current.clone(), item.selection.clone(), false)
+                    .await
+                    .map_err(|_| ERROR)?,
+            )
+        } else {
+            None
+        };
+        next = Some(Slot::new(item, job));
+    }
+    {
+        let db = a.db.lock().unwrap();
+        let tx = db.db.unchecked_transaction().map_err(|_| ERROR)?;
+        db.save(c).map_err(|_| ERROR)?;
+        preferences::rejoined(&db, &c.id).map_err(|_| ERROR)?;
+        if let Some(slot) = &next {
+            slot.install.save(&db).map_err(|_| ERROR)?
+        }
+        tx.commit().map_err(|_| ERROR)?;
+    }
+    if let Some(slot) = next {
+        host.slots
+            .lock()
+            .unwrap()
+            .insert(intelligence::ID.into(), slot);
+        log("intelligence.included", &c.id);
+    }
+    Ok(())
+}
+
 pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), StatusCode> {
     let host = &a.host;
     let _guard = host.operations.lock().await;
-    kamiru_api::forget_camera(a, id);
+    kamiru_api::forget_camera(a, id)?;
     let affected = host
         .slots
         .lock()
@@ -347,7 +413,7 @@ pub async fn remove_camera(a: &Shared, id: &str) -> std::result::Result<(), Stat
             if name == tapo::ID {
                 tapo::prune(&db, &install.selection.cameras).map_err(|_| ERROR)?;
             }
-            if name == automation::ID {
+            if name == intelligence::ID {
                 automation::prune(&db, &install.selection.cameras, true).map_err(|_| ERROR)?;
             }
             install.save(&db).map_err(|_| ERROR)?;
@@ -383,6 +449,7 @@ pub async fn status(State(a): State<Shared>, h: HeaderMap) -> Reply {
 #[serde(deny_unknown_fields)]
 pub struct Change {
     action: String,
+    archive: Option<bool>,
     id: Option<String>,
     revision: Option<String>,
     package: Option<String>,
@@ -504,7 +571,7 @@ async fn invoke(a: &Shared, c: &Change) -> Reply {
 }
 
 async fn change(a: Shared, c: Change, user: Session) -> Reply {
-    let _camera = if c.action == "save" {
+    let _camera = if matches!(c.action.as_str(), "save" | "install") {
         Some(a.camera_ops.lock().await)
     } else {
         None
@@ -523,6 +590,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         "install"
             | "save"
             | "enable"
+            | "archives"
             | "disable"
             | "start"
             | "stop"
@@ -569,7 +637,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 tx.execute("DELETE FROM vault WHERE k=?1", [retained(id)])
                     .map_err(|_| ERROR)?;
             }
-            if id == automation::ID {
+            if id == intelligence::ID {
                 automation::prune(&db, &[], keep).map_err(|_| ERROR)?;
             }
             if id == tapo::ID {
@@ -588,13 +656,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 .restore(&a.db.lock().unwrap(), &[])
                 .map_err(|_| ERROR)?;
         }
-        if id == vision::ID {
-            host.vision.clear(&a, keep).map_err(|_| ERROR)?;
-        }
         if id == intelligence::ID {
+            host.vision.clear(&a, keep).map_err(|_| ERROR)?;
             host.intelligence.clear();
-        }
-        if id == automation::ID {
             host.automation.clear();
         }
         log("extension.removed", id);
@@ -656,8 +720,19 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 previous: None,
                 enabled: false,
                 selection: Selection {
-                    cameras: vec![],
+                    cameras: if id == intelligence::ID {
+                        a.db.lock()
+                            .unwrap()
+                            .cameras()
+                            .map_err(|_| ERROR)?
+                            .into_iter()
+                            .map(|v| v.id)
+                            .collect()
+                    } else {
+                        vec![]
+                    },
                     config,
+                    archive: None,
                 },
             }
         }
@@ -679,7 +754,11 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             preflight = true;
         }
         "save" => {
-            let sel = c.selection.ok_or(BAD)?;
+            let mut sel = c.selection.ok_or(BAD)?;
+            if sel.archive.is_some() && sel.archive != item.selection.archive {
+                return Err(BAD);
+            }
+            sel.archive = item.selection.archive;
             item.current.config(&sel.config, true).map_err(|_| BAD)?;
             revoke = item
                 .selection
@@ -688,7 +767,28 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 .any(|cam| !sel.cameras.contains(cam));
             item.selection = sel;
         }
+        "archives" if id == intelligence::ID => {
+            item.selection.archive = Some(c.archive.ok_or(BAD)?);
+            log(
+                "intelligence.archive",
+                if c.archive == Some(true) {
+                    "included"
+                } else {
+                    "excluded"
+                },
+            );
+        }
         "enable" => {
+            if let Some(archive) = c.archive {
+                if id != intelligence::ID {
+                    return Err(BAD);
+                }
+                item.selection.archive = Some(archive);
+                log(
+                    "intelligence.archive",
+                    if archive { "included" } else { "excluded" },
+                );
+            }
             item.enabled = true;
             run = true;
         }
@@ -717,7 +817,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
     } else {
         None
     };
-    if !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+    if !user.valid() {
         return Err(DENIED);
     }
     if host.closing.load(Ordering::Acquire) {
@@ -734,7 +834,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                 .restore(&db, &item.selection.cameras)
                 .map_err(|_| ERROR)?;
         }
-        if id == automation::ID && revoke {
+        if id == intelligence::ID && revoke {
             automation::prune(&db, &item.selection.cameras, true).map_err(|_| ERROR)?;
         }
         item.save(&db).map_err(|_| ERROR)?;
@@ -752,8 +852,6 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         .insert(id.into(), Slot::new(item, worker));
     if id == intelligence::ID {
         host.intelligence.clear();
-    }
-    if id == automation::ID {
         host.automation.clear();
     }
     log(

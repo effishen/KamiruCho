@@ -42,7 +42,8 @@ type Options = {
 type ExternalApp = {
   id: string;
   name: string;
-  remaining: number;
+  remaining: number | null;
+  minutes: number;
   paired: boolean;
   views: { view: Spec; active: boolean }[];
 };
@@ -53,13 +54,29 @@ type Status = {
   cameras: Options[];
   models: Model[];
 };
-type Ticket = { id: string; code: string; seconds: number };
+type Ticket = { id: string; code: string; seconds: number; minutes: number };
+const durations = [
+  [0, "Until revoked"],
+  [30, "30 minutes"],
+  [60, "1 hour"],
+  [1440, "24 hours"],
+  [10080, "7 days"],
+  [20160, "14 days"],
+] as const;
+function durationLabel(minutes: number) {
+  return durations.find(([m]) => m === minutes)?.[1] ?? "Unknown";
+}
 const full: Rect = [0, 0, 1000, 1000];
 const center: Rect = [250, 250, 750, 750];
 const wide = (v: Rect) => v.every((n, i) => n === full[i]);
 const pct = (n: number) => n / 10 + "%";
-const time = (n: number) =>
-  n < 60 ? n + "s" : Math.floor(n / 60) + "m " + (n % 60) + "s";
+function time(n: number) {
+  if (n < 60) return n + "s";
+  if (n < 3600) return Math.floor(n / 60) + "m " + (n % 60) + "s";
+  if (n < 86400)
+    return Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
+  return Math.floor(n / 86400) + "d " + Math.floor((n % 86400) / 3600) + "h";
+}
 const descriptions: Record<number, string> = {
   400: "Choose a name and a different alias for each view. Check the crop and time limits.",
   403: "Check whether the API is enabled and review the camera permissions.",
@@ -336,8 +353,8 @@ function Settings({
         </label>
         <small>
           {info.objects
-            ? "Vision checks only the shared area. Results depend on the local detector."
-            : "Enable Vision for this camera to share object counts and locations."}
+            ? "Intelligence checks only the shared area. Results depend on the local detector."
+            : "Include this camera in Intelligence to share object counts and locations."}
         </small>
         <label className="api-permission">
           <input
@@ -478,7 +495,7 @@ function PairForm({
   cancel: () => void;
 }) {
   const [name, title] = useState("");
-  const [minutes, limit] = useState(30);
+  const [minutes, limit] = useState(0);
   const [views, set] = useState<Spec[]>([]);
   const invalid = views.some((v) => {
     const c = state.cameras.find((c) => c.id === v.camera);
@@ -531,14 +548,20 @@ function PairForm({
             value={minutes}
             onChange={(e) => limit(Number(e.target.value))}
           >
-            {[1, 5, 15, 30, 60, 120, 240, 480, 1440].map((m) => (
+            {durations.map(([m, label]) => (
               <option key={m} value={m}>
-                {m < 60 ? m + " min" : m / 60 + " h"}
+                {label}
               </option>
             ))}
           </select>
         </label>
       </div>
+      <p>
+        {minutes === 0
+          ? "The app can reconnect after restarts until you revoke its access. Choose this only for an app you trust."
+          : "Access starts when you create the code. Using or reconnecting the app does not extend it. After expiry, create a new code."}{" "}
+        The app must use the code once within five minutes.
+      </p>
       <p>
         Select up to eight cameras. Drag inside a picture to limit what the app
         can see.
@@ -605,8 +628,7 @@ function PairForm({
         </p>
       )}
       <p>
-        The time limit starts when you create the code. Disabling the API or
-        restarting Core ends all app access.
+        App access · <strong>{durationLabel(minutes)}</strong>
       </p>
       <div className="api-row">
         <button
@@ -702,8 +724,8 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
     }
   }
   return (
-    <div className="shade">
-      <section className="card api-panel" role="dialog" aria-label="Kamiru API">
+    <div className="settings-pane">
+      <section className="card api-panel" aria-label="Kamiru API">
         <div className="spread">
           <h2 className="row">
             <Cable />
@@ -756,16 +778,16 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
         </div>
         {state && !state.enabled && (
           <p>
-            Access starts off after every restart. Enabling the API alone shares
-            no cameras.
+            Enabling the API alone shares no cameras. KamiruCho saves your
+            choice across restarts.
           </p>
         )}
         {state?.enabled && !draft && !ticket && (
           <>
             <p>
               New apps start with a silent centre crop at two frames per second.
-              Recording and live layouts stay unchanged. Restarting Core or
-              disabling the API revokes all access.
+              KamiruCho keeps paired apps across restarts. Disabling the API
+              revokes every app and unused code.
             </p>
             {cams.length ? (
               <button
@@ -802,6 +824,9 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
           <div className="api-ticket">
             <b>One-time pairing code</b>
             <p>
+              App access · <strong>{durationLabel(ticket.minutes)}</strong>
+            </p>
+            <p>
               Enter this code in your app within{" "}
               {Math.ceil(ticket.seconds / 60)}{" "}
               {ticket.seconds <= 60 ? "minute" : "minutes"}. Keep it private.
@@ -833,8 +858,15 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
             <div className="api-row">
               <strong>{g.name}</strong>
               <span className={"badge" + (g.paired ? " on" : "")}>
-                {g.paired ? "Paired" : "Waiting"} · {time(g.remaining)}
+                {g.paired ? "Paired" : "Code expires in"}
+                {g.paired ? " · " : " "}
+                {g.remaining === null
+                  ? "Until revoked"
+                  : time(g.remaining) + (g.paired ? " left" : "")}
               </span>
+              {!g.paired && (
+                <small>App access · {durationLabel(g.minutes)}</small>
+              )}
               <button
                 disabled={busy}
                 onClick={() => edit({ op: "revoke", id: g.id })}

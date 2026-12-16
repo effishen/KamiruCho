@@ -14,6 +14,7 @@ mod layout;
 mod media;
 mod onvif;
 mod package;
+mod preferences;
 mod recording;
 mod rtp;
 mod schedule;
@@ -107,9 +108,18 @@ struct Session {
     name: String,
     grants: access::Grants,
     viewers: media::Viewers,
-    until: Instant,
+    until: Option<Instant>,
     alive: Arc<AtomicBool>,
     id: String,
+}
+impl Session {
+    fn valid(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+            && match self.until {
+                Some(t) => Instant::now() < t,
+                None => self.id.starts_with("external:"),
+            }
+    }
 }
 mod controls;
 use controls::Controls;
@@ -174,7 +184,7 @@ fn session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
         .lock()
         .unwrap()
         .retain(|_, (t, _)| t.elapsed() < Duration::from_secs(120));
-    sessions.retain(|_, s| s.until > Instant::now() && s.alive.load(Ordering::Relaxed));
+    sessions.retain(|_, s| s.valid());
     sessions.get(key).cloned().ok_or(DENIED)
 }
 #[derive(Deserialize)]
@@ -243,7 +253,7 @@ async fn signin(
     account::accepted(&a, ticket);
     let key = random();
     let mut sessions = a.sessions.lock().unwrap();
-    sessions.retain(|_, s| s.until > Instant::now() && s.alive.load(Ordering::Relaxed));
+    sessions.retain(|_, s| s.valid());
     if sessions.len() >= 256 {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -253,7 +263,7 @@ async fn signin(
             name: name.clone(),
             grants,
             viewers: Default::default(),
-            until: Instant::now() + Duration::from_secs(28800),
+            until: Some(Instant::now() + Duration::from_secs(28800)),
             alive: Arc::new(AtomicBool::new(true)),
             id: random(),
         },
@@ -343,13 +353,25 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
     })?;
     let _guard = a.camera_ops.lock().await;
     let existing = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
+    let mut recognized = false;
     for other in &existing {
         if other.identity == c.identity {
-            c.inherit(other)
+            if recognized || c.model != other.model || c.model.trim().is_empty() {
+                return Err(StatusCode::CONFLICT);
+            }
+            recognized = true;
+            c.inherit(other);
+            c.login.name.clone_from(&other.login.name)
         } else if other.login.ip == c.login.ip && other.login.port == c.login.port {
             return Err(StatusCode::CONFLICT);
         }
     }
+    let returning = if !recognized {
+        preferences::recognize(&a.db.lock().unwrap(), &mut c).map_err(|_| StatusCode::CONFLICT)?
+    } else {
+        None
+    };
+    let mut managed = 0;
     if input.expected.as_ref().is_some_and(|id| id != &c.id) {
         return Err(StatusCode::CONFLICT);
     }
@@ -367,7 +389,15 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
             })
             .ok_or(StatusCode::CONFLICT)?;
         a.streams.disconnect(&preview.1.id);
-        cameras::save(&a, &c).await?;
+        if recognized {
+            cameras::save(&a, &c).await?;
+        } else {
+            host::add_camera(&a, &c, returning.unwrap_or(false)).await?;
+        }
+        drop(_guard);
+        if recognized || returning.is_some() {
+            managed = preferences::on_return(&a, &s, &c)?
+        }
         a.notify();
         log("camera.saved", &c.id);
     } else {
@@ -382,7 +412,10 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
         }
         log("camera.inspect.ok", "admin");
     }
-    Ok(Json(overview(&c)))
+    let mut response = overview(&c);
+    response["recognized"] = json!(recognized || returning.is_some());
+    response["managed"] = json!(managed);
+    Ok(Json(response))
 }
 fn lookup(a: &App, id: &str) -> std::result::Result<Camera, StatusCode> {
     a.db.lock()
@@ -604,6 +637,7 @@ async fn run() -> Result<()> {
         .route("/api/site",get(list)).route("/api/cameras",post(register))
         .route("/api/discover",post(discovery::discover))
         .route("/api/device/{id}",post(cameras::manage))
+        .route("/api/device/{id}/preferences",post(preferences::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/device/{id}/local",post(cameras::local))
         .route("/api/tapo/{id}",post(host::tapo::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/imaging/{id}",post(onvif::imaging::handle).layer(DefaultBodyLimit::max(2048)))
@@ -642,7 +676,7 @@ async fn run() -> Result<()> {
     launcher::status(&app)?;
     app.host.boot(&app.db).await?;
     recording::boot(&app);
-    host::kamiru_api::start(&app);
+    host::kamiru_api::start(&app)?;
     host::vision::start(&app);
     host::automation::start(&app);
     log("startup.bind", env!("CARGO_PKG_VERSION"));

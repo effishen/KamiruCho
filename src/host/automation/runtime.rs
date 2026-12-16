@@ -140,6 +140,7 @@ impl Probe {
 #[derive(Default)]
 struct Runner {
     generation: String,
+    last_trim: i64,
     probes: BTreeMap<String, Probe>,
 }
 impl Runner {
@@ -198,10 +199,29 @@ impl Runner {
         let engine = &a.host.automation;
         if self.generation != g.revision {
             self.probes.clear();
+            self.last_trim = 0;
             self.generation = g.revision.clone()
         }
         let now = frames::now_ms();
-        let book = Book::load(&a.db.lock().unwrap())?;
+        let book = {
+            let db = a.db.lock().unwrap();
+            let mut book = Book::load(&db)?;
+            if !g.valid(a) {
+                return Ok(());
+            }
+            if now - self.last_trim >= 120000 {
+                let mut saved = history::spans(&db)?;
+                if history::trim(&mut saved, history::cutoff(g, now)) {
+                    db.seal(MONITORS, &serde_json::to_vec(&saved)?)?;
+                }
+                self.last_trim = now;
+            }
+            if book.expire(g, now) {
+                book.change();
+                book.save(&db)?;
+            }
+            book
+        };
         let rules = book
             .rules
             .iter()
@@ -247,7 +267,7 @@ impl Runner {
                             }
                         }
                     } else {
-                        missing = Some("Vision unavailable")
+                        missing = Some("Live analysis unavailable")
                     }
                 }
             }
@@ -340,17 +360,18 @@ impl Runner {
             let db = a.db.lock().unwrap();
             let mut stored = history::spans(&db)?;
             for span in spans {
-                if let Some(row) = stored
-                    .iter_mut()
-                    .rev()
-                    .find(|v| v.first == span.first && v.camera == span.camera)
-                {
+                if let Some(row) = stored.iter_mut().rev().find(|v| {
+                    v.camera == span.camera
+                        && v.down == span.down
+                        && v.last >= span.first
+                        && v.first <= span.last
+                }) {
                     *row = span
                 } else {
                     stored.push_back(span)
                 }
             }
-            stored.retain(|s| s.last > now - 604800000);
+            history::trim(&mut stored, history::cutoff(g, now));
             while stored.len() > 1500 {
                 stored.pop_front();
             }

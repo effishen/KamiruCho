@@ -1,10 +1,9 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { KeyRound, LogOut, X, Monitor } from "lucide-react";
 import { api } from "./live";
 
 type Login = { id: string; remaining: number; current: boolean };
 export function Account({ close, name }: { close: () => void; name: string }) {
-  const el = useRef<HTMLDialogElement>(null);
   const [sessions, update] = useState<Login[]>([]),
     [error, fail] = useState(""),
     [busy, work] = useState(false);
@@ -16,10 +15,7 @@ export function Account({ close, name }: { close: () => void; name: string }) {
     }
   }
   useEffect(() => {
-    const d = el.current!;
-    d.showModal();
-    check();
-    return () => d.close();
+    void check();
   }, []);
   async function revoke(id: string) {
     fail("");
@@ -57,12 +53,7 @@ export function Account({ close, name }: { close: () => void; name: string }) {
     }
   }
   return (
-    <dialog
-      ref={el}
-      className="plugins"
-      aria-label="My account"
-      onCancel={close}
-    >
+    <section className="plugins account-pane" aria-label="My account">
       <section className="plugbody">
         <div className="spread">
           <h2>My account · {name}</h2>
@@ -129,7 +120,7 @@ export function Account({ close, name }: { close: () => void; name: string }) {
         </form>
         {error && <p role="alert">{error}</p>}
       </section>
-    </dialog>
+    </section>
   );
 }
 

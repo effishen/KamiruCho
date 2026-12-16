@@ -82,7 +82,6 @@ export function ExportEditor({
   close: () => void;
   note?: string;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [redact, mask] = useState(false),
     [area, setArea] = useState<Area>(),
     [mute, silence] = useState(true);
@@ -97,9 +96,8 @@ export function ExportEditor({
     clips.length > 32 ||
     clips.reduce((n, c) => n + c.bytes, 0) > 192 * 1024 ** 2;
   useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
+    const panel = document.querySelector<HTMLElement>(".export-editor");
+    panel?.focus();
   }, []);
   useEffect(() => {
     if (!redact) return;
@@ -161,13 +159,12 @@ export function ExportEditor({
     }
   }
   return (
-    <dialog
-      ref={ref}
+    <section
+      tabIndex={-1}
       className="plugins export-editor"
       aria-label="Export selected clips"
-      onCancel={(e) => {
-        if (busy) e.preventDefault();
-        else close();
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) close();
       }}
     >
       <section className="plugbody">
@@ -297,7 +294,7 @@ export function ExportEditor({
               : "Download MP4"}
         </button>
       </section>
-    </dialog>
+    </section>
   );
 }
 

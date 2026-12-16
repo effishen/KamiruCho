@@ -1,6 +1,6 @@
 # Extension API 1
 
-Core runs a signed Python worker for each enabled extension. Core supplies the browser interface and validates requests. Keep all application logic in the worker. Use a separate source repository and version for each plugin or driver.
+Core runs signed Python workers for enabled extensions. Core supplies the browser interface and validates requests. Keep all application logic in the worker. Use a separate source repository and version for each plugin or driver.
 
 ## Package
 
@@ -62,23 +62,29 @@ The initial `describe` also contains `grants`. A camera command supplies an assi
 
 The worker sees the system library tree and a disposable package directory. It has no network, process creation, persistent storage, GPU or raw device access. Core uses Bubblewrap, a system call allowlist and a Linux process CPU clock. Address space can be 48–1536 MiB. Request 5–100 percent of one CPU. CPU limiting is sampled and allows short bursts. Review the publisher and code before granting any permissions.
 
+## Intelligence roles
+
+Core 0.1.0-dev.22 verifies one Intelligence package and camera selection. It runs separate processes for live sampling, background recording analysis, local questions and rule evaluation. Each receives a subset of the signed modules, configuration and permissions. The role budgets add up to the package limits. Core checks the active grant before accepting a result. Other publishers cannot claim these reserved roles.
+
+Use Recording 0.1.0-dev.8 for the scoped clip inventory. Core pages through metadata for included cameras and tracks local and archive progress separately. Archive-only media requires explicit approval. Only Core opens the recording and checks its digest. The visual worker receives bounded samples. Query results, manual analysis and previews inside Intelligence use the same scope. Normal recording playback follows the separate history and listening grants.
+
 ## Visual observations
 
-Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `models.local` for the signed Vision worker. Other publishers cannot request this access. The worker can receive only assigned camera frames and administrator-selected references. Automatic mode can read a single model file and CPU topology. Core keeps no pixel data in the observation index.
+Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `models.local` for the visual roles of the signed Intelligence plugin. The worker can receive only assigned camera frames and administrator-selected references. Automatic mode can read a single model file and CPU topology. Core keeps no pixel data in the observation index.
 
 Messages for `frame` or `replay` include a logical camera ID, a UTC timestamp in milliseconds and a base64 JPEG. Replay has a separate job ID. Returned observations include a model version, change score, scene features and objects. Image coordinates use 0–1000 on each axis. A box is an array of left, top, right and bottom. An object may carry a short track ID within one camera sequence. A new sequence can start after a gap or restart. A detection and a reviewer decision are stored separately.
 
 ## Local questions
 
-The signed Intelligence worker requests `observations.read`, `rules.propose`, `model.prompt` and `frames.still`. Core intersects camera grants with the active Vision worker before searching. It validates the search fields and handles playback separately. The worker interprets questions and returns proposed fields. It cannot create active rules.
+The question worker requests `observations.read`, `rules.propose`, `model.prompt` and `frames.still`. Core restricts searches to the current selection of cameras and archive access. It validates the search fields and handles playback separately. The worker interprets questions and returns proposed fields. It cannot create active rules.
 
 Core encrypts saved model profiles in the vault. It accepts an explicit per-request destination and checks its revision. A still is bound to one session, camera and worker generation. It expires after 45 seconds, on discard or upon use. Core sends only administrator-approved content to the selected model with no HTTP redirects. The worker receives no provider keys. LAN connections require TLS 1.3 and offer X25519MLKEM768 with classical fallback for compatible endpoints.
 
 ## Local rules
 
-The signed Automation worker requests `rules.run`, `observations.read`, `camera.status`, `events.notify` and `recordings.trigger`. Core supplies server-local schedule slots, filtered counts and monitored video availability. The worker evaluates the same conditions in a history test and a live batch. Core retains camera grants and enforces a separate administrator activation step. The worker cannot choose a destination, recording length or camera outside the approved plan.
+The rule worker requests `rules.run`, `observations.read`, `camera.status`, `events.notify` and `recordings.trigger`. Core supplies server-local schedule slots, filtered counts and monitored video availability. The worker evaluates the same conditions in a history test and a live batch. Core retains camera grants and enforces a separate administrator activation step. The worker cannot choose a destination, recording length or camera outside the approved plan.
 
-A test result is bound to the signed-in session, rule conditions, Automation assignment and any active Vision grant. The result expires after 15 minutes. Changing the rule or reassigning its source requires another test. Core checks assignment and rule identity again before saving notifications and requesting event recording. Rules, observations and recording policies have separate lifecycles.
+A test result is bound to the signed-in session, rule conditions and active Intelligence grant. The result expires after 15 minutes. Changing the rule or reassigning its source requires another test. Core checks assignment and rule identity again before saving notifications and requesting event recording. History tests stream chronological batches with a per-test identifier and sequence counter. Live rules and history tests have independent evaluation state. A cancelled or revoked test cannot authorise a new rule.
 
 ## Build and release
 

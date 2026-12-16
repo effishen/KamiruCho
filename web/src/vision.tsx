@@ -60,21 +60,25 @@ export async function footage(
   id: string,
   from: number,
   to: number,
+  archive: boolean,
   limit = 200,
 ): Promise<{ clips: Clip[]; more: boolean }> {
-  return api("recordings", {
+  const data: { clips: Clip[]; more: boolean } = await api("recordings", {
     op: "timeline",
     camera: id,
     since: Math.floor(from / 1000),
     until: Math.ceil(to / 1000),
     limit,
   });
+  if (!archive) data.clips = data.clips.filter((c) => c.state !== "archive");
+  return data;
 }
-export async function locate(row: Observation | Sight) {
+export async function locate(row: Observation | Sight, archive: boolean) {
   const data = await footage(
     row.camera,
     row.stamp - 1000,
     row.stamp + 1000,
+    archive,
     10,
   );
   const clip = data.clips.find((c) =>
@@ -90,16 +94,32 @@ export async function locate(row: Observation | Sight) {
   };
 }
 
-export function Vision({ cams }: { cams: Cam[] }) {
+import { type Target, useNav } from "./navigation";
+import { Period } from "./period";
+export function Vision({
+  cams,
+  days,
+  target,
+  archive,
+}: {
+  cams: Cam[];
+  days: number;
+  target?: Target;
+  archive: boolean;
+}) {
+  const nav = useNav();
+  const initial =
+    target?.clip?.state === "archive" && !archive ? undefined : target?.clip;
+  const [period, changePeriod] = useState(initial ? 0 : days);
   const [choices, choose] = useState<Sight[]>([]);
-  const [id, select] = useState(cams[0]?.id ?? "");
+  const [id, select] = useState(target?.camera || cams[0]?.id || "");
   const [info, setInfo] = useState<Status>();
   const [now, stamp] = useState(Date.now());
   const [updated, seen] = useState(0);
   const [area, mark] = useState<Region>();
   const [name, setName] = useState("");
-  const [from, setFrom] = useState(inputDate(Date.now() - 86400000));
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(initial ? inputDate(initial.startMs) : "");
+  const [to, setTo] = useState(initial ? inputDate(initial.endMs + 59999) : "");
   const [label, describe] = useState("");
   const [color, tint] = useState("");
   const [state, status] = useState("");
@@ -110,16 +130,30 @@ export function Vision({ cams }: { cams: Cam[] }) {
   const [task, doing] = useState("");
   const [notice, tell] = useState("");
   const [error, fail] = useState("");
-  const [list, clips] = useState<Clip[]>([]);
-  const [selected, pick] = useState("");
-  const [recording, open] = useState<Playback>();
+  const [list, clips] = useState<Clip[]>(initial ? [initial] : []);
+  const [selected, pick] = useState(initial?.id || "");
+  const [recording, open] = useState<Playback | undefined>(
+    initial
+      ? {
+          clip: initial,
+          seek: Math.max(
+            0,
+            ((target?.stamp || initial.startMs) - initial.startMs) / 1000,
+          ),
+        }
+      : undefined,
+  );
   const [track, follow] = useState("");
   const media = useRef<HTMLImageElement | HTMLVideoElement | null>(null);
   const cancel = useRef(false);
   const request = useRef<object>({});
   const top = useRef<HTMLDivElement>(null);
   const busy = !!task;
-  const since = from ? new Date(from).getTime() : 0;
+  const since = period
+    ? Date.now() - period * 86400000
+    : from
+      ? new Date(from).getTime()
+      : 0;
   const until = to ? new Date(to).getTime() : Date.now() + 1000;
   const recent = info?.live[id];
   const current =
@@ -240,7 +274,7 @@ export function Vision({ cams }: { cams: Cam[] }) {
       async () => {
         resetClips();
         open(undefined);
-        const data = await footage(id, since, until);
+        const data = await footage(id, since, until, archive);
         clips(data.clips);
         pick(data.clips[0]?.id || "");
         if (data.clips.length) open({ clip: data.clips[0] });
@@ -331,7 +365,7 @@ export function Vision({ cams }: { cams: Cam[] }) {
     run(
       "Opening recorded evidence…",
       async () => {
-        const v = await locate(row);
+        const v = await locate(row, archive);
         if (row.camera !== id) {
           select(row.camera);
           mark(undefined);
@@ -353,12 +387,12 @@ export function Vision({ cams }: { cams: Cam[] }) {
         ? "Changes only"
         : info
           ? "Object detector unavailable · Changes only"
-          : "Checking Vision…";
+          : "Checking local detector…";
   return (
-    <section className="vision-panel" aria-label="Vision analysis">
+    <section className="vision-panel" aria-label="Visual search and areas">
       <div className="vision-head">
         <select
-          aria-label="Vision camera"
+          aria-label="Visual search camera"
           value={id}
           disabled={busy}
           onChange={(e) => changeCam(e.target.value)}
@@ -397,6 +431,17 @@ export function Vision({ cams }: { cams: Cam[] }) {
               <>
                 <Clock />
                 {when(recording.clip.startMs)}
+                <button
+                  onClick={() =>
+                    nav.go("clips", {
+                      clip: recording.clip,
+                      stamp:
+                        recording.clip.startMs + (recording.seek || 0) * 1000,
+                    })
+                  }
+                >
+                  Open recording
+                </button>
                 <button onClick={() => open(undefined)}>Back to live</button>
               </>
             ) : current ? (
@@ -470,14 +515,26 @@ export function Vision({ cams }: { cams: Cam[] }) {
           </div>
         </div>
         <div className="vision-side">
+          <Period
+            label="Visual search period"
+            value={period}
+            inherit="Custom range"
+            change={(v) => {
+              changePeriod(v);
+              setFrom(v ? "" : inputDate(Date.now() - days * 86400000));
+              setTo("");
+              resetClips();
+            }}
+          />
           <div className="vision-dates">
             <label>
               From
               <input
-                aria-label="Vision start"
+                aria-label="Visual search start"
                 type="datetime-local"
                 value={from}
                 onChange={(e) => {
+                  changePeriod(0);
                   setFrom(e.target.value);
                   resetClips();
                 }}
@@ -486,18 +543,22 @@ export function Vision({ cams }: { cams: Cam[] }) {
             <label>
               Until
               <input
-                aria-label="Vision end"
+                aria-label="Visual search end"
                 type="datetime-local"
                 value={to}
                 onChange={(e) => {
+                  changePeriod(0);
                   setTo(e.target.value);
                   resetClips();
                 }}
               />
             </label>
           </div>
-          <details>
+          <details open={!!initial}>
             <summary>Reanalyse recordings</summary>
+            {!archive && (
+              <p>Archive analysis is off. Change this in Coverage.</p>
+            )}
             <p>
               Sample each second, up to one minute per clip. Source files stay
               unchanged.

@@ -138,7 +138,16 @@ fn field(node: roxmltree::Node<'_, '_>, name: &str) -> String {
 fn identity(info: &str) -> Result<String> {
     let d = Document::parse(info)?;
     let serial = field(d.root(), "SerialNumber");
-    if serial.is_empty() {
+    if serial.trim().is_empty()
+        || serial.len() > 256
+        || serial.chars().any(char::is_control)
+        || field(d.root(), "Manufacturer").trim().is_empty()
+        || matches!(
+            serial.trim().to_ascii_lowercase().as_str(),
+            "unknown" | "default" | "none" | "null" | "n/a" | "123456789"
+        )
+        || serial.trim().chars().all(|x| x == '0')
+    {
         return err("unidentified");
     }
     Ok(STANDARD.encode(openssl::sha::sha256(
@@ -177,7 +186,9 @@ pub async fn verify_firmware(c: &Camera) -> std::result::Result<bool, Verificati
                 Verification::Unavailable
             }
         })?;
-    if identity(&info).ok().as_ref() != Some(&c.identity) {
+    if identity(&info).ok().as_ref() != Some(&c.identity)
+        || Document::parse(&info).is_ok_and(|d| field(d.root(), "Model") != c.model)
+    {
         return Err(Verification::Identity);
     }
     let d = Document::parse(&info).map_err(|_| Verification::Unavailable)?;

@@ -8,7 +8,9 @@ import {
   type Playback,
   type Observation,
 } from "./scene";
-import { locate } from "./vision";
+import { useNav, type Target } from "./navigation";
+import { Period } from "./period";
+import { locate, inputDate } from "./vision";
 import { Models, type Provider } from "./model";
 import { RuleEditor, type RulePlan, type Area } from "./rule";
 import "./intelligence.css";
@@ -50,9 +52,15 @@ type Reply = {
 type Turn = { question: string; answer: string };
 export function Intelligence({
   cams,
+  days,
+  target,
+  archive,
   onDraft,
 }: {
   cams: Cam[];
+  days: number;
+  target?: Target;
+  archive: boolean;
   onDraft?: (plan: RulePlan) => void;
 }) {
   const [options, settings] = useState<Options>({
@@ -61,10 +69,22 @@ export function Intelligence({
     zones: [],
   });
   const [text, write] = useState("");
-  const [camera, choose] = useState("");
+  const nav = useNav();
+  const clip = target?.clip;
+  const point = target?.stamp;
+  const [camera, choose] = useState(target?.camera || "");
+  const [period, setPeriod] = useState(clip || point ? 0 : days);
   const [area, region] = useState("");
-  const [from, since] = useState("");
-  const [to, until] = useState("");
+  const [from, since] = useState(
+    clip ? inputDate(clip.startMs) : point ? inputDate(point - 300000) : "",
+  );
+  const [to, until] = useState(
+    clip
+      ? inputDate(clip.endMs + 59999)
+      : point
+        ? inputDate(point + 300000)
+        : "",
+  );
   const [example, reference] = useState<{ signature: string; color: string }>();
   const [history, add] = useState<Turn[]>([]);
   const [reply, answer] = useState<Reply>();
@@ -140,6 +160,7 @@ export function Intelligence({
     region("");
     since("");
     until("");
+    setPeriod(days);
     update((v) => v + 1);
   }
   async function select(row: Observation | Anchor, i = 0) {
@@ -155,7 +176,7 @@ export function Intelligence({
     show(undefined);
     gap("Checking recorded coverage…");
     try {
-      const playback = await locate(row);
+      const playback = await locate(row, archive);
       if (job.current === current) {
         show(playback);
         gap("");
@@ -163,7 +184,9 @@ export function Intelligence({
     } catch {
       if (job.current === current)
         gap(
-          "No playable recording covers this time. An observation can exist without footage.",
+          archive
+            ? "No playable recording covers this time. An observation can exist without footage."
+            : "No playable local recording at this time. Archive access is off in Coverage.",
         );
     }
   }
@@ -191,9 +214,7 @@ export function Intelligence({
       }
     } catch {
       fail(true);
-      tell(
-        "Select a JPEG or PNG up to 8 MB. Check Vision and shared camera assignments.",
-      );
+      tell("Select a JPEG or PNG up to 8 MB. Check camera coverage.");
     } finally {
       wait("");
     }
@@ -213,7 +234,11 @@ export function Intelligence({
             camera: camera || undefined,
             zone: area || undefined,
             context: { anchor, draft: plan },
-            since: from ? new Date(from).getTime() : undefined,
+            since: from
+              ? new Date(from).getTime()
+              : period && period !== days
+                ? Date.now() - period * 86400000
+                : undefined,
             until: to ? new Date(to).getTime() : undefined,
             offset: -new Date().getTimezoneOffset(),
             propose,
@@ -251,26 +276,52 @@ export function Intelligence({
       <div className="vision-head">
         <strong>
           <MessageCircle />
-          Local questions
+          Search recordings and live activity
         </strong>
         <small>
-          {index.length} of {cams.length} cameras indexed by Vision
+          {index.length} of {cams.length} cameras included
         </small>
         <button disabled={!!busy} onClick={clear}>
           Clear conversation
         </button>
       </div>
       <p>
-        Search local observations or draft a rule. Questions stay in this panel
-        until you clear or close it. Times use the browser clock.
+        Ask a question or draft a rule using local observations. Times use your
+        browser clock. Questions stay in this tab until you clear them or
+        reload.
       </p>
       {index.length < cams.length && (
-        <p>
-          To search a camera, enable Vision and assign it to both plugins. Rule
-          drafting works independently.
-        </p>
+        <p>Check Coverage to include the cameras you want to search.</p>
       )}
       {!cams.length && <p>Assign at least one camera to start.</p>}
+      {clip &&
+        !period &&
+        from === inputDate(clip.startMs) &&
+        to === inputDate(clip.endMs + 59999) && (
+          <div className="notice">
+            <p>
+              {caption(target?.camera || "")} · Searching the minutes around{" "}
+              {when(target?.stamp || clip.startMs)}.
+            </p>
+            {clip.state === "archive" && !archive ? (
+              <button onClick={() => nav.go("coverage")}>
+                Review archive access
+              </button>
+            ) : (
+              <button
+                onClick={() =>
+                  nav.go("visual", {
+                    camera: target?.camera,
+                    clip,
+                    stamp: target?.stamp,
+                  })
+                }
+              >
+                Inspect this clip
+              </button>
+            )}
+          </div>
+        )}
       <div className="question-tools">
         <select
           aria-label="Question camera"
@@ -280,7 +331,7 @@ export function Intelligence({
             region("");
           }}
         >
-          <option value="">All assigned cameras</option>
+          <option value="">All cameras</option>
           {cams.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -297,7 +348,18 @@ export function Intelligence({
             <option key={n}>{n}</option>
           ))}
         </select>
-        <details>
+        <Period
+          label="Search period"
+          value={period}
+          inherit="Custom range"
+          change={(v) => {
+            setPeriod(v);
+            since("");
+            until("");
+            if (!v) since(inputDate(Date.now() - days * 86400000));
+          }}
+        />
+        <details key={period} open={!period}>
           <summary>{from || to ? "Time filter on" : "Time range"}</summary>
           <div className="vision-dates">
             <label>
@@ -306,7 +368,10 @@ export function Intelligence({
                 type="datetime-local"
                 aria-label="Question start"
                 value={from}
-                onChange={(e) => since(e.target.value)}
+                onChange={(e) => {
+                  setPeriod(0);
+                  since(e.target.value);
+                }}
               />
             </label>
             <label>
@@ -315,7 +380,10 @@ export function Intelligence({
                 type="datetime-local"
                 aria-label="Question end"
                 value={to}
-                onChange={(e) => until(e.target.value)}
+                onChange={(e) => {
+                  setPeriod(0);
+                  until(e.target.value);
+                }}
               />
             </label>
           </div>
@@ -438,13 +506,13 @@ export function Intelligence({
             onChange={draft}
           />
           <p>
-            Ask a follow-up to adjust the draft. Automation is required to test
-            and activate it.
+            Adjust the draft here or ask a follow-up. Test it in Rules before
+            activation.
           </p>
           <div className="vision-tools">
             {onDraft && (
               <button className="primary" onClick={() => onDraft(plan)}>
-                Review in Automation
+                Review in Rules
               </button>
             )}
             <button
@@ -559,6 +627,29 @@ export function Intelligence({
                 waiting={missing || "Opening…"}
               />
               <div className="vision-tools prompts">
+                {playback && (
+                  <button
+                    onClick={() =>
+                      nav.go("clips", {
+                        clip: playback.clip,
+                        stamp: anchor.stamp,
+                      })
+                    }
+                  >
+                    Open recording
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    nav.go("visual", {
+                      camera: anchor.camera,
+                      stamp: anchor.stamp,
+                      clip: playback?.clip,
+                    })
+                  }
+                >
+                  Inspect area
+                </button>
                 {anchor.signature && (
                   <button
                     disabled={!!busy}

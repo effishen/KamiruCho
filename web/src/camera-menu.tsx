@@ -7,11 +7,15 @@ import {
   type PointerEvent as Pointer,
   type RefObject,
 } from "react";
+import { useNav } from "./navigation";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Bookmark,
   Camera,
+  Film,
+  ScanSearch,
+  Workflow,
   ChevronRight,
   Maximize,
   Minimize,
@@ -109,6 +113,7 @@ export function CameraMenu({
   go: (preset: Position) => void;
   snapshot: () => void;
 }) {
+  const nav = useNav();
   const ref = useRef<HTMLDivElement>(null);
   const [list, show] = useState(false);
   const [positions, set] = useState<Position[]>();
@@ -282,6 +287,33 @@ export function CameraMenu({
               <Move />
               Pan and tilt
             </button>
+          )}
+          {nav.library(cam.id) && (
+            <button
+              role="menuitem"
+              onClick={() => run(() => nav.go("clips", { camera: cam.id }))}
+            >
+              <Film />
+              View recordings
+            </button>
+          )}
+          {nav.admin && (
+            <>
+              <button
+                role="menuitem"
+                onClick={() => run(() => nav.go("search", { camera: cam.id }))}
+              >
+                <ScanSearch />
+                Investigate
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => run(() => nav.go("rules", { camera: cam.id }))}
+              >
+                <Workflow />
+                Create rule
+              </button>
+            </>
           )}
           <button
             role="menuitem"

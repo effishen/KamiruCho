@@ -163,19 +163,20 @@ async fn execute(a: &Shared, g: &Grant, r: Request, v: Option<&Grant>) -> Http<V
     }
     if allowed.is_empty() || v.is_none() {
         return Ok(
-            json!({"intent":"clarify","note":"No shared index is available. Enable Vision and assign the same camera to both plugins."}),
+            json!({"intent":"clarify","note":"No index is available for this camera. Check Intelligence coverage."}),
         );
     }
     let mut f: vision::index::Filter =
         serde_json::from_value(plan["query"].clone()).map_err(|_| BAD)?;
     if f.camera.as_ref().is_some_and(|c| !allowed.contains(c)) {
         return Ok(
-            json!({"intent":"clarify","note":"Assign this camera to Vision to search its observations."}),
+            json!({"intent":"clarify","note":"Include this camera in Intelligence to search its observations."}),
         );
     }
     if f.region.is_some() && f.camera.is_none() {
         return Err(BAD);
     }
+    f.archives = g.selection.archive == Some(true);
     f.limit = Some(f.limit.unwrap_or(12).clamp(1, 30));
     let _slot = vision::READS
         .try_acquire()
@@ -281,7 +282,7 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
     let g = a.host.grant(ID, Some(cap), req.camera.as_deref())?;
     let v = a
         .host
-        .grant(vision::ID, Some("observations.write"), None)
+        .grant(intelligence::ID, Some("observations.write"), None)
         .ok();
     let result = match op {
         "save" | "forget" => provider::change(&a, &g, req)?,
@@ -307,7 +308,7 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
             data
         }
     };
-    if !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+    if !user.valid() {
         return Err(DENIED);
     }
     if !g.valid(&a) {

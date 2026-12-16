@@ -8,7 +8,7 @@ use axum::{
 use serde_json::json;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
@@ -227,7 +227,7 @@ pub async fn positions(
         log("ptz.preset.checked", &format!("{id} result={state}"));
         comparison = Some(state);
     }
-    if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() || !grant.moves() {
+    if !s.valid() || !grant.moves() {
         return Err(StatusCode::FORBIDDEN);
     }
     log("ptz.read", &id);
@@ -328,7 +328,7 @@ pub async fn edit_position(
         }
         _ => return Err(BAD),
     };
-    if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() {
+    if !s.valid() {
         return Err(StatusCode::UNAUTHORIZED);
     }
     a.db.lock().unwrap().save(&c).map_err(|_| ERROR)?;
@@ -508,8 +508,7 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
         }
         let active = || {
             !a.controls.cancelled(&id, &s.id, issued)
-                && s.alive.load(Ordering::Acquire)
-                && s.until > Instant::now()
+                && s.valid()
                 && grant.moves()
                 && issued.elapsed() < Duration::from_millis(500)
         };

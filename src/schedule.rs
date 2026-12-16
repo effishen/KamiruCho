@@ -60,7 +60,7 @@ impl Rule {
             && self.end < 1440
             && (self.mode != Mode::Scheduled || self.start != self.end)
             && (5..=86400).contains(&self.seconds)
-            && self.hours <= 87600
+            && matches!(self.hours, 0 | 24 | 72 | 168 | 336)
             && (self.quota_bytes == 0 || (1024 * 1024..=1 << 53).contains(&self.quota_bytes))
     }
     pub fn active(&self, clock: (u8, u16), triggered: bool) -> bool {

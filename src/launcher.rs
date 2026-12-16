@@ -19,8 +19,8 @@ pub fn check() -> Result<()> {
     {
         return err("database");
     }
-    db.cameras()?;
-    db.removed()?;
+    preferences::check(&db)?;
+    host::kamiru_api::check(&db)?;
     db.viewers()?;
     let hash: Option<String> = db
         .db
@@ -45,12 +45,8 @@ pub fn snapshot(a: &App) -> Result<Value> {
         .iter()
         .map(|s| s["viewers"].as_u64().unwrap_or_default())
         .sum::<u64>();
-    let now = Instant::now();
     let sessions = a.sessions.lock().unwrap();
-    let current = sessions
-        .values()
-        .filter(|s| s.until > now && s.alive.load(Ordering::Acquire))
-        .collect::<Vec<_>>();
+    let current = sessions.values().filter(|s| s.valid()).collect::<Vec<_>>();
     let users = current
         .iter()
         .map(|s| &s.name)

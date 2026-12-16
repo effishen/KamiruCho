@@ -1,0 +1,594 @@
+import { Activity as Preserve, useState, useEffect, useRef } from "react";
+import {
+  Archive,
+  Camera,
+  ChevronRight,
+  CircleCheck,
+  Film,
+  Pause,
+  Play,
+  RefreshCw,
+  ScanSearch,
+} from "lucide-react";
+import { api, type Cam } from "./live";
+import {
+  useRegistry,
+  SettingsForm,
+  type Registry,
+  type Item,
+} from "./extensions";
+import { Workspace, useNav } from "./navigation";
+import { Intelligence } from "./intelligence";
+import { Vision } from "./vision";
+import { Automation } from "./automation";
+
+type Scope = "local" | "archive";
+type Queue = {
+  queued: number;
+  indexed: number;
+  total: number;
+  failed: number;
+  percent: number | null;
+  paused: boolean;
+};
+type Status = {
+  ready: boolean;
+  working: Scope | null;
+  scanning: boolean;
+  scannedAt: number | null;
+  local: Queue;
+  archive: Queue | null;
+  issue: "" | "busy" | "catalogue" | "index" | "noRecording";
+};
+type Control = (
+  op: "pause" | "resume" | "retry" | "scan",
+  scope?: Scope,
+) => void;
+type Inputs = { item: Item; registry: Registry };
+const issues = {
+  busy: "Recording is busy. Indexing will retry automatically.",
+  noRecording:
+    "Install Recording to index clips. Live analysis remains available.",
+  catalogue:
+    "Cannot refresh the recording catalogue. Check Recording and storage.",
+  index: "Cannot update the index. Check disk space and system health.",
+};
+
+function useProgress(active: boolean, revision?: string) {
+  const [data, set] = useState<Status>();
+  const [fault, fail] = useState(false);
+  const [busy, wait] = useState(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    if (!active || busy) return;
+    let timer = 0,
+      stopped = false;
+    const refresh = async () => {
+      const n = ++generation.current;
+      if (!document.hidden) {
+        try {
+          const status = await api("vision", { op: "index" });
+          if (generation.current === n) {
+            set(status);
+            fail(false);
+          }
+        } catch {
+          if (generation.current === n) fail(true);
+        }
+      }
+      if (!stopped) timer = window.setTimeout(refresh, 2500);
+    };
+    refresh();
+    return () => {
+      stopped = true;
+      generation.current++;
+      clearTimeout(timer);
+    };
+  }, [active, busy, revision]);
+  const control: Control = async (op, scope) => {
+    if (busy) return;
+    wait(true);
+    try {
+      set(await api("vision", { op, scope }));
+      fail(false);
+    } catch {
+      fail(true);
+    } finally {
+      wait(false);
+    }
+  };
+  return { data, fault, busy, control };
+}
+type Progress = ReturnType<typeof useProgress>;
+
+function ArchiveChoice({
+  item,
+  registry,
+  setup = false,
+}: { setup?: boolean } & Inputs) {
+  const [archive, choose] = useState<boolean | undefined>(
+    item.selection.archive ?? undefined,
+  );
+  return (
+    <div className="archive-choice">
+      <div>
+        <Archive />
+        <div>
+          <h3>Include archived recordings in Intelligence?</h3>
+          <p>
+            Including archives reads older clips from the configured archive,
+            which may use network bandwidth. Analysis stays on this server.
+            Original recordings stay in place.
+          </p>
+        </div>
+      </div>
+      {setup ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (archive !== undefined)
+              registry.edit("enable", item, { archive });
+          }}
+        >
+          <fieldset disabled={registry.busy}>
+            <legend>Archive access</legend>
+            <label>
+              <input
+                type="radio"
+                name="archive"
+                checked={archive === false}
+                onChange={() => choose(false)}
+              />
+              Local recordings only
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="archive"
+                checked={archive === true}
+                onChange={() => choose(true)}
+              />
+              Include archives
+            </label>
+          </fieldset>
+          <button
+            className="primary"
+            disabled={registry.busy || archive === undefined}
+          >
+            <Play />
+            Enable Intelligence
+          </button>
+        </form>
+      ) : (
+        <div className="plugactions">
+          <button
+            className="primary"
+            disabled={registry.busy}
+            onClick={() => registry.edit("archives", item, { archive: false })}
+          >
+            Local recordings only
+          </button>
+          <button
+            disabled={registry.busy}
+            onClick={() => registry.edit("archives", item, { archive: true })}
+          >
+            Include archives
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Sources({ item, registry, cams }: { cams: Cam[] } & Inputs) {
+  const { selection } = item;
+  const ids = selection.cameras;
+  const [pending, pendingSelection] = useState<string[]>();
+  async function save(cameras: string[]) {
+    pendingSelection(cameras);
+    try {
+      await registry.edit("save", item, {
+        selection: { ...selection, cameras },
+      });
+    } finally {
+      pendingSelection(undefined);
+    }
+  }
+  return (
+    <section className="sources">
+      <div className="spread">
+        <h3>
+          <Camera />
+          Cameras · {ids.length} of {cams.length}
+        </h3>
+        {ids.length < cams.length && (
+          <button
+            disabled={registry.busy}
+            onClick={() => save(cams.map((c) => c.id))}
+          >
+            Include all
+          </button>
+        )}
+      </div>
+      <p>
+        New cameras are included automatically. Turn a camera off here to
+        exclude it from live analysis, recording searches and rules. Its active
+        rules will pause.
+      </p>
+      {pending && <small role="status">Saving camera selection…</small>}
+      <div className="source-list" aria-busy={!!pending}>
+        {cams.map((c) => (
+          <label key={c.id}>
+            <input
+              type="checkbox"
+              aria-label={"Include " + c.name}
+              checked={(pending || ids).includes(c.id)}
+              disabled={registry.busy}
+              onChange={(e) =>
+                save(
+                  e.target.checked
+                    ? [...ids, c.id]
+                    : ids.filter((id) => id !== c.id),
+                )
+              }
+            />
+            {c.name}
+          </label>
+        ))}
+      </div>
+      {!cams.length && <small>Add a camera to start analysis.</small>}
+    </section>
+  );
+}
+
+function IndexProgress({
+  progress,
+  scope,
+}: {
+  progress: Progress;
+  scope: Scope;
+}) {
+  const { data, busy, control } = progress;
+  const q = data?.[scope];
+  const title = scope === "local" ? "Local recordings" : "Archive";
+  const value = q?.percent;
+  const running = data?.working === scope;
+  const label = q?.paused
+    ? "Paused"
+    : !data?.ready
+      ? "Checking catalogue"
+      : running
+        ? "Indexing"
+        : q?.queued
+          ? "Queued"
+          : q?.failed
+            ? "Needs attention"
+            : q?.total
+              ? "Up to date"
+              : "No clips";
+  return (
+    <section className="index-status" aria-label={title}>
+      <div className="spread">
+        <h3>
+          {scope === "local" ? <Film /> : <Archive />}
+          {title}
+        </h3>
+        <small>{label}</small>
+      </div>
+      <div className="meter">
+        <b>{value == null ? "—" : value + "%"}</b>
+        <progress
+          max={100}
+          value={value ?? (data?.ready ? 0 : undefined)}
+          aria-label={title + " indexed"}
+        />
+      </div>
+      <p>
+        {q && data?.ready
+          ? q.indexed.toLocaleString() +
+            " of " +
+            q.total.toLocaleString() +
+            " clips indexed" +
+            (q.failed ? " · " + q.failed.toLocaleString() + " failed" : "")
+          : "Counting eligible recordings…"}
+      </p>
+      {q && (
+        <div className="plugactions">
+          <button
+            disabled={busy}
+            onClick={() => control(q.paused ? "resume" : "pause", scope)}
+          >
+            {q.paused ? <Play /> : <Pause />}
+            {q.paused ? "Resume" : "Pause"} {scope} indexing
+          </button>
+          {!!q.failed && (
+            <button disabled={busy} onClick={() => control("retry", scope)}>
+              Retry failed clips
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Coverage({
+  item,
+  registry,
+  cams,
+  progress,
+}: Inputs & { cams: Cam[]; progress: Progress }) {
+  const { data, busy, control } = progress;
+  const archive = item.selection.archive;
+  return (
+    <div className="coverage">
+      <section>
+        <div className="spread">
+          <h2>Recording coverage</h2>
+          <button
+            disabled={busy || data?.scanning}
+            onClick={() => control("scan")}
+          >
+            <RefreshCw />
+            Scan for clips
+          </button>
+        </div>
+        <p>
+          Intelligence samples existing and new recordings in the background.
+          Progress shows how many clips have been sampled. Use Visual search to
+          inspect an area or analyse a clip in more detail.
+        </p>
+        {data?.issue && <p role="status">{issues[data.issue]}</p>}
+        <div className="index-grid">
+          <IndexProgress scope="local" progress={progress} />
+          {archive === true && (
+            <IndexProgress scope="archive" progress={progress} />
+          )}
+        </div>
+        <small>
+          {data?.scanning
+            ? "Checking catalogue…"
+            : data?.scannedAt
+              ? "Last checked " + new Date(data.scannedAt).toLocaleString()
+              : "Waiting for the recording catalogue"}
+        </small>
+      </section>
+      {archive != null && (
+        <section className="archive-state">
+          <h3>
+            <Archive />
+            Archive access
+          </h3>
+          {archive ? (
+            <>
+              <p>
+                Archive indexing is on. Stopping it removes archive-only results
+                from Intelligence. Your files stay in the archive.
+              </p>
+              <button
+                disabled={registry.busy}
+                onClick={() =>
+                  registry.edit("archives", item, { archive: false })
+                }
+              >
+                Stop including archives
+              </button>
+            </>
+          ) : (
+            <>
+              <p>
+                Local recordings only. Include archives to search older footage.
+                Reading a network archive uses bandwidth.
+              </p>
+              <button
+                disabled={registry.busy}
+                onClick={() =>
+                  registry.edit("archives", item, { archive: true })
+                }
+              >
+                Include archives
+              </button>
+            </>
+          )}
+        </section>
+      )}
+      <Sources item={item} cams={cams} registry={registry} />
+      <SettingsForm key={item.revision} item={item} registry={registry} />
+      <div className="plugactions">
+        <button
+          disabled={registry.busy}
+          onClick={() => registry.edit("disable", item)}
+        >
+          Disable Intelligence
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function Workbench({
+  cams,
+  onUnread,
+  unread,
+}: {
+  cams: Cam[];
+  onUnread: (n: number) => void;
+  unread: number;
+}) {
+  const nav = useNav();
+  const { page, go, targets, seen } = nav;
+  const registry = useRegistry(true);
+  const item = registry.items.find(
+    (i) => i.pack.manifest.id === "effishen.intelligence",
+  );
+  const active = !!item?.enabled && !!item?.worker?.online;
+  const progress = useProgress(active, item?.revision);
+  const local = progress.data?.local;
+  const assigned = cams.filter((c) => item?.selection.cameras.includes(c.id));
+  const target = targets[page];
+  const excluded =
+    target?.camera &&
+    cams.find((c) => c.id === target.camera && !assigned.includes(c));
+  const searchDays = Number(item?.selection.config.hours || 168) / 24;
+  const inputs = item && { item, registry };
+  return (
+    <Workspace
+      title="Intelligence"
+      tabs={[
+        ["search", "Search"],
+        ["visual", "Visual search"],
+        ["rules", "Rules"],
+        ["alerts", "Alerts", unread],
+        ["coverage", "Coverage"],
+      ]}
+      tools={
+        active &&
+        page !== "coverage" && (
+          <button className="coverage-link" onClick={() => go("coverage")}>
+            {local?.percent === 100 ? <CircleCheck /> : <Film />}
+            {local?.percent == null
+              ? "Index status"
+              : (local.paused ? "Paused · " : "Local · ") + local.percent + "%"}
+            {progress.data?.archive?.percent != null && item?.selection.archive
+              ? " · Archive " + progress.data.archive.percent + "%"
+              : ""}
+            <ChevronRight />
+          </button>
+        )
+      }
+    >
+      <div className="plugins workbench">
+        {registry.fault && <p role="alert">{registry.fault}</p>}
+        {page === "coverage" && registry.notice && (
+          <p role="status" className="result-note">
+            {registry.notice}
+          </p>
+        )}
+        {active && progress.fault && (
+          <p role="alert">Could not read index progress. Retrying…</p>
+        )}
+        {!registry.loaded && !registry.fault && <p>Checking Intelligence…</p>}
+        {registry.loaded && !item && (
+          <div className="intro">
+            <ScanSearch />
+            <h2>Install Intelligence</h2>
+            <p>
+              Search local video, test a rule against past activity and review
+              alerts.
+            </p>
+            <button className="primary" onClick={() => go("plugins")}>
+              Open Plugins
+            </button>
+          </div>
+        )}
+        {item && inputs && !item.enabled && (
+          <div className="intro">
+            <h2>Set up Intelligence</h2>
+            <p>
+              One switch covers live analysis, existing and new local
+              recordings, search, rules and alerts. Creating or enabling a rule
+              takes a separate action.
+            </p>
+            <Sources {...inputs} cams={cams} />
+            <ArchiveChoice key={item.revision} {...inputs} setup />
+          </div>
+        )}
+        {item?.enabled && !active && (
+          <div className="intro">
+            <h2>
+              {item.worker
+                ? "Starting Intelligence"
+                : "Intelligence is stopped"}
+            </h2>
+            <p>
+              {item.worker
+                ? "Waiting for the local workers to be ready."
+                : "Resume analysis to use search, rules and alerts."}
+            </p>
+            <div className="plugactions">
+              {!item.worker && (
+                <button
+                  className="primary"
+                  disabled={registry.busy}
+                  onClick={() => registry.edit("start", item)}
+                >
+                  Start Intelligence
+                </button>
+              )}
+              <button onClick={() => go("plugins")}>Open Plugins</button>
+            </div>
+          </div>
+        )}
+        {item && inputs && active && (
+          <>
+            {item.selection.archive == null && <ArchiveChoice {...inputs} />}
+            {page !== "coverage" && !assigned.length && (
+              <p>No cameras included. Select cameras in Coverage.</p>
+            )}
+            {excluded && (
+              <div className="notice">
+                <p>{excluded.name} is excluded from Intelligence.</p>
+                <button onClick={() => go("coverage")}>Review coverage</button>
+              </div>
+            )}
+            <div
+              key={
+                item.selection.cameras.join(",") +
+                String(item.selection.archive)
+              }
+              className="analysis-body"
+            >
+              {page === "coverage" && (
+                <Coverage {...inputs} cams={cams} progress={progress} />
+              )}
+              {seen.has("search") && (
+                <Preserve
+                  mode={page === "search" && !excluded ? "visible" : "hidden"}
+                >
+                  <Intelligence
+                    key={targets.search?.token}
+                    target={targets.search}
+                    archive={!!item.selection.archive}
+                    cams={assigned}
+                    days={searchDays}
+                    onDraft={(plan) => go("rules", { plan })}
+                  />
+                </Preserve>
+              )}
+              {seen.has("visual") && (
+                <Preserve
+                  mode={page === "visual" && !excluded ? "visible" : "hidden"}
+                >
+                  <Vision
+                    key={targets.visual?.token}
+                    target={targets.visual}
+                    cams={assigned}
+                    days={searchDays}
+                    archive={!!item.selection.archive}
+                  />
+                </Preserve>
+              )}
+              {(seen.has("rules") || seen.has("alerts")) && (
+                <Preserve
+                  mode={
+                    (page === "rules" || page === "alerts") && !excluded
+                      ? "visible"
+                      : "hidden"
+                  }
+                >
+                  <Automation
+                    cams={assigned}
+                    target={targets.rules}
+                    archive={!!item.selection.archive}
+                    alerts={page === "alerts"}
+                    onUnread={onUnread}
+                  />
+                </Preserve>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Workspace>
+  );
+}

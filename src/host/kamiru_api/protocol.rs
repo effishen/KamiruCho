@@ -17,6 +17,7 @@ pub enum Request {
     Release {
         camera: String,
     },
+    Suspend {},
     Disconnect {},
     Snapshot {
         cameras: Vec<String>,
@@ -101,9 +102,8 @@ fn dispatch(a: &Shared, digest: &[u8; 32], req: &Request) -> Http<Work> {
         .ok_or(DENIED)?;
     client.authorize(Instant::now())?;
     let left = client
-        .until
-        .saturating_duration_since(Instant::now())
-        .as_secs();
+        .remaining(Instant::now())
+        .map(|s| s.as_secs_f64().ceil() as u64);
     if !client.paired {
         if !matches!(req, Pair {}) {
             return Err(DENIED);
@@ -111,7 +111,13 @@ fn dispatch(a: &Shared, digest: &[u8; 32], req: &Request) -> Http<Work> {
         let token = secret()?;
         client.digest = sha256(token.as_bytes());
         client.paired = true;
-        log("api.paired", id);
+        let key = id.clone();
+        if let Err(e) = registry.save(a, true, |_, _| true) {
+            // No token may escape before its digest is durably saved.
+            registry.apps.remove(&key);
+            return Err(e);
+        }
+        log("api.paired", &key);
         return Ok(Work::Done(
             json!({"token":token,"version":1,"remaining":left}),
         ));
@@ -160,13 +166,17 @@ fn dispatch(a: &Shared, digest: &[u8; 32], req: &Request) -> Http<Work> {
             );
             Work::Done(json!({"active":opening}))
         }
-        Disconnect {} => {
+        Suspend {} => {
             for e in client.channels.values_mut() {
-                e.release(a)
+                e.release(a);
             }
-            log("api.disconnect", id);
+            log("api.suspend", id);
+            Work::Done(json!({"suspended":true}))
+        }
+        Disconnect {} => {
             let key = id.clone();
-            apps.remove(&key);
+            registry.revoke(a, |id, _| id != key)?;
+            log("api.disconnect", &key);
             Work::Done(json!({"disconnected":true}))
         }
         Snapshot { cameras } => {
@@ -228,7 +238,7 @@ async fn capabilities(a: &Shared, id: &str, camera: &str, v: &View) -> Http<Valu
         .unwrap()
         .apps
         .get(id)
-        .is_some_and(|app| app.channels.contains_key(camera) && app.until > Instant::now())
+        .is_some_and(|app| app.channels.contains_key(camera) && !app.expired(Instant::now()))
     {
         return Err(FORBIDDEN);
     }

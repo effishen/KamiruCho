@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Imaging } from "./imaging";
+import { CameraSettings } from "./preferences";
 import type { Orientation } from "./orientation";
 import {
   ArrowRight,
@@ -283,7 +283,9 @@ export function Setup({
   cams,
   initial,
   manage,
+  drivers,
 }: {
+  drivers?: () => void;
   close: () => void;
   saved: (c: Cam) => void;
   removed: (c: Cam) => void;
@@ -291,6 +293,8 @@ export function Setup({
   manage: boolean;
   initial?: Cam;
 }) {
+  const [revision, bump] = useState(0);
+  const changed = () => bump((v) => v + 1);
   const [preview, setPreview] = useState<Cam>(),
     [ready, setReady] = useState(false),
     [error, setError] = useState(""),
@@ -320,7 +324,7 @@ export function Setup({
     if (
       action === "remove" &&
       !confirm(
-        "Disconnect this camera and clear its live access and assignments? Existing recordings and their retention settings remain.",
+        "Disconnect this camera and clear its live access and assignments? KamiruCho will remember its name, orientation, local presets and saved device settings. Its login will be removed. Existing recordings and retention settings remain.",
       )
     )
       return;
@@ -362,8 +366,8 @@ export function Setup({
           ? "Update Kamiru"
           : "Add Kamiru";
   return (
-    <div className="shade">
-      <section className="card setup" role="dialog" aria-label={title}>
+    <div className="settings-pane">
+      <section className="card setup" aria-label={title}>
         <div className="spread">
           {pane !== "list" && manage && (
             <button
@@ -410,13 +414,20 @@ export function Setup({
               cam={edit}
               disabled={busy}
             />
+            <div className="settings-origin">
+              <h3>Stored in KamiruCho</h3>
+              <p>
+                Name, orientation, PTZ presets, schedules and retention are
+                stored here. Your local camera login is encrypted and removed
+                when you disconnect the camera.
+              </p>
+            </div>
             <OrientationEditor
               key={edit.id + edit.orientation}
               orientation={edit.orientation || "normal"}
               busy={busy}
               save={(o) => operate("orientation", o)}
             />
-            <Imaging key={edit.id} camera={edit} />
             <label>
               Name
               <input
@@ -454,6 +465,13 @@ export function Setup({
               New stream profiles or credentials can briefly interrupt live view
               and recording for this camera.
             </p>
+            <CameraSettings
+              key={edit.id}
+              camera={edit}
+              revision={revision}
+              changed={changed}
+              drivers={drivers}
+            />
             <button
               disabled={busy}
               className="danger"
@@ -559,6 +577,16 @@ export function Setup({
                     <Tile cam={preview} preview onReady={setReady} />
                   </div>
                   <Capabilities cam={preview} />
+                  {preview.recognized && (
+                    <p className="notice">
+                      Recognized {preview.name}. Saving keeps its name, presets
+                      and orientation. KamiruCho checks saved device settings
+                      and restores differences where it has verified access.
+                      Previously enabled tracking can move the camera. If you
+                      removed the camera, check driver access and recording
+                      assignments after saving.
+                    </p>
+                  )}
                 </>
               )}
               <button

@@ -1,3 +1,4 @@
+import { Period, validWindow, dayLabel } from "./period";
 import { useState } from "react";
 import { CalendarClock, Play, RefreshCw, HardDrive } from "lucide-react";
 import { api, type Cam } from "./live";
@@ -47,9 +48,7 @@ export function validRule(rule: Rule) {
     Number.isInteger(rule.seconds) &&
     rule.seconds >= 5 &&
     rule.seconds <= 86400 &&
-    Number.isInteger(rule.hours) &&
-    rule.hours >= 0 &&
-    rule.hours <= 87600 &&
+    (rule.hours === 0 || validWindow(rule.hours)) &&
     (rule.quotaBytes === 0 ||
       (rule.quotaBytes >= 1048576 && Number.isSafeInteger(rule.quotaBytes)))
   );
@@ -105,7 +104,7 @@ export function CameraRule({
           : rule.mode === "event"
             ? "On event"
             : "Scheduled"}{" "}
-        · {rule.hours ? rule.hours + "h" : "Default retention"}
+        · {rule.hours ? dayLabel(rule.hours / 24) : "Default retention"}
         {rule.quotaBytes > 0 ? " · " + space(rule.quotaBytes) : ""}
       </summary>
       <label className="plugline">
@@ -187,16 +186,13 @@ export function CameraRule({
       )}
       <label className="plugline">
         Local retention
-        <input
-          aria-label={"Retention for " + cam.name}
-          type="number"
-          min="0"
-          max="87600"
-          value={rule.hours || ""}
-          placeholder="Default"
-          onChange={(e) => change({ hours: Number(e.target.value) })}
+        <Period
+          label={"Retention for " + cam.name}
+          value={rule.hours}
+          unit={24}
+          inherit="Use global setting"
+          change={(hours) => change({ hours })}
         />
-        hours
       </label>
       <label className="plugline">
         Local quota
@@ -227,6 +223,8 @@ export function CameraRule({
 export function StorageTools({
   cams,
   selected,
+  hours,
+  rules,
   storage,
   refresh,
   enabled,
@@ -234,6 +232,8 @@ export function StorageTools({
 }: {
   cams: Cam[];
   selected: string[];
+  hours: number;
+  rules: Record<string, Rule>;
   storage: Storage;
   refresh: () => Promise<void>;
   enabled: boolean;
@@ -252,6 +252,16 @@ export function StorageTools({
   );
   const bps = measured.reduce((total, c) => total + rate(c), 0);
   const available = Math.max(0, storage.freeBytes - storage.reserveBytes);
+  const forecast = measured.reduce((sum, c) => {
+    const rule =
+      rules[selected.find((id) => id.replaceAll("-", "") === c.camera)!];
+    const span = (rule?.hours || hours) * 3600;
+    return sum + Math.min(rate(c) * span, rule?.quotaBytes || Infinity);
+  }, 0);
+  const reusable = measured.reduce(
+    (sum, c) => sum + Math.max(0, c.localBytes - c.protectedBytes),
+    0,
+  );
   async function job(rebuild: boolean, remote = false) {
     work(true);
     set("Checking storage…");
@@ -311,6 +321,24 @@ export function StorageTools({
             <p>
               {space(bps * 86400)} per day · {space(bps * 604800)} per week
             </p>
+          )}
+          {bps > 0 && hours > 0 && (
+            <>
+              <p>
+                Estimated local storage for the selected limits ·{" "}
+                <strong>{space(forecast)}</strong>
+              </p>
+              {forecast > available + reusable && (
+                <p role="alert">
+                  The selected limits may exceed this disk’s capacity. Choose a
+                  shorter window or a separate archive volume with a shorter
+                  local window.
+                </p>
+              )}
+              {measured.some((c) => c.protectedBytes > 0) && (
+                <small>Protected recordings may use additional space.</small>
+              )}
+            </>
           )}
           {measured.length < selected.length && (
             <small>

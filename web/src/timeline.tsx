@@ -249,6 +249,7 @@ type Row = { cam: HistoryCam; clips: Clip[] };
 export function Timeline({
   cams,
   anchor,
+  stamp,
   admin,
   selected,
   select,
@@ -256,13 +257,14 @@ export function Timeline({
 }: {
   cams: HistoryCam[];
   anchor?: Clip;
+  stamp?: number;
   admin: boolean;
   selected: Clip[];
   select: (c: Clip) => void;
-  openClip: (clip: Clip) => void;
+  openClip: (clip: Clip, stamp: number) => void;
 }) {
-  const [focus, setFocus] = useState(() =>
-    anchor ? start(anchor) : Date.now() - 60 * 1000,
+  const [focus, setFocus] = useState(
+    () => stamp ?? (anchor ? start(anchor) : Date.now() - 60 * 1000),
   );
   const [span, zoom] = useState(15 * 60 * 1000);
   const [at, seek] = useState(focus),
@@ -270,7 +272,12 @@ export function Timeline({
     [rate, speed] = useState(1);
   const [skip, gaps] = useState(true),
     [audio, listen] = useState("");
-  const [list, include] = useState(() => cams.slice(0, 4).map((c) => c.id));
+  const [list, include] = useState(() => {
+    const first = anchor && cams.find((c) => matchCamera(c, anchor));
+    return (first ? [first, ...cams.filter((c) => c.id !== first.id)] : cams)
+      .slice(0, 4)
+      .map((c) => c.id);
+  });
   const [data, set] = useState<Clip[]>([]),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
@@ -280,8 +287,9 @@ export function Timeline({
     right = focus + span / 2;
   const rows = useMemo<Row[]>(
     () =>
-      cams
-        .filter((c) => list.includes(c.id))
+      list
+        .map((id) => cams.find((c) => c.id === id))
+        .filter((c): c is HistoryCam => c !== undefined)
         .map((cam) => ({
           cam,
           clips: data.filter((c) => matchCamera(cam, c)),
@@ -518,7 +526,7 @@ export function Timeline({
           Skip gaps
         </label>
         {current && (
-          <button onClick={() => openClip(current)}>Open clip</button>
+          <button onClick={() => openClip(current, at)}>Open clip</button>
         )}
       </div>
       <div className="scale-row">

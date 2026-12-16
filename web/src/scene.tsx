@@ -109,6 +109,10 @@ export function Scene({
   const pointer = useRef<{ x: number; y: number } | undefined>(undefined);
   const [drag, drawBox] = useState<Region>();
   const id = playback?.clip.id;
+  const scene = playback
+    ? (playback.clip.state === "archive" ? "archive:" : "local:") +
+      playback.clip.camera
+    : "";
   useEffect(() => {
     if (!row?.jpeg || id) {
       setPreview(undefined);
@@ -128,7 +132,7 @@ export function Scene({
     const signal = new AbortController();
     let url = "";
     fetch("/api/recordings/" + id, {
-      headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
+      headers: { "X-Kamiru": "1", "X-Kamiru-Scene": scene },
       signal: signal.signal,
     })
       .then(async (r) => {
@@ -146,7 +150,7 @@ export function Scene({
       signal.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id]);
+  }, [id, scene]);
   const jump = () => {
     const el = media.current;
     if (el instanceof HTMLVideoElement && el.readyState > 0) {

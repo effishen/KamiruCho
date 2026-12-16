@@ -94,8 +94,8 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   return (
-    <div className="shade">
-      <section className="card health" role="dialog" aria-label="System health">
+    <div className="settings-pane">
+      <section className="card health" aria-label="System health">
         <div className="spread">
           <h2 className="row">
             <Activity />

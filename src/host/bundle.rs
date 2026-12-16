@@ -66,6 +66,16 @@ fn field(schema: &Value, value: &Value) -> bool {
             (-1_000_000_000..=1_000_000_000).contains(&lo)
                 && hi <= 1_000_000_000
                 && (lo..=hi).contains(&n)
+                && schema.get("enum").is_none_or(|v| {
+                    v.as_array().is_some_and(|values| {
+                        !values.is_empty()
+                            && values.len() <= 32
+                            && values.contains(value)
+                            && values
+                                .iter()
+                                .all(|i| i.as_i64().is_some_and(|x| (lo..=hi).contains(&x)))
+                    })
+                })
         }),
         Some("boolean") => value.is_boolean(),
         Some("string") => schema["enum"].as_array().is_some_and(|items| {
@@ -84,11 +94,10 @@ fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
         "tapo.read" | "tapo.control" => m.id == super::tapo::ID && m.package_type == "driver",
-        "rules.run" | "events.notify" | "recordings.trigger" => m.id == super::automation::ID,
-        "observations.read" => m.id == super::automation::ID || m.id == super::intelligence::ID,
-        "rules.propose" | "model.prompt" | "frames.still" => m.id == super::intelligence::ID,
-        "frames.sample" | "recordings.analyze" | "observations.write" | "models.local" => {
-            m.id == super::vision::ID
+        "rules.run" | "events.notify" | "recordings.trigger" | "observations.read"
+        | "rules.propose" | "model.prompt" | "frames.still" | "frames.sample"
+        | "recordings.analyze" | "observations.write" | "models.local" => {
+            m.id == super::intelligence::ID
         }
         _ => false,
     }
@@ -106,7 +115,8 @@ fn validate(m: &Manifest, official: bool) -> Result<()> {
         || m.id.ends_with('.')
         || m.id.contains("..")
         || m.id == "effishen.recording"
-        || m.id == super::RETIRED
+        || super::RETIRED.contains(&m.id.as_str())
+        || (m.id == super::intelligence::ID && m.package_type != "plugin")
         || (m.id == super::tapo::ID && m.package_type != "driver")
         || !src
             .split('/')
@@ -209,6 +219,9 @@ impl Bundle {
         }
         let manifest: Manifest = serde_json::from_str(spec)?;
         validate(&manifest, official)?;
+        if manifest.id == super::intelligence::ID {
+            super::worker::validate_roles(&manifest, &files)?;
+        }
         // Re-encode after validation. Only validated plain basenames enter the worker.
         let mut sources = serde_json::to_vec(&files)?;
         sources.push(b'\n');

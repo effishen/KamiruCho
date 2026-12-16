@@ -1,0 +1,654 @@
+/* Application shell */
+
+.app.light {
+  --accent: #086951;
+  --hover: #e0f1ee;
+}
+.app.light button.primary,
+.app.light .export {
+  background: #0b7058;
+  color: white;
+}
+.app.light button.primary:hover {
+  background: #085741;
+}
+.app.light button.active,
+.app.light .trust,
+.app.light .plugicon {
+  background: #d6eee6;
+  color: #075444;
+}
+.app .shell {
+  display: flex;
+  flex: none;
+  justify-content: flex-start;
+  gap: clamp(12px, 3vw, 54px);
+  padding: 0 clamp(12px, 2vw, 34px);
+  height: 62px;
+}
+.shell nav,
+.workspace-title nav {
+  display: flex;
+  gap: 4px;
+}
+.shell nav {
+  align-self: stretch;
+}
+.shell button {
+  width: auto;
+  flex: none;
+}
+.shell nav button {
+  height: 100%;
+  border-radius: 0;
+  color: var(--muted);
+  padding-inline: clamp(10px, 1.25vw, 22px);
+}
+.shell button span {
+  display: inline;
+}
+.shell nav button[aria-current] {
+  box-shadow: inset 0 -3px var(--accent);
+}
+.shell button[aria-current],
+.shell button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.shell .row {
+  margin-left: auto;
+  gap: 2px;
+}
+.shell .row button {
+  position: relative;
+}
+.shell .notification-count {
+  position: absolute;
+  right: -6px;
+  top: -3px;
+}
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.workspace-title {
+  padding: 18px clamp(12px, 2.5vw, 48px);
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 28px);
+  border-bottom: 1px solid var(--line);
+}
+.workspace-title nav {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.workspace-title button,
+.workspace nav button {
+  flex: none;
+  color: var(--muted);
+}
+.workspace-title button[aria-current],
+.workspace .packages nav button.active {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: var(--accent);
+}
+.workspace-title .coverage-link {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-title .coverage-link svg {
+  color: var(--accent);
+}
+.workspace-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+  overscroll-behavior: contain;
+  outline: none;
+  scroll-padding-block: 16px;
+}
+.workspace-inner {
+  padding: clamp(16px, 2vw, 36px) clamp(10px, 2vw, 36px) 4rem;
+  max-width: 1540px;
+  margin-inline: auto;
+}
+.settings-page .workspace-inner {
+  max-width: 1100px;
+}
+.workspace :is(.plugins, .settings-pane > .card) {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  box-shadow: none;
+  border-radius: 14px;
+  min-width: 0;
+  padding: clamp(16px, 1.8vw, 30px);
+}
+.workspace .plugins .plugins {
+  padding: 0;
+  border: 0;
+}
+.workspace .plugbody {
+  padding: 0;
+  min-width: 0;
+  max-height: none;
+  overflow: visible;
+}
+.workspace .packages nav {
+  padding: 0 0 14px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.workspace .packages .extension details {
+  padding-block: 3px;
+}
+.workspace .card.setup {
+  max-width: 850px;
+  margin: auto;
+}
+.workspace .settings-pane .card > .spread:first-child {
+  margin-bottom: 16px;
+}
+.workspace .settings-pane .card button.primary {
+  width: auto;
+  min-width: min(160px, 100%);
+  height: auto;
+  min-height: 40px;
+}
+.workspace .settings-pane .card .device {
+  gap: 16px;
+}
+.workspace .spread {
+  flex-wrap: wrap;
+}
+.workspace summary {
+  cursor: pointer;
+  min-height: 32px;
+  align-content: center;
+}
+.workspace .notice,
+.workspace .result-note {
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.workspace .notice p {
+  margin: 0;
+}
+.workspace .notice {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.workspace .vision-panel {
+  margin-block: 0;
+}
+.workspace .vision-head h3 {
+  margin: 0;
+  font-size: 19px;
+}
+.workspace .vision-head strong {
+  font-size: 19px;
+}
+.workspace .vision-head strong svg {
+  width: 20px;
+  height: 20px;
+}
+.workspace .question {
+  margin-top: 12px;
+}
+.workspace .question-tools {
+  gap: 12px;
+}
+.workspace .question-tools .vision-dates {
+  justify-content: flex-start;
+}
+.workspace .vision-tools {
+  row-gap: 10px;
+}
+.workspace .question input {
+  background: var(--base);
+  height: 47px;
+  padding: 0 15px;
+  border-radius: 11px;
+}
+.workspace .plugins .clip-filters {
+  margin: 0 0 15px;
+}
+.workspace .cliprows {
+  max-height: clamp(240px, 57vh, 720px);
+}
+.workspace .screen video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.workspace .plugactions button:not(.primary),
+.workspace .vision-tools button:not(.primary),
+.workspace .extassign,
+.workspace .setup .device button {
+  background: var(--base);
+  border: 1px solid var(--line);
+}
+.workspace .plugactions button:hover:not(.primary),
+.workspace .vision-tools button:hover:not(.primary),
+.workspace .extassign:hover {
+  background: var(--hover);
+}
+.workspace .archive-choice,
+.workspace .sources,
+.workspace .archive-state,
+.workspace .index-status {
+  border-radius: 12px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  padding: clamp(14px, 1.5vw, 24px);
+}
+.workspace .archive-choice {
+  margin-bottom: 20px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+}
+.workspace .archive-choice > div:first-child,
+.workspace .index-status h3,
+.workspace .sources h3,
+.workspace .archive-state h3 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.workspace :is(.archive-choice, .index-status, .sources, .archive-state) h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.workspace :is(.archive-choice, .index-status, .sources, .archive-state) svg {
+  color: var(--accent);
+}
+.workspace .archive-choice > div:first-child {
+  align-items: flex-start;
+}
+.workspace .archive-choice > div:first-child > svg {
+  margin-top: 2px;
+}
+.workspace .archive-choice .plugactions {
+  padding-left: 28px;
+}
+.workspace .archive-choice .primary svg {
+  color: inherit;
+}
+.workspace .intro {
+  max-width: 850px;
+  margin: auto;
+}
+.workspace .intro > svg {
+  color: var(--accent);
+  width: 32px;
+  height: 32px;
+  margin-bottom: 10px;
+}
+.workspace .intro .sources {
+  margin-bottom: 20px;
+}
+.workspace .source-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 2px 12px;
+}
+.workspace .source-list label,
+.workspace .archive-choice label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.workspace .archive-choice input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.workbench .coverage {
+  display: grid;
+  gap: 20px;
+}
+.workbench .coverage .index-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 375px), 1fr));
+  margin-bottom: 8px;
+}
+.workbench .index-status .meter {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.meter b {
+  font-size: 26px;
+  letter-spacing: -0.6px;
+}
+.meter progress {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  height: 12px;
+}
+.workbench .extension-config fieldset {
+  margin: 0;
+}
+.workbench .extension-config button {
+  margin-top: 12px;
+}
+.workspace .plugins label .end,
+.workspace .plugins .plugline select {
+  max-width: 100%;
+}
+@media (min-width: 1150px) {
+  .workspace .library {
+    grid-template-columns: minmax(0, 1fr) minmax(290px, 24%);
+  }
+  .workspace .library .screen {
+    max-height: 56vh;
+    max-width: 100%;
+    margin: auto;
+    width: 100%;
+  }
+  .workspace .library .screen video {
+    max-height: 56vh;
+  }
+  .workspace .extension-config .plugline {
+    min-height: 46px;
+  }
+}
+@media (max-width: 1040px) {
+  .shell .row button span {
+    display: none;
+  }
+  .app .shell {
+    gap: 14px;
+  }
+  .shell nav button {
+    padding-inline: 9px;
+  }
+  .workspace-title .coverage-link {
+    font-size: 12px;
+  }
+  .workspace-title {
+    gap: 10px;
+    padding: 12px;
+  }
+  .workspace-title h1 {
+    font-size: 19px;
+  }
+  .workspace-title button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 850px) {
+  .app .shell {
+    height: 54px;
+    gap: 10px;
+  }
+  .shell nav button {
+    padding-inline: 7px;
+  }
+  .shell .row button {
+    padding-inline: 8px;
+  }
+  .shell strong {
+    font-size: 17px;
+  }
+  .shell strong svg {
+    width: 22px;
+    height: 22px;
+  }
+  .workspace-title {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .workspace-title nav {
+    gap: 2px;
+  }
+  .workspace-title h1 {
+    font-size: 18px;
+  }
+  .workspace-title button {
+    font-size: 13px;
+  }
+  .workspace-title .coverage-link {
+    height: 28px;
+  }
+}
+
+@media (max-width: 724px) {
+  .app .shell {
+    height: auto;
+    display: grid;
+    gap: 2px 8px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 5px 9px 0;
+  }
+  .shell strong {
+    font-size: 16px;
+    gap: 5px;
+  }
+  .shell .row button {
+    width: 36px;
+    padding: 0;
+  }
+  .shell .row .notification-count {
+    right: -2px;
+  }
+  .shell nav {
+    grid-row: 2;
+    grid-column: 1/-1;
+    gap: 0;
+  }
+  .shell nav button {
+    flex: auto;
+    gap: 6px;
+    height: 42px;
+    padding: 0 5px;
+    font-size: 14px;
+  }
+  .shell nav .recordcount {
+    gap: 2px;
+  }
+  .workspace-content {
+    scrollbar-gutter: auto;
+  }
+  .workspace-title {
+    padding: 7px 10px;
+  }
+  .workspace-title nav {
+    width: 100%;
+    order: 2;
+  }
+  .workspace-title nav button {
+    padding: 0 8px;
+    font-size: 13px;
+    height: 36px;
+  }
+  .workspace-title h1 {
+    font-size: 16px;
+  }
+  .workspace-inner {
+    padding: 10px 8px 48px;
+  }
+  .workspace :is(.plugins, .settings-pane > .card) {
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .workspace .library {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace .vision-panel,
+  .workspace .plugins {
+    overflow-wrap: anywhere;
+  }
+  .workspace .plugtitle {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .workspace h2,
+  .workspace .vision-head strong {
+    font-size: 18px;
+  }
+  .workspace .plugbody .plugline {
+    min-height: 42px;
+  }
+  .workspace .plugins button:not([title]) {
+    white-space: normal;
+    height: auto;
+    min-height: 38px;
+  }
+  .workspace .archive-choice .plugactions {
+    padding: 0;
+  }
+  .workspace .account-pane .plugline {
+    padding-block: 10px;
+  }
+  .workspace .cliprows {
+    max-height: 320px;
+  }
+  .workspace .settings-pane .card .device {
+    gap: 8px;
+  }
+  .workspace .settings-pane .card .device :is(small, p, b) {
+    overflow-wrap: anywhere;
+  }
+  .workspace div:has(> table) {
+    overflow: auto;
+  }
+}
+@media (max-width: 424px) {
+  .shell nav button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  .shell nav button svg {
+    width: 15px;
+    height: 15px;
+  }
+  .workspace .workspace-title nav button {
+    padding-inline: 6px;
+  }
+  .workspace :is(.plugins, .settings-pane > .card) {
+    padding: 11px;
+  }
+  .workspace .coverage-link {
+    gap: 4px;
+    font-size: 11px;
+    padding: 0 4px;
+  }
+  .workspace .coverage-link svg {
+    width: 14px;
+  }
+  .workspace .plugline input[type="number"] {
+    width: 63px;
+  }
+  .workspace .filters input {
+    max-width: 100%;
+  }
+  .workspace .plugins .plugactions button,
+  .workspace .plugins .vision-tools button {
+    font-size: 13px;
+    padding: 4px 8px;
+  }
+  .workspace .settings-pane .device > svg {
+    display: none;
+  }
+}
+@media (max-width: 365px) {
+  .shell nav button svg,
+  .shell .row button span {
+    display: none;
+  }
+  .app .shell {
+    padding-inline: 4px;
+  }
+  .shell strong {
+    font-size: 15px;
+  }
+  .shell strong svg {
+    display: block;
+    width: 18px;
+  }
+  .shell .row button {
+    width: 33px;
+  }
+  .shell nav button {
+    padding-inline: 3px;
+  }
+}
+@media (max-height: 550px) and (min-width: 610px) {
+  .app .shell {
+    display: flex;
+    gap: 8px;
+    height: 42px;
+    padding: 0 7px;
+  }
+  .shell strong {
+    font-size: 0;
+    gap: 0;
+  }
+  .shell strong svg {
+    height: 20px;
+    width: 20px;
+  }
+  .shell nav button {
+    font-size: 13px;
+    padding: 0 7px;
+  }
+  .workspace-title {
+    padding-block: 4px;
+  }
+  .workspace-title nav {
+    width: auto;
+    order: 0;
+  }
+  .workspace-title button {
+    height: 34px;
+  }
+}
+
+.app {
+  color-scheme: dark;
+}
+.app.light {
+  color-scheme: light;
+}
+.workspace .plugins .vision-panel [role="status"] {
+  overflow-wrap: anywhere;
+}
+.app .bar .state.ok {
+  color: #6ee1c5;
+}
+.app.light .bar .worker-tag {
+  color: #a2f8da;
+}
+@media (max-width: 625px) {
+  .app .grid .bar .worker-tag {
+    display: none;
+  }
+}
+.workspace .settings-pane .mirror-field {
+  min-width: 0;
+}
+.workspace .settings-pane .mirror-field > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

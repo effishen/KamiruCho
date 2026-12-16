@@ -5,7 +5,13 @@ import { api, type Cam } from "./live";
 type Control = { name: string; min: number; max: number; value: number };
 const label = (key: string) => (key === "ColorSaturation" ? "Saturation" : key);
 
-export function Imaging({ camera }: { camera: Cam }) {
+export function Imaging({
+  camera,
+  changed,
+}: {
+  camera: Cam;
+  changed?: () => void;
+}) {
   const [fields, show] = useState<Control[]>([]);
   const [draft, edit] = useState<{ name: string; value: number }>();
   const [message, tell] = useState("");
@@ -46,6 +52,7 @@ export function Imaging({ camera }: { camera: Cam }) {
           : "Image controls are unavailable. Check ONVIF support and the camera connection.",
       );
     } finally {
+      changed?.();
       wait(false);
     }
   }
@@ -53,8 +60,8 @@ export function Imaging({ camera }: { camera: Cam }) {
     <details className="finder image-controls">
       <summary>Image settings</summary>
       <p>
-        These controls affect the camera, including recordings and other
-        viewers.
+        KamiruCho saves your choices. The camera applies them to its image for
+        all viewers and new recordings.
       </p>
       <div className="device-actions">
         <button disabled={busy} onClick={() => request()}>
@@ -93,8 +100,8 @@ export function Imaging({ camera }: { camera: Cam }) {
       {draft && selected && (
         <>
           <p>
-            Save {label(draft.name).toLowerCase()} on {camera.name} from{" "}
-            {selected.value} to {draft.value}?
+            Save {label(draft.name).toLowerCase()} in KamiruCho and update{" "}
+            {camera.name} from {selected.value} to {draft.value}?
           </p>
           <div className="device-actions">
             <button disabled={busy} onClick={() => request(true)}>

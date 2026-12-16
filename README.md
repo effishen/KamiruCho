@@ -29,6 +29,15 @@ openssl x509 -in certificates/tls.crt -noout -fingerprint -sha256
 
 Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `secrets/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
 
+## Find your way around
+
+- **Live** shows your cameras. Right-click a picture or touch and hold it to manage that camera, recall a preset, review recordings, investigate activity or start a rule.
+- **Recordings** has clips, a synchronised timeline, incidents and recording settings. **Investigate** opens the selected camera and time in Intelligence.
+- **Intelligence** brings together search, visual search, rules, alerts and camera coverage. The bell opens Alerts.
+- **Settings** manages cameras, plugins, drivers, users, Kamiru API access and system health. The available pages depend on your role.
+
+Switching pages keeps your layout, filters and draft rule in the same browser tab. Camera references, clip IDs and search text stay out of the page URL.
+
 ## Live view
 
 1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account.
@@ -44,13 +53,29 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
 - Keep movement options open after a preset move to see how the reported position compares with the saved direction. This requires unrestricted movement access and position feedback. Core never sends an automatic correction.
 - Under **Manage camera**, select **Check local connection** to verify the registered device and sample live video and audio. The result includes clock offset and position feedback when available. Use **Refresh capabilities** after a firmware change. Check internet restrictions separately at your router.
-- Under **Manage Kamirus → Edit → Orientation**, select **Rotate 180°** for an upside-down installation, **Mirror left and right**, **Flip top and bottom** or **Normal**. Choose **Apply orientation**. This affects live view, snapshots, movement directions, analysis and future recordings. Existing recordings stay unchanged. Review zones and re-enable paused visual rules after a change.
+- Under **Settings → Cameras → Edit → Orientation**, select **Rotate 180°** for an upside-down installation, **Mirror left and right**, **Flip top and bottom** or **Normal**. Choose **Apply orientation**. This affects live view, snapshots, movement directions, analysis and future recordings. Existing recordings stay unchanged. Review zones and re-enable paused visual rules after a change.
 - Install Recording 0.1.0-dev.5 or later for oriented capture. Changing orientation closes just that camera's current segment. There can be a short gap until the next usable video key frame. Use a player that supports MP4 display matrices.
 - Under **Image settings**, read the camera's supported controls. Applying an adjustment here changes the physical camera. Check the confirmation before leaving.
 
-**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Kamirus → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
+**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Settings → Cameras → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
 
 Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
+
+### Where camera settings live
+
+Open **Settings → Cameras → Edit** or right-click a picture and select **Manage camera**.
+
+| Setting | Where it lives | What happens when you reconnect |
+| --- | --- | --- |
+| Name, orientation and PTZ presets | KamiruCho | The same identified camera keeps its name, display adjustment and saved positions. |
+| Recording schedules, quotas, retention and camera exclusions | KamiruCho | Previously saved policies remain attached to the camera. Check recording assignments after removal. |
+| Supported image controls and writable driver settings | KamiruCho keeps the desired value. The camera applies it to its picture or hardware. | After you save a recognised camera again, Core checks supported values and restores differences when authorised. |
+| Device model, installed firmware, available stream profiles and read-only states | Reported by the camera | Refresh capabilities after a change. |
+| Account details, driver permissions and certificate approval | Encrypted login and local access settings in KamiruCho | Removing a camera clears login credentials and device trust. Authorise access again after adding it back. |
+
+A reset may require setting up the camera's local account again. Use **Add Kamiru**, or change the connection of the existing camera. Check the moving preview and the recognition message before saving. Core checks the device identity and model. Reusing an address alone cannot restore another camera's settings.
+
+**Applied on the camera** compares each saved choice with the last camera reading. Reading factory defaults leaves your settings intact. Select **Restore now** after checking access, a replacement certificate or a changed range. **Stop restoring** forgets that desired value and leaves the device unchanged. Physical tracking may move a camera. Privacy mode is read-only. Review positions and areas if the camera has moved.
 
 ## Windows layout
 
@@ -64,7 +89,7 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 
 ## Users and access
 
-Sign in as `admin`, open **Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. If a preset is deleted, access to it stays revoked even if a new position uses the same name. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
+Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. If a preset is deleted, access to it stays revoked even if a new position uses the same name. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
 
 ## System health
 
@@ -105,7 +130,7 @@ Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registr
 
 When Core is already running, start `./kamirucho.sh` in an interactive terminal and choose U to check for updates or R to restart. Press Enter to leave it running. When stopped, the launcher starts Core without checking GitHub.
 
-Restarting briefly interrupts viewing and recording. After Core is ready, the launcher waits up to one minute for a new completed clip from each camera set to continuous recording. Scheduled and event recordings can be idle. If this check fails, the launcher returns exit code 2 and leaves Core running. Inspect **Plugins → Installed → Recording** before restarting again.
+Restarting briefly interrupts viewing and recording. After Core is ready, the launcher waits up to one minute for a new completed clip from each camera set to continuous recording. Scheduled and event recordings can be idle. If this check fails, the launcher returns exit code 2 and leaves Core running. Inspect **Recordings → Settings** before restarting again.
 
 - In `./kamirucho.sh status`, **continuous** counts continuous assignments. **confirmed** counts those whose current writer has saved a clip within the last minute. **overdue** counts all active recording jobs without a completed clip for at least a minute.
 - `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. On the official remote, the matching source release must have valid Ed25519 and ML-DSA-65 signatures and match the fetched commit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
@@ -120,7 +145,9 @@ Rebuild after changing source. Restart to load the new binary and web bundle. A 
 
 ## Plugins and drivers
 
-Choose **Plugins → Discover** to list verified local packages or run a GitHub topic search. **Add** accepts a signed file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup. Review both signatures, the publisher, permissions, resource limits and dependencies before installation. Verify a new publisher's key fingerprint through a separate trusted channel.
+When updating from the standalone search plugin (Intelligence 0.1.0-dev.1), remove that version in the old interface before updating Core. Recreate any optional model connections after installing the consolidated package. The standalone analysis and rule workers are retired in this release. Review the camera selection and archive choice before enabling the new package.
+
+Choose **Settings → Plugins → Discover** or **Settings → Drivers → Discover** to list verified local packages or run a GitHub topic search. **Add** accepts a signed file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup. Review both signatures, the publisher, permissions, resource limits and dependencies before installation. Verify a new publisher's key fingerprint through a separate trusted channel.
 
 Run `./kamirucho.sh --prepare extensions` for the optional worker dependencies. An installation checks the worker without camera access. Use **Assignments** to select cameras and **Installed** to configure and enable the extension. **Stop** lasts until Core starts again. **Disable** survives a restart. **Updates** checks each repository on request. Review and approve changes before activation. Restoring a previous version keeps compatible settings. Removing an extension clears assignments. You can retain its settings for a future installation.
 
@@ -128,7 +155,7 @@ See [Extension API 1](EXTENSIONS.md) for worker development, package limits and 
 
 ### Optional Tapo driver
 
-Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Plugins**, assign cameras and enable it. Choose **Check streams** for the detected codec, PCMA audio and an approximate daily storage figure. The driver samples existing profiles without recording.
+Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**, assign cameras and enable it. Open the camera’s **Tapo driver** section in **Manage camera**. Choose **Check streams** for the detected codec, PCMA audio and an approximate daily storage figure. The driver samples existing profiles without recording.
 
 Local device settings are optional. Review the certificate on a trusted network and choose **Check compatibility**. This requests the settings protocol without a Tapo sign-in. Use **Read camera settings** if offered. Some local Camera Accounts support standard streaming only. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
 
@@ -142,17 +169,17 @@ Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversi
 
 ## Recording and playback
 
-Use Recording 0.1.0-dev.6 or later for HEVC. Update Core first. New recordings and archive copies keep the source video resolution. During playback the browser requests a local H.264 copy of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
+Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. During playback the browser requests a local H.264 copy of HEVC video at up to 1080p. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
 
 The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 
-1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
+1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Settings → Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
 2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled Recording publisher keys and checks API compatibility. Source checkouts in `plugins/` and `drivers/` are never run directly.
-3. Select cameras in **Installed**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 48 hours. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
-4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
-5. Use **Stop recording** before changing versions in **Updates**. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
+3. Select cameras in **Recordings → Settings**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 7 days. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
+4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Settings → Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
+5. Review the signed update under **Settings → Plugins → Updates**. Updating while recording restarts the writers briefly. Confirm a fresh save for each camera afterwards. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
 
-For seven days of local retention, select **Expire locally**, enter **168** hours and choose **Apply changes** if already recording. Check individual camera limits and quotas. Pinned clips and incident holds can extend storage use. **Keep locally** disables automatic deletion even if a number is saved.
+For automatic expiry, choose **Expire locally**. Select 1, 3, 7 or 14 days and choose **Apply changes** if already recording. Check individual camera limits and quotas. Pinned clips and incident holds can extend storage use. **Keep locally** disables automatic deletion even if a number is saved.
 
 Under **Camera recording**, each active camera shows when the recorder last saved a clip. A reconnect needs a new save to confirm recovery. If you see **Check clips**, review the camera connection, storage space and recent playback. The save check uses the recorder’s acknowledgement. It does not decode the file or check an archive copy.
 
@@ -162,7 +189,7 @@ Run `./kamirucho.sh plugins` for the local source inventory and verified install
 
 ### Optional archive
 
-1. Open **Plugins → Installed → Recording → Storage → Add archive location**. Use the suggested local folder in `media/archive`, or enter an existing dedicated folder on a mounted disk. Files on the same disk as `media/recordings` still consume space there.
+1. Open **Recordings → Settings → Storage → Add archive location**. Use the suggested local folder in `media/archive`, or enter an existing dedicated folder on a mounted disk. Files on the same disk as `media/recordings` still consume space there.
 2. For a NAS, mount the share on Ubuntu under `/mnt` or `/media` and give the service account read and write access to a dedicated directory. Select SMB / Samba, NFS or another supported mount such as SSHFS. Use the Linux path. Ubuntu manages the mount and credentials. Use secure transport and volume encryption as needed.
 3. Click **Test location**, then **Save location**. The check creates, verifies and removes a small random file. Saving does not copy recordings.
 4. Select **Copy to archive**, set the local retention window and start recording or apply the settings. This also queues existing clips. Core pairs the directory with the catalogue. An expired local copy is removed only after the archive file and its metadata pass verification. A missing volume pauses archiving. Unverified local clips stay on disk. Local-only expiry is blocked after pairing.
@@ -185,35 +212,29 @@ do
 done
 ```
 
-## Local analysis
+## Intelligence
 
-Use [Vision](https://github.com/effishen/KamiruCho-Plugin-Vision) to analyse assigned cameras. Run `./kamirucho.sh --prepare motion` for motion analysis, or `./kamirucho.sh --prepare vision` to include [YOLOX Nano](https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0). Core and the plugin check the model digest. Service installations from before v0.1.0-dev.11 need a one-time launcher service removal and reinstallation for read access to the model. Stop recording first.
+Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.1.0-dev.2 or later for local visual search, questions, rules and alerts. One installation covers all of them. A language model is optional.
 
-Install the signed package, assign cameras and enable **Vision**. Drag over an area to search by location or use a reference image. Select a result to open its recording. Use **Reanalyse recordings** for footage recorded before Vision was active. Compare results from two cameras, save a review and sketch viewing directions in **Floor plan**.
+1. Run `./kamirucho.sh --prepare motion` for change detection or `./kamirucho.sh --prepare vision` to include the optional object model. Install the signed package under **Settings → Plugins** and select **Set up Intelligence**.
+2. Choose **Local recordings only** or **Include archives**, then enable Intelligence. Existing and new cameras are included by default. To opt a camera out, clear its checkbox in **Intelligence → Coverage**. Its active rules pause.
+3. With Recording installed, eligible local clips enter a background queue. Coverage shows separate local and archive percentages, pause, resume and retry controls. Each percentage counts completed clips in the latest inventory. A full queue can take time to process. Restarting resumes from completed clips.
+4. Open **Search** to ask about events in English. Try “When was a dog last seen?” Use **Visual search** to draw a region, compare appearances or reanalyse clips in more detail. Select a match to open the recording at that moment. Sampling can miss short events. Check the original footage.
+5. Under **Rules**, create a schedule, camera outage, movement or object rule. Test it on history before activation. Recording actions need Event mode on that camera. **Alerts** shows the shared administrator inbox.
 
-The index holds local observations and image features. Protect it like recordings. Detections, colour matches and tracks are approximate. Check the original clip. See [Vision instructions](https://github.com/effishen/KamiruCho-Plugin-Vision#investigate) for sampling, storage and model limits.
+Search and history windows default to 7 days, with choices of 1, 3, 7 or 14 days. Date filters can reach older indexed recordings. Live observation history expires independently of the clips. Turning archive indexing off removes archive-only matches from search and leaves archive files intact. The recording policy controls which clips are stored and for how long.
 
-## Questions and drafts
-
-[Get Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) to ask local questions, follow a result to a timestamp or draft an inactive rule. Assign the same cameras to Vision and Intelligence for indexed search. Select a result to play its recording when available. Use **Reference image** to look for a similar appearance. Check the interpreted filters, coverage and original clip.
-
-No model server is required. An optional private server receives only explicit requests. Stills require a separate permission and a reviewed send. Clips and audio cannot be submitted to the model. Read the [model setup and privacy instructions](https://github.com/effishen/KamiruCho-Plugin-Intelligence#optional-model-servers) before use.
-
-## Local alerts
-
-[Automation](https://github.com/effishen/KamiruCho-Plugin-Automation) handles schedules and camera outages. Install it, assign cameras and enable it. Choose **New rule** or open an Intelligence draft with **Review in Automation**. Set the conditions and action, select **Test history**, review the evidence, then select **Enable rule**. Use **Save paused** to keep it inactive.
-
-Visual rules need Vision on the same camera. Recording actions require Event mode on that camera. The bell opens the shared administrator inbox. Check recording availability at the alert time. See [triggers and limits](https://github.com/effishen/KamiruCho-Plugin-Automation#triggers) for timing, history and reference matching.
+Model connections are off by default. A configured model server receives only the text or individual still you choose to send to it. Check its handling of private information. See the [Intelligence guide](https://github.com/effishen/KamiruCho-Plugin-Intelligence#readme) for setup and limits.
 
 ## Kamiru API for external apps
 
 Use Core on its own to share selected camera views with trusted apps over HTTPS.
 
-1. Open **Users → Kamiru API** and select **Enable API**. Access is off at startup.
-2. Select **Pair an app**. Set the app name and time limit. Select cameras and give each view a name. New views share the centre quarter of the picture at two frames per second, without sound.
+1. Open **Settings → Kamiru API** and select **Enable API**. The API starts disabled on a new installation. KamiruCho remembers the switch across restarts.
+2. Select **Pair an app**. Set the app name. Leave **Until revoked** selected for a trusted app or select **30 minutes**, **1 hour**, **24 hours**, **7 days** or **14 days**. Select cameras and give each view a name. New views share the centre quarter of the picture at two frames per second, without sound.
 3. Use **Preview camera** to check the visible area. Drag to crop or enter the edges. Review **Additional permissions** before granting recordings, clip audio, archive access, object detection, model questions or movement.
-4. Select **Create pairing code**. Enter it in the app once. Use **Connect an app** for the server address and public certificate. Verify the server on a trusted connection before sharing a code.
-5. Use **Revoke this camera** to withdraw one view from a multi-camera app, **Revoke** for the whole app or **Disable and revoke all** to stop sharing. Restarting Core ends all app sessions. Camera registration, live layouts and recording continue independently.
+4. Select **Create pairing code**. Enter it in the app once within five minutes. Timed access starts at code creation. Calls and reconnects do not extend it. Use **Connect an app** for the server address and public certificate. Verify the server on a trusted connection before sharing a code.
+5. Use **Revoke this camera** to withdraw one view from a multi-camera app, **Revoke** for the whole app or **Disable and revoke all** to stop sharing. A restart cancels unused codes and closes open views. Paired apps can reopen permitted views with their saved tokens until access expires or you revoke it. Camera registration, live layouts and recording continue independently.
 
 A crop follows the picture if the physical camera moves. Clip audio can include sounds from outside the picture. Changing a camera's connection or orientation revokes access to that view. See the [Kamiru API guide](KAMIRU_API.md) and [Python client](kamiru_client.py).
 

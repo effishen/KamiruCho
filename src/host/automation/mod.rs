@@ -8,7 +8,7 @@ pub use runtime::start;
 use tokio::sync::Semaphore;
 use vision::index::{self, Rect};
 
-pub const ID: &str = "effishen.automation";
+use super::intelligence::ID;
 const KEY: &str = "automation.book";
 const MONITORS: &str = "automation.monitor";
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
@@ -133,6 +133,18 @@ impl Book {
     fn change(&mut self) {
         self.revision = random()
     }
+    fn expire(&mut self, g: &Grant, now: i64) -> bool {
+        let oldest = history::cutoff(g, now);
+        let count = self.entries.len();
+        self.entries.retain(|e| e.stamp >= oldest);
+        self.entries.truncate(
+            g.selection.config["history"]
+                .as_u64()
+                .unwrap_or(150)
+                .clamp(20, 500) as usize,
+        );
+        self.entries.len() != count
+    }
     fn filter(&mut self, ids: &[String]) {
         self.rules.retain(|r| ids.contains(&r.plan.camera));
         self.entries.retain(|e| ids.contains(&e.camera));
@@ -235,13 +247,14 @@ pub struct Request {
 }
 fn vision_grant(a: &App, camera: Option<&str>) -> Option<Grant> {
     a.host
-        .grant(vision::ID, Some("observations.write"), camera)
+        .grant(intelligence::ID, Some("observations.write"), camera)
         .ok()
 }
 fn status(a: &App, g: &Grant) -> Http<Value> {
     let mut book = Book::load(&a.db.lock().unwrap()).map_err(|_| ERROR)?;
     let cams = &g.selection.cameras;
     book.filter(cams);
+    book.expire(g, frames::now_ms());
     let vision = vision_grant(a, None);
     let shared: Vec<_> = cams
         .iter()
@@ -287,14 +300,18 @@ pub async fn unread(State(a): State<Shared>, h: HeaderMap) -> Reply {
     };
     let mut book = Book::load(&a.db.lock().unwrap()).map_err(|_| ERROR)?;
     book.filter(&g.selection.cameras);
+    book.expire(&g, frames::now_ms());
     if !g.valid(&a) {
         return Err(CONFLICT);
     }
     Ok(Json(json!({"count":book.unread()})))
 }
 
-fn edit(a: &App, g: &Grant, user: &Session, r: Request) -> Http<Value> {
-    let _guard = a.host.operations.try_lock().map_err(|_| CONFLICT)?;
+async fn edit(a: &App, g: &Grant, user: &Session, r: Request) -> Http<Value> {
+    let _guard = a.host.operations.lock().await;
+    if !user.valid() {
+        return Err(DENIED);
+    }
     if !g.valid(a) {
         return Err(CONFLICT);
     }
@@ -453,9 +470,9 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
         "status" => status(&a, &g)?,
         "reference" => reference(&a, &g, req).await?,
         "test" => history::test(&a, &g, &user, req).await?,
-        _ => edit(&a, &g, &user, req)?,
+        _ => edit(&a, &g, &user, req).await?,
     };
-    if !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+    if !user.valid() {
         return Err(DENIED);
     }
     if !g.valid(&a) {

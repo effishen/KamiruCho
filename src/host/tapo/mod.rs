@@ -223,7 +223,7 @@ pub enum Operation {
     },
 }
 fn check(a: &App, user: &Session, g: &Grant, c: &Camera) -> std::result::Result<(), StatusCode> {
-    if !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+    if !user.valid() {
         return Err(DENIED);
     }
     if !g.valid(a) || a.host.closing.load(Ordering::Acquire) {
@@ -261,7 +261,7 @@ fn failed(c: &Camera, fault: Fault, cooldown: &mut Option<Instant>) -> StatusCod
 fn payload(c: &Camera, op: &str) -> Value {
     json!({"op":op,"camera":c.id,"model":c.model,"firmware":c.firmware})
 }
-async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
+async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&str>) -> Reply {
     let id = &c.id;
     let g = a.host.grant(ID, Some("tapo.read"), Some(id))?;
     if !g.pkg.official || g.pkg.manifest.package_type != "driver" {
@@ -528,6 +528,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
         if trusted(a, c).map_err(|_| ERROR)?.map(|t| t.hash).as_ref() != Some(&pin) {
             return Err(STALE);
         }
+        preferences::intend(a, c, &format!("tapo.{field}"), json!(value), replay)?;
         log("tapo.setting.request", &format!("{id} field={field}"));
         if field == "tracking" && value == "on" {
             note(a, &g, c, &json!({"tracking":"on"}))?;
@@ -551,6 +552,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
     if reviewed["values"] != values {
         return Err(BAD_GATEWAY);
     }
+    preferences::observe(a, c, "tapo.", &values)?;
     let editable = if writable && values["privacy"] == "off" {
         &reviewed["editable"]
     } else {
@@ -558,6 +560,50 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation) -> Reply {
     };
     log("tapo.settings.read", id);
     Ok(Json(json!({"values":values,"editable":editable})))
+}
+
+pub(crate) async fn restore_setting(
+    a: &App,
+    s: &Session,
+    c: &Camera,
+    field: &str,
+    desired: &Value,
+    revision: &str,
+) -> std::result::Result<(), StatusCode> {
+    if field == "privacy" {
+        return Err(FORBIDDEN);
+    }
+    let profile = run(a, s, c, Operation::Status, None).await?.0;
+    if profile["writable"] != true {
+        return Err(FORBIDDEN);
+    }
+    if profile["access"] != "verified" {
+        return Err(STALE);
+    }
+    let report = run(a, s, c, Operation::Read, None).await?.0;
+    let current = report["values"][field]
+        .as_str()
+        .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let wanted = desired.as_str().ok_or(BAD)?;
+    if current != wanted {
+        if report["values"]["privacy"] != "off" {
+            return Err(CONFLICT);
+        }
+        let _ = run(
+            a,
+            s,
+            c,
+            Operation::Write {
+                field: field.into(),
+                previous: current.into(),
+                value: wanted.into(),
+                confirm: true,
+            },
+            Some(revision),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 pub async fn handle(
@@ -585,7 +631,7 @@ pub async fn handle(
     );
     // Finish verification even if the browser closes after confirmation.
     tokio::spawn(async move {
-        let result = timeout(Duration::from_secs(12), run(&a, &s, &c, op))
+        let result = timeout(Duration::from_secs(12), run(&a, &s, &c, op, None))
             .await
             .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
         if let Err(code) = &result {

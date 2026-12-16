@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { X, UserPlus, Trash2, Check, Cable } from "lucide-react";
+import { X, UserPlus, Trash2, Check } from "lucide-react";
 import { api, type Cam } from "./live";
 
 type Grant = Record<(typeof actions)[number], boolean> & {
@@ -25,15 +25,7 @@ const actions = [
   "export",
   "delete",
 ] as const;
-export function Users({
-  cams,
-  close,
-  openApi,
-}: {
-  cams: Cam[];
-  close: () => void;
-  openApi: () => void;
-}) {
+export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
   const [users, list] = useState<Viewer[]>([]);
   const [user, edit] = useState<Viewer>();
   const [error, fail] = useState("");
@@ -74,7 +66,7 @@ export function Users({
     }
   }
   return (
-    <div className="shade">
+    <div className="settings-pane">
       <section className="card accounts">
         <div className="spread">
           <h2>{!user ? "Users" : user.name ? "Edit viewer" : "New viewer"}</h2>
@@ -106,9 +98,6 @@ export function Users({
               >
                 <UserPlus />
                 Add viewer
-              </button>
-              <button type="button" onClick={openApi} title="Kamiru API">
-                <Cable /> Kamiru API
               </button>
             </div>
           </>

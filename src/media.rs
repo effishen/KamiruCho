@@ -572,7 +572,7 @@ pub async fn answer(
     };
     let (mut rx, stats) = streams.subscribe(c, profile);
     let id = c.id.clone();
-    let expires = session.until;
+    let expires = session.until.ok_or("browser session")?;
     let alive = session.alive.clone();
     let key = crate::random();
     let (stop, closed) = tokio::sync::oneshot::channel();

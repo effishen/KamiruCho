@@ -19,9 +19,11 @@ pub async fn save(a: &Shared, c: &Camera) -> std::result::Result<(), StatusCode>
             || before.login.secret != c.login.secret
             || before.token != c.token
     });
+    if changed {
+        host::kamiru_api::forget_camera(a, &c.id)?;
+    }
     a.db.lock().unwrap().save(c).map_err(|_| ERROR)?;
     if changed {
-        host::kamiru_api::forget_camera(a, &c.id);
         a.frames.invalidate(&c.id);
         a.controls.clear(&c.id).await;
         recording::device_changed(a, &c.id, false).await?;
@@ -75,6 +77,7 @@ pub async fn manage(
                 c = updated;
             }
             "remove" if edit.confirm == Some(true) => {
+                preferences::remember(&a, &c).map_err(|_| ERROR)?;
                 a.frames.invalidate(&id);
                 a.controls.clear(&id).await;
                 host::remove_camera(&a, &id).await?;
@@ -115,7 +118,7 @@ pub async fn local(State(a): State<Shared>, h: HeaderMap, Path(id): Path<String>
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let c = lookup(&a, &id)?;
     let check = || {
-        if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() {
+        if !s.valid() {
             return Err(DENIED);
         }
         let now = lookup(&a, &id)?;

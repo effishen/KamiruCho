@@ -3,7 +3,6 @@
 use crate::{ERROR, Reply, Shared, session};
 use axum::{Json, extract::State, http::HeaderMap};
 use serde_json::json;
-use std::{sync::atomic::Ordering, time::Instant};
 
 pub async fn report(State(app): State<Shared>, headers: HeaderMap) -> Reply {
     session(&app, &headers)?.require_admin()?;
@@ -13,7 +12,7 @@ pub async fn report(State(app): State<Shared>, headers: HeaderMap) -> Reply {
         .lock()
         .unwrap()
         .values()
-        .filter(|s| s.until > Instant::now() && s.alive.load(Ordering::Relaxed))
+        .filter(|s| s.valid())
         .map(|s| s.name.clone())
         .collect::<std::collections::HashSet<_>>()
         .len();

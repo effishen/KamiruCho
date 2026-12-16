@@ -1,4 +1,13 @@
-import { useState, useEffect, useRef } from "react";
+import {
+  Activity as Preserve,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
+import { Workspace, useNav, type Tab, type Target } from "./navigation";
+import { Period, defaultDays } from "./period";
 import {
   ChevronRight,
   ChevronLeft,
@@ -26,7 +35,7 @@ import {
   FileCheck,
   FolderPlus,
   Trash2,
-  X,
+  ScanSearch,
 } from "lucide-react";
 const clock = (n: number) =>
   new Date(n * 1000).toLocaleTimeString([], {
@@ -40,24 +49,26 @@ const date = (n: number) =>
     day: "numeric",
     year: "numeric",
   });
-type Page = "Clips" | "Timeline" | "Incidents";
 export function LibraryView({
   cams,
-  admin = true,
-  advanced = true,
-  anchor,
-  onClose,
+  installed,
+  admin,
+  settings,
 }: {
   cams: HistoryCam[];
-  admin?: boolean;
-  advanced?: boolean;
-  anchor?: Clip;
-  onClose?: () => void;
+  admin: boolean;
+  settings: ReactNode;
+  installed?: boolean;
 }) {
-  const [page, go] = useState<Page>(anchor ? "Timeline" : "Clips");
+  const { page, go, seen, targets } = useNav();
+  const tabs: Tab[] = [
+    ["clips", "Clips"],
+    ["timeline", "Timeline"],
+  ];
+  if (admin) tabs.push(["incidents", "Incidents"], ["recording", "Settings"]);
   const [chosen, set] = useState<Clip[]>([]);
   const [incident, pick] = useState<Incident>();
-  const [current, show] = useState<Clip | undefined>(anchor);
+  const [current, show] = useState<Clip>();
   const [exports, prepare] = useState<Clip[]>();
   const [version, reload] = useState(0);
   const refresh = () => reload((i) => i + 1);
@@ -68,12 +79,22 @@ export function LibraryView({
         : [...old, clip],
     );
   const [error, fail] = useState("");
-  const [redirect, open] = useState<Clip>();
+  const clipTarget = targets.clips;
+  const incidentToken = useRef(0);
+  const activeIncident =
+    incidentToken.current === (clipTarget?.token || 0) ? incident : undefined;
+  const editing = !!exports && page === "clips";
+  useEffect(() => {
+    if (page !== "clips") prepare(undefined);
+  }, [page]);
+  useEffect(() => {
+    pick(undefined);
+    prepare(undefined);
+  }, [clipTarget?.token]);
   const reset = () => {
     pick(undefined);
     set([]);
     show(undefined);
-    open(undefined);
     refresh();
   };
   async function incidentExport() {
@@ -90,174 +111,160 @@ export function LibraryView({
       fail("Could not load the incident.");
     }
   }
+  if (!installed)
+    return (
+      <Workspace title="Recordings" tabs={tabs}>
+        <section className="plugins">
+          {installed === undefined ? (
+            <p>Checking Recording…</p>
+          ) : (
+            <div className="blank">
+              <Film />
+              <h2>Recording is not installed</h2>
+              <p>Install Recording to save and review clips.</p>
+              <button className="primary" onClick={() => go("plugins")}>
+                Open Plugins
+              </button>
+            </div>
+          )}
+        </section>
+      </Workspace>
+    );
   return (
-    <>
-      {advanced && (
-        <div className="review-tabs">
-          <div className="plugactions">
-            {(["Clips", "Timeline", "Incidents"] as Page[])
-              .filter((v) => v !== "Incidents" || admin)
-              .map((v) => (
+    <Workspace title="Recordings" tabs={tabs}>
+      <div className="plugins library-page">
+        <Preserve mode={editing ? "hidden" : "visible"}>
+          {error && <p role="alert">{error}</p>}
+          {activeIncident && page === "clips" && (
+            <div className="filters">
+              <b>{activeIncident.title}</b>
+              <button onClick={incidentExport}>
+                <FileCheck />
+                Export incident
+              </button>
+              <button onClick={reset}>Show all clips</button>
+            </div>
+          )}
+          {page !== "recording" && chosen.length > 0 && (
+            <div className="filters">
+              <small>{chosen.length} selected</small>
+              {admin && (
+                <button onClick={() => go("incidents")}>
+                  <FolderPlus />
+                  Group incident
+                </button>
+              )}
+              {(admin ||
+                chosen.every(
+                  (c) => cams.find((v) => matchCamera(v, c))?.export,
+                )) && (
                 <button
-                  className={page === v ? "active" : ""}
-                  key={v}
                   onClick={() => {
-                    go(v);
-                    fail("");
-                    open(undefined);
+                    go("clips");
+                    prepare(chosen);
                   }}
                 >
-                  {v}
+                  <Download />
+                  Export selection
                 </button>
-              ))}
-          </div>
-          {onClose && (
-            <button title="Return to live" onClick={onClose}>
-              <X />
-            </button>
+              )}
+              <button onClick={() => set([])}>Clear selection</button>
+            </div>
           )}
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-      {incident && page === "Clips" && (
-        <div className="filters">
-          <b>{incident.title}</b>
-          <button onClick={incidentExport}>
-            <FileCheck />
-            Export incident
-          </button>
-          <button onClick={reset}>Show all clips</button>
-        </div>
-      )}
-      {chosen.length > 0 && (
-        <div className="filters">
-          <small>{chosen.length} selected</small>
-          {admin && (
-            <button onClick={() => go("Incidents")}>
-              <FolderPlus />
-              Group incident
-            </button>
+          {seen.has("timeline") && (
+            <Preserve mode={page === "timeline" ? "visible" : "hidden"}>
+              <Timeline
+                key={targets.timeline?.token}
+                cams={cams}
+                anchor={targets.timeline?.clip || current}
+                stamp={targets.timeline?.stamp}
+                admin={admin}
+                selected={chosen}
+                select={select}
+                openClip={(clip, stamp) => go("clips", { clip, stamp })}
+              />
+            </Preserve>
           )}
-          {(admin ||
-            chosen.every(
-              (c) => cams.find((v) => matchCamera(v, c))?.export,
-            )) && (
-            <button onClick={() => prepare(chosen)}>
-              <Download />
-              Export selection
-            </button>
+          {page === "incidents" && admin && (
+            <Incidents
+              pick={(v) => {
+                incidentToken.current = clipTarget?.token || 0;
+                pick(v);
+                go("clips");
+              }}
+              selected={chosen}
+              clear={() => set([])}
+              refresh={() => {
+                pick(undefined);
+                refresh();
+              }}
+            />
           )}
-          <button onClick={() => set([])}>Clear selection</button>
-        </div>
-      )}
-      {page === "Timeline" ? (
-        <Timeline
-          cams={cams}
-          anchor={current}
-          admin={admin}
-          selected={chosen}
-          select={select}
-          openClip={(c) => {
-            open(c);
-            pick(undefined);
-            go("Clips");
-          }}
-        />
-      ) : page === "Incidents" ? (
-        <Incidents
-          pick={(v) => {
-            pick(v);
-            go("Clips");
-            open(undefined);
-          }}
-          selected={chosen}
-          clear={() => set([])}
-          refresh={() => {
-            pick(undefined);
-            refresh();
-          }}
-        />
-      ) : (
-        <Clips
-          key={version}
-          cams={cams}
-          admin={admin}
-          advanced={advanced}
-          incident={incident}
-          redirect={redirect}
-          select={select}
-          selected={chosen}
-          report={show}
-          prepare={(c) => prepare([c])}
-          timeline={(c) => {
-            show(c);
-            go("Timeline");
-          }}
-        />
-      )}
-      {exports && (
-        <ExportEditor
-          clips={exports}
-          close={() => prepare(undefined)}
-          save={() => {}}
-          note={incident?.note}
-        />
-      )}
-    </>
-  );
-}
-export function History({
-  cams,
-  close,
-}: {
-  cams: HistoryCam[];
-  close: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = ref.current!;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  return (
-    <dialog
-      className="plugins wide"
-      aria-label="Recordings"
-      ref={ref}
-      onCancel={close}
-    >
-      <section className="plugbody">
-        <LibraryView cams={cams} admin={false} onClose={close} />
-      </section>
-    </dialog>
+          {seen.has("clips") && (
+            <Preserve mode={page === "clips" ? "visible" : "hidden"}>
+              <Clips
+                key={[version, activeIncident?.id, clipTarget?.token].join("/")}
+                cams={cams}
+                admin={admin}
+                incident={activeIncident}
+                target={activeIncident ? undefined : clipTarget}
+                select={select}
+                selected={chosen}
+                report={show}
+                prepare={(c) => prepare([c])}
+              />
+            </Preserve>
+          )}
+          {page === "recording" && settings}
+        </Preserve>
+        {editing && exports && (
+          <ExportEditor
+            clips={exports}
+            close={() => prepare(undefined)}
+            save={() => {}}
+            note={incident?.note}
+          />
+        )}
+      </div>
+    </Workspace>
   );
 }
 function Clips({
   cams,
   admin,
-  advanced,
   incident,
-  redirect,
+  target,
   select: toggle,
   selected,
   report,
   prepare,
-  timeline,
 }: {
   cams: HistoryCam[];
   admin: boolean;
-  advanced: boolean;
   incident?: Incident;
-  redirect?: Clip;
+  target?: Target;
   select: (c: Clip) => void;
   selected: Clip[];
   report: (c: Clip) => void;
   prepare: (c: Clip) => void;
-  timeline: (c: Clip) => void;
 }) {
-  const [focus, limit] = useState(redirect);
+  const nav = useNav();
+  const [focus, limit] = useState(target?.clip);
+  const [days, windowDays] = useState(
+    incident || target?.clip ? 0 : defaultDays,
+  );
+  const resume = useRef<{ clip: string; seconds: number } | undefined>(
+    undefined,
+  );
+  const at = () =>
+    clip.startMs + Math.round((video.current?.currentTime || 0) * 1000);
   const [busy, work] = useState(false);
-  const [cam, filter] = useState(""),
+  const [cam, filter] = useState(
+      () =>
+        cams.find((c) =>
+          target?.clip ? matchCamera(c, target.clip) : c.id === target?.camera,
+        )?.id || "",
+    ),
     [day, onDay] = useState(""),
     [pinned, onlyPins] = useState(false);
   const [offset, page] = useState(0),
@@ -280,6 +287,8 @@ function Clips({
     let alive = true;
     async function load() {
       const range: Record<string, number> = {};
+      if (days && !day && !focus && !incident)
+        range.since = Math.floor(Date.now() / 1000) - days * 86400;
       if (day) {
         const t = new Date(day + "T00:00:00");
         range.since = Math.floor(+t / 1000);
@@ -323,7 +332,7 @@ function Clips({
       alive = false;
       clearInterval(timer);
     };
-  }, [cam, day, pinned, offset, refresh, focus, incident]);
+  }, [cam, days, day, pinned, offset, refresh, focus, incident]);
   const index = clips.findIndex((c) => c.id === pick);
   const clip = clips[index];
   const camera = cams.find((c) => clip && matchCamera(c, clip));
@@ -357,6 +366,16 @@ function Clips({
     }
   }
   const url = file?.id === pick ? file.url : undefined;
+  useLayoutEffect(() => {
+    const player = video.current;
+    if (!player) return;
+    return () => {
+      if (player.readyState >= 1)
+        resume.current = { clip: pick, seconds: player.currentTime };
+      player.pause();
+      advance(false);
+    };
+  }, [url]);
   useEffect(() => {
     setFile(undefined);
     if (!pick) return;
@@ -419,13 +438,10 @@ function Clips({
   }
   return (
     <>
-      <div className="plugtitle">
-        <h2>Recordings</h2>
+      <div className="filters clip-filters">
         <button title="Refresh recordings" disabled={loading} onClick={update}>
           <RefreshCw />
         </button>
-      </div>
-      <div className="filters">
         <select
           aria-label="Filter camera"
           value={cam}
@@ -441,6 +457,18 @@ function Clips({
             </option>
           ))}
         </select>
+        {!incident && (
+          <Period
+            label="Recording period"
+            inherit="All dates"
+            value={days}
+            change={(v) => {
+              reset();
+              windowDays(v);
+              onDay("");
+            }}
+          />
+        )}
         <input
           type="date"
           aria-label="Recording date"
@@ -448,6 +476,7 @@ function Clips({
           onChange={(e) => {
             reset();
             onDay(e.target.value);
+            windowDays(e.target.value ? 0 : defaultDays);
           }}
         />
         <button
@@ -461,11 +490,16 @@ function Clips({
           <Pin />
           Protected
         </button>
-        {(day || cam || pinned || focus) && (
+        {(day ||
+          cam ||
+          pinned ||
+          focus ||
+          (!incident && days !== defaultDays)) && (
           <button
             onClick={() => {
               reset();
               onDay("");
+              windowDays(incident ? 0 : defaultDays);
               filter("");
               onlyPins(false);
             }}
@@ -481,9 +515,14 @@ function Clips({
           <h2>{loading ? "Reading catalogue…" : "No clips here"}</h2>
           {!loading && (
             <p>
-              Check the filters or enable a camera in Installed. New clips
-              appear after each segment closes.
+              Check the selected camera and dates. New clips appear after each
+              segment closes.
             </p>
+          )}
+          {!loading && admin && (
+            <button onClick={() => nav.go("recording")}>
+              Recording settings
+            </button>
           )}
         </div>
       ) : (
@@ -499,6 +538,14 @@ function Clips({
                   ref={video}
                   src={url}
                   onLoadedMetadata={(e) => {
+                    const seek =
+                      resume.current?.clip === pick
+                        ? resume.current.seconds
+                        : target?.stamp && target.clip?.id === pick
+                          ? (target.stamp - clip.startMs) / 1000
+                          : 0;
+                    if (seek > 0 && seek < e.currentTarget.duration)
+                      e.currentTarget.currentTime = seek;
                     e.currentTarget.playbackRate = speed;
                     if (auto)
                       e.currentTarget.play().catch(() => advance(false));
@@ -570,13 +617,21 @@ function Clips({
                   )}
                 </button>
               )}
-              {advanced && (
-                <button onClick={() => timeline(clip)}>
-                  <CalendarClock />
-                  View on timeline
+              {admin && camera && !camera.removed && (
+                <button
+                  onClick={() =>
+                    nav.go("search", { camera: camera.id, clip, stamp: at() })
+                  }
+                >
+                  <ScanSearch />
+                  Investigate
                 </button>
               )}
-              {advanced && (admin || canExport) && (
+              <button onClick={() => nav.go("timeline", { clip, stamp: at() })}>
+                <CalendarClock />
+                View on timeline
+              </button>
+              {(admin || canExport) && (
                 <button aria-pressed={marked} onClick={() => toggle(clip)}>
                   {marked ? (
                     <>
@@ -594,15 +649,13 @@ function Clips({
                     <Download />
                     Export MP4
                   </button>
-                  {advanced && (
-                    <button disabled={busy} onClick={() => prepare(clip)}>
-                      <FileCheck />
-                      Evidence & redaction
-                    </button>
-                  )}
+                  <button disabled={busy} onClick={() => prepare(clip)}>
+                    <FileCheck />
+                    Evidence & redaction
+                  </button>
                 </>
               )}
-              {advanced && canDelete && (
+              {canDelete && (
                 <button
                   title="Delete local clip"
                   disabled={

@@ -33,6 +33,8 @@ export type Cam = {
   orientation?: Orientation;
   extensions?: string[];
   removed?: boolean;
+  recognized?: boolean;
+  managed?: number;
   capabilities?: {
     continuous: boolean;
     relative: boolean;
@@ -464,7 +466,7 @@ export function Tile({
           }}
         />
         {!live && (
-          <div className="notice">
+          <div className="feed-notice">
             {status === "Frozen" ? (
               <VideoOff />
             ) : (

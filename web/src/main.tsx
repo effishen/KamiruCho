@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { Activity as Preserve, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Aperture,
   Bell,
   Move,
-  Puzzle,
+  Radio,
   Library,
-  Activity,
-  UsersRound,
+  ScanSearch,
   LayoutGrid,
   PanelsTopLeft,
   Grid3x3,
@@ -28,7 +27,9 @@ import { GroupMoves } from "./controls";
 import { Setup } from "./setup";
 import "./style.css";
 import { Account } from "./account";
-import { History } from "./recordings";
+import { LibraryView } from "./recordings";
+import { Workbench } from "./workbench";
+import { Routes, Workspace, useRoutes, type Tab } from "./navigation";
 import { type HistoryCam } from "./review";
 import { Plugins } from "./plugins";
 import { Health } from "./health";
@@ -37,6 +38,7 @@ import { useWindows, type Layout } from "./windows";
 import { Views, resize } from "./views";
 import { Users } from "./users";
 import { KamiruApi } from "./kamiru-api";
+import "./workspace.css";
 type Site = {
   admin: boolean;
   history: HistoryCam[];
@@ -106,6 +108,11 @@ function Login({ done }: { done: () => void }) {
 function Dashboard({ site }: { site: Site }) {
   const [stopping, shutdown] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [installed, installedRecording] = useState<boolean>();
+  const devices = (streams: Record<string, string>, ready: boolean) => {
+    showWriters(streams);
+    installedRecording(ready);
+  };
   const [writers, showWriters] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!site.admin) return;
@@ -115,7 +122,7 @@ function Dashboard({ site }: { site: Site }) {
         .then((v) => setUnread(v.count))
         .catch(() => setUnread(0));
       api("plugins")
-        .then((v) => showWriters(v.streams))
+        .then((v) => devices(v.streams, !!v.installed))
         .catch(() => showWriters({}));
     };
     check();
@@ -206,17 +213,43 @@ function Dashboard({ site }: { site: Site }) {
     [notice, notify] = useState(""),
     [light, theme] = useState(localStorage.theme === "light");
   const windows = useWindows(view, setView, focus, setFocus);
-  const [selected, selectCamera] = useState<string>();
+  const nav = useRoutes(
+    site.admin,
+    history.map((c) => c.id),
+  );
+  const { area, page, go, seen } = nav;
+  const settings: Tab[] = site.admin
+    ? [
+        ["cameras", "Cameras"],
+        ["plugins", "Plugins"],
+        ["drivers", "Drivers"],
+        ["users", "Users"],
+        ["api", "Kamiru API"],
+        ["health", "System health"],
+        ["account", "My account"],
+      ]
+    : [["account", "My account"]];
+  const toLive = () => go("live");
+  useEffect(() => {
+    open("");
+    document.title =
+      {
+        live: "Live",
+        recordings: "Recordings",
+        intelligence: "Intelligence",
+        settings: "Settings",
+      }[area] + " · KamiruCho";
+  }, [area]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && area === "live") {
         if (dialog) open("");
         else setFocus(-1);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [dialog]);
+  }, [dialog, area]);
   useEffect(() => {
     const t = setTimeout(() => notify(""), 2500);
     return () => clearTimeout(t);
@@ -263,326 +296,370 @@ function Dashboard({ site }: { site: Site }) {
       </main>
     );
   return (
-    <main className={light ? "app light" : "app"}>
-      <header>
-        <Logo />
-        <div className="row">
-          {!site.admin && history?.length > 0 && (
-            <button title="Recordings" onClick={() => open("library")}>
-              <Library />
-              <span>Recordings</span>
+    <Routes.Provider value={nav}>
+      <main className={light ? "app light" : "app"}>
+        <header className="shell">
+          <Logo />
+          <nav aria-label="Main">
+            <button
+              title="Live"
+              aria-current={area === "live" ? "page" : undefined}
+              onClick={toLive}
+            >
+              <Radio />
+              <span>Live</span>
             </button>
-          )}
-          {site.admin && (
-            <>
-              <button title="Recordings" onClick={() => open("library")}>
+            {(site.admin || history.length > 0) && (
+              <button
+                title="Recordings"
+                aria-current={area === "recordings" ? "page" : undefined}
+                onClick={() => nav.enter("recordings")}
+              >
                 <Library />
                 <span>Recordings</span>
                 {recording > 0 && (
-                  <b className="recordcount">
+                  <b
+                    className="recordcount"
+                    aria-label={recording + " recording"}
+                  >
                     <i />
                     {recording}
                   </b>
                 )}
               </button>
-              {unread > 0 && (
-                <button
-                  title="Notifications"
-                  aria-label={unread + " unread notifications"}
-                  onClick={() => open("alerts")}
-                >
-                  <Bell />
-                  <b className="notification-count">{unread}</b>
-                </button>
-              )}
-              <button title="Plugins" onClick={() => open("plugins")}>
-                <Puzzle />
-                <span>Plugins</span>
-              </button>
-              <button title="System health" onClick={() => open("health")}>
-                <Activity />
-                <span>Health</span>
-              </button>
-              <button title="Users" onClick={() => open("users")}>
-                <UsersRound />
-                <span>Users</span>
-              </button>
+            )}
+            {site.admin && (
               <button
-                title="Manage Kamirus"
-                onClick={() => {
-                  selectCamera(undefined);
-                  open("manage");
-                }}
+                title="Intelligence"
+                aria-current={area === "intelligence" ? "page" : undefined}
+                onClick={() => nav.enter("intelligence")}
               >
-                <Settings2 />
-                <span>Kamirus</span>
+                <ScanSearch />
+                <span>Intelligence</span>
               </button>
-            </>
-          )}
-          <button
-            title="Theme"
-            onClick={() => {
-              localStorage.theme = light ? "dark" : "light";
-              theme(!light);
-            }}
-          >
-            {light ? <Moon /> : <Sun />}
-          </button>
-          <button
-            title="Sign out"
-            onClick={async () => {
-              await api("logout", {});
-              location.reload();
-            }}
-          >
-            <LogOut />
-          </button>
-        </div>
-      </header>
-      <div className="toolbar spread">
-        <div className="row">
-          <h1>Live view</h1>
-          <small>
-            {cams.length} {cams.length === 1 ? "camera" : "cameras"}
-          </small>
-        </div>
-        <div className="row">
-          <div className="group">
-            {[Square, Columns2, LayoutGrid].map((Icon, i) => (
+            )}
+          </nav>
+          <div className="row">
+            {site.admin && (
               <button
-                key={i}
-                title={[1, 2, 4][i] + " tiles"}
-                className={
-                  !view.floating && view.count === [1, 2, 4][i] && focus < 0
-                    ? "active"
-                    : ""
-                }
-                onClick={() => {
-                  setFocus(-1);
-                  setView(resize(view, [1, 2, 4][i]));
-                }}
+                title="Notifications"
+                aria-label={"Alerts, " + unread + " unread"}
+                aria-pressed={page === "alerts"}
+                onClick={() => go("alerts")}
               >
-                <Icon />
+                <Bell />
+                {unread > 0 && <b className="notification-count">{unread}</b>}
               </button>
-            ))}
+            )}
             <button
-              title="Layouts and saved views"
-              aria-pressed={!view.floating && view.count > 4}
-              className={!view.floating && view.count > 4 ? "active" : ""}
-              onClick={() => open("views")}
+              title="Settings"
+              aria-current={area === "settings" ? "page" : undefined}
+              onClick={() => nav.enter("settings")}
             >
-              <Grid3x3 />
+              <Settings2 />
+              <span>{site.admin ? "Settings" : "My account"}</span>
             </button>
             <button
-              title="Window layout"
-              aria-pressed={!!view.floating}
-              className={view.floating ? "active" : ""}
-              onClick={windows.open}
+              title="Theme"
+              onClick={() => {
+                localStorage.theme = light ? "dark" : "light";
+                theme(!light);
+              }}
             >
-              <PanelsTopLeft />
-              <span>Windows</span>
+              {light ? <Moon /> : <Sun />}
+            </button>
+            <button
+              title="Sign out"
+              onClick={async () => {
+                await api("logout", {});
+                window.history.replaceState(null, "", "#/live");
+                location.reload();
+              }}
+            >
+              <LogOut />
             </button>
           </div>
-          <button
-            title="Save view"
-            onClick={async () => {
-              try {
-                await api("layout", view);
-                notify("View saved");
-              } catch {
-                notify("Could not save view");
-              }
-            }}
-          >
-            <PanelTop />
-            <span>Save view</span>
-          </button>
-          {cams.filter((c) => c.ptz && !c.presetOnly).length > 1 && (
-            <button title="Group movement" onClick={() => open("movement")}>
-              <Move />
-            </button>
-          )}
-          <button
-            title="Fullscreen"
-            onClick={() =>
-              document.fullscreenElement
-                ? document.exitFullscreen()
-                : document.documentElement.requestFullscreen()
+        </header>
+        <Preserve mode={page === "live" ? "visible" : "hidden"}>
+          <div className="toolbar spread">
+            <div className="row">
+              <h1>Live view</h1>
+              <small>
+                {cams.length} {cams.length === 1 ? "camera" : "cameras"}
+              </small>
+            </div>
+            <div className="row">
+              <div className="group">
+                {[Square, Columns2, LayoutGrid].map((Icon, i) => (
+                  <button
+                    key={i}
+                    title={[1, 2, 4][i] + " tiles"}
+                    className={
+                      !view.floating && view.count === [1, 2, 4][i] && focus < 0
+                        ? "active"
+                        : ""
+                    }
+                    onClick={() => {
+                      setFocus(-1);
+                      setView(resize(view, [1, 2, 4][i]));
+                    }}
+                  >
+                    <Icon />
+                  </button>
+                ))}
+                <button
+                  title="Layouts and saved views"
+                  aria-pressed={!view.floating && view.count > 4}
+                  className={!view.floating && view.count > 4 ? "active" : ""}
+                  onClick={() => open("views")}
+                >
+                  <Grid3x3 />
+                </button>
+                <button
+                  title="Window layout"
+                  aria-pressed={!!view.floating}
+                  className={view.floating ? "active" : ""}
+                  onClick={windows.open}
+                >
+                  <PanelsTopLeft />
+                  <span>Windows</span>
+                </button>
+              </div>
+              <button
+                title="Save view"
+                onClick={async () => {
+                  try {
+                    await api("layout", view);
+                    notify("View saved");
+                  } catch {
+                    notify("Could not save view");
+                  }
+                }}
+              >
+                <PanelTop />
+                <span>Save view</span>
+              </button>
+              {cams.filter((c) => c.ptz && !c.presetOnly).length > 1 && (
+                <button title="Group movement" onClick={() => open("movement")}>
+                  <Move />
+                </button>
+              )}
+              <button
+                title="Fullscreen"
+                onClick={() =>
+                  document.fullscreenElement
+                    ? document.exitFullscreen()
+                    : document.documentElement.requestFullscreen()
+                }
+              >
+                <Expand />
+              </button>
+              {site.admin && (
+                <button
+                  title="Add Kamiru"
+                  className="primary"
+                  onClick={() => go("add")}
+                >
+                  <Plus />
+                  <span>Add Kamiru</span>
+                </button>
+              )}
+            </div>
+          </div>
+          <div
+            ref={windows.area}
+            className={
+              view.floating
+                ? "desktop"
+                : "grid g" +
+                  (focus >= 0 ? 1 : view.count) +
+                  (focus < 0 && view.featured ? " featured" : "")
             }
           >
-            <Expand />
-          </button>
-          {site.admin && (
+            {view.slots
+              .slice(0, view.floating ? view.slots.length : view.count)
+              .map((id, i) =>
+                view.floating && !windows.visible(i) ? null : (
+                  <div
+                    className={focus >= 0 && focus !== i ? "hidden" : "slot"}
+                    {...windows.props(i)}
+                    key={i}
+                  >
+                    <Tile
+                      key={id}
+                      owner={owners[id]}
+                      writer={writers[id]}
+                      admin={site.admin}
+                      manage={
+                        site.admin
+                          ? () => {
+                              go("cameras", { camera: id });
+                            }
+                          : undefined
+                      }
+                      cam={cams.find((c) => c.id === id)}
+                      floating={view.floating}
+                      large={
+                        focus === i || (!view.floating && view.count === 1)
+                      }
+                      expand={
+                        !view.floating && view.count === 1
+                          ? undefined
+                          : () => setFocus(focus === i ? -1 : i)
+                      }
+                      index={i}
+                      options={cams}
+                      assign={(id) => assign(i, id)}
+                      drop={(from) => swap(from, i)}
+                    />
+                    {windows.handles(i)}
+                  </div>
+                ),
+              )}
+            {view.floating && windows.overlay}
+          </div>
+          {view.floating && windows.dock(cams)}
+          <footer>
             <button
-              title="Add Kamiru"
-              className="primary"
-              onClick={() => open("add")}
+              className="account-link"
+              title="My account"
+              onClick={() => go("account")}
             >
-              <Plus />
-              <span>Add Kamiru</span>
+              <i />
+              {site.username} · My account
             </button>
+            <span>KamiruCho {site.version}</span>
+          </footer>
+          {dialog === "movement" && (
+            <GroupMoves cams={cams} close={() => open("")} />
           )}
-        </div>
-      </div>
-      <div
-        ref={windows.area}
-        className={
-          view.floating
-            ? "desktop"
-            : "grid g" +
-              (focus >= 0 ? 1 : view.count) +
-              (focus < 0 && view.featured ? " featured" : "")
-        }
-      >
-        {view.slots
-          .slice(0, view.floating ? view.slots.length : view.count)
-          .map((id, i) =>
-            view.floating && !windows.visible(i) ? null : (
-              <div
-                className={focus >= 0 && focus !== i ? "hidden" : "slot"}
-                {...windows.props(i)}
-                key={i}
-              >
-                <Tile
-                  key={id}
-                  owner={owners[id]}
-                  writer={writers[id]}
-                  admin={site.admin}
-                  manage={
-                    site.admin
-                      ? () => {
-                          selectCamera(id);
-                          open("manage");
-                        }
-                      : undefined
-                  }
-                  cam={cams.find((c) => c.id === id)}
-                  floating={view.floating}
-                  large={focus === i || (!view.floating && view.count === 1)}
-                  expand={
-                    !view.floating && view.count === 1
-                      ? undefined
-                      : () => setFocus(focus === i ? -1 : i)
-                  }
-                  index={i}
-                  options={cams}
-                  assign={(id) => assign(i, id)}
-                  drop={(from) => swap(from, i)}
-                />
-                {windows.handles(i)}
-              </div>
-            ),
+          {dialog === "views" && (
+            <Views
+              view={view}
+              use={(v) => {
+                setView(v);
+                setFocus(-1);
+              }}
+              notify={notify}
+              close={() => open("")}
+            />
           )}
-        {view.floating && windows.overlay}
-      </div>
-      {view.floating && windows.dock(cams)}
-      <footer>
-        <button
-          className="account-link"
-          title="My account"
-          onClick={() => open("account")}
-        >
-          <i />
-          {site.username} · My account
-        </button>
-        <span>KamiruCho {site.version}</span>
-      </footer>
-      {notice && (
-        <div className="toast" role="status">
-          <Check />
-          {notice}
-        </div>
-      )}
-      {!site.admin && dialog === "library" && (
-        <History
-          cams={history.map((h) =>
-            h.removed ? { ...h, name: h.name + " · removed" } : h,
+        </Preserve>
+        {(site.admin || history.length > 0) &&
+          (seen.has("clips") ||
+            seen.has("timeline") ||
+            seen.has("incidents") ||
+            seen.has("recording")) && (
+            <Preserve mode={area === "recordings" ? "visible" : "hidden"}>
+              <LibraryView
+                installed={site.admin ? installed : true}
+                admin={site.admin}
+                cams={
+                  site.admin
+                    ? [...cams, ...former]
+                    : history.map((h) =>
+                        h.removed ? { ...h, name: h.name + " · removed" } : h,
+                      )
+                }
+                settings={
+                  site.admin ? (
+                    <Plugins mode="recording" cams={cams} onChange={devices} />
+                  ) : null
+                }
+              />
+            </Preserve>
           )}
-          close={() => open("")}
-        />
-      )}
-      {site.admin &&
-        (dialog === "plugins" ||
-          dialog === "library" ||
-          dialog === "alerts") && (
-          <Plugins
-            former={former}
-            cams={cams}
-            close={() => open("")}
-            library={dialog === "library"}
-            alerts={dialog === "alerts"}
-            onUnread={setUnread}
-            onChange={showWriters}
-          />
+        {site.admin &&
+          (seen.has("search") ||
+            seen.has("visual") ||
+            seen.has("rules") ||
+            seen.has("alerts") ||
+            seen.has("coverage")) && (
+            <Preserve mode={area === "intelligence" ? "visible" : "hidden"}>
+              <Workbench cams={cams} onUnread={setUnread} unread={unread} />
+            </Preserve>
+          )}
+        {area === "settings" && (
+          <Workspace title="Settings" tabs={settings}>
+            {page === "account" && (
+              <Account close={toLive} name={site.username} />
+            )}
+            {site.admin && (page === "plugins" || page === "drivers") && (
+              <Plugins
+                key={page}
+                mode={page === "drivers" ? "driver" : "plugin"}
+                cams={cams}
+                onChange={devices}
+              />
+            )}
+            {site.admin && page === "health" && (
+              <Health cams={cams} close={toLive} />
+            )}
+            {site.admin && page === "api" && (
+              <KamiruApi cams={cams} close={toLive} />
+            )}
+            {site.admin && page === "users" && (
+              <Users cams={[...cams, ...former]} close={toLive} />
+            )}
+            {site.admin && (page === "add" || page === "cameras") && (
+              <Setup
+                key={page + nav.targets.cameras?.token}
+                cams={cams}
+                manage={page === "cameras"}
+                initial={
+                  page === "cameras"
+                    ? cams.find((c) => c.id === nav.targets.cameras?.camera)
+                    : undefined
+                }
+                close={toLive}
+                drivers={() => go("drivers")}
+                removed={(c) => {
+                  setCams(cams.filter((cam) => cam.id !== c.id));
+                  setHistory([
+                    ...history.filter((h) => h.id !== c.id),
+                    { id: c.id, name: c.name, removed: true },
+                  ]);
+                  if (focus >= 0 && view.slots[focus] === c.id) setFocus(-1);
+                  setView({
+                    ...view,
+                    slots: view.slots.map((id) => (id === c.id ? "" : id)),
+                  });
+                  toLive();
+                  notify("Camera removed. History retained.");
+                }}
+                saved={(c) => {
+                  const found = cams.some((x) => x.id === c.id);
+                  setCams(
+                    found
+                      ? cams.map((x) => (x.id === c.id ? c : x))
+                      : [...cams, c],
+                  );
+                  const i = view.slots.findIndex(
+                    (id, j) => !id && !view.windows?.[j].minimised,
+                  );
+                  if (i >= 0 && !found) assign(i, c.id);
+                  notify(
+                    c.managed
+                      ? "Camera recognised. Checking " +
+                          c.managed +
+                          " saved device settings."
+                      : c.recognized
+                        ? "Camera recognised. Preferences restored."
+                        : "Kamiru saved",
+                  );
+                }}
+              />
+            )}
+          </Workspace>
         )}
-      {site.admin && dialog === "health" && (
-        <Health cams={cams} close={() => open("")} />
-      )}
-      {dialog === "movement" && (
-        <GroupMoves cams={cams} close={() => open("")} />
-      )}
-      {dialog === "views" && (
-        <Views
-          view={view}
-          use={(v) => {
-            setView(v);
-            setFocus(-1);
-          }}
-          notify={notify}
-          close={() => open("")}
-        />
-      )}
-      {dialog === "account" && (
-        <Account close={() => open("")} name={site.username} />
-      )}
-      {site.admin && dialog === "api" && (
-        <KamiruApi cams={cams} close={() => open("")} />
-      )}
-      {site.admin && dialog === "users" && (
-        <Users
-          cams={[...cams, ...former]}
-          close={() => open("")}
-          openApi={() => open("api")}
-        />
-      )}
-      {site.admin && (dialog === "add" || dialog === "manage") && (
-        <Setup
-          cams={cams}
-          manage={dialog === "manage"}
-          initial={
-            dialog === "manage"
-              ? cams.find((c) => c.id === selected)
-              : undefined
-          }
-          close={() => open("")}
-          removed={(c) => {
-            setCams(cams.filter((cam) => cam.id !== c.id));
-            setHistory([
-              ...history.filter((h) => h.id !== c.id),
-              { id: c.id, name: c.name, removed: true },
-            ]);
-            if (focus >= 0 && view.slots[focus] === c.id) setFocus(-1);
-            setView({
-              ...view,
-              slots: view.slots.map((id) => (id === c.id ? "" : id)),
-            });
-            open("");
-            notify("Camera removed. History retained.");
-          }}
-          saved={(c) => {
-            const found = cams.some((x) => x.id === c.id);
-            setCams(
-              found ? cams.map((x) => (x.id === c.id ? c : x)) : [...cams, c],
-            );
-            const i = view.slots.findIndex(
-              (id, j) => !id && !view.windows?.[j].minimised,
-            );
-            if (i >= 0 && !found) assign(i, c.id);
-            notify("Kamiru saved");
-          }}
-        />
-      )}
-    </main>
+        {notice && (
+          <div className="toast" role="status">
+            <Check />
+            {notice}
+          </div>
+        )}
+      </main>
+    </Routes.Provider>
   );
 }
 function App() {

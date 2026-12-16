@@ -292,12 +292,7 @@ pub(super) async fn ask(a: &App, user: &Session, g: &Grant, req: Request) -> Htt
         "intelligence.model_request",
         if probe { "probe" } else { "admin" },
     );
-    let valid = || {
-        g.valid(a)
-            && user.alive.load(Ordering::Acquire)
-            && user.until > Instant::now()
-            && epoch == engine.epoch.load(Ordering::Acquire)
-    };
+    let valid = || g.valid(a) && user.valid() && epoch == engine.epoch.load(Ordering::Acquire);
     if !valid() {
         return Err(CONFLICT);
     }

@@ -133,37 +133,7 @@ function Compatibility({
   );
 }
 
-export function Tapo({ cams }: { cams: Cam[] }) {
-  const [selected, choose] = useState(cams[0]?.id);
-  const cam = cams.find((c) => c.id === selected) || cams[0];
-  if (!cam)
-    return (
-      <p>
-        Assign a Tapo camera to view its profiles and check local device
-        settings.
-      </p>
-    );
-  return (
-    <section className="tapo">
-      <label>
-        Camera
-        <select
-          aria-label="Camera"
-          value={cam.id}
-          onChange={(e) => choose(e.target.value)}
-        >
-          {cams.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <Device key={cam.id} cam={cam} />
-    </section>
-  );
-}
-function Device({ cam }: { cam: Cam }) {
+export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
   const [profile, update] = useState<Profile>();
   const [cert, show] = useState<{ fingerprint: string; protocol: string }>();
   const [reading, display] = useState<Reading>();
@@ -200,7 +170,7 @@ function Device({ cam }: { cam: Cam }) {
       } else if (action === "trust" && cert) {
         await request("trust", { fingerprint: cert.fingerprint });
         show(undefined);
-        say("Camera certificate saved.");
+        say("Camera certificate saved in KamiruCho.");
       } else if (action === "forget") {
         await request("forget", { fingerprint: profile?.fingerprint });
         display(undefined);
@@ -237,6 +207,7 @@ function Device({ cam }: { cam: Cam }) {
         }
       }
     } finally {
+      if (action === "read" || action === "write") changed?.();
       work("");
     }
   }
@@ -329,12 +300,18 @@ function Device({ cam }: { cam: Cam }) {
       )}
       {profile?.supported && (
         <fieldset disabled={!!busy}>
-          <legend>Local device settings</legend>
+          <legend>Tapo device controls</legend>
+          <p>
+            KamiruCho saves each confirmed choice and checks the camera’s
+            response. Read-only values such as privacy mode come from the
+            camera.
+          </p>
           {!profile.fingerprint ? (
             <>
               <p>
-                Check the camera certificate before using its saved Camera
-                Account. No TP-Link cloud sign-in is used.
+                Check the certificate before using the local Camera Account.
+                KamiruCho stores your certificate approval here. No TP-Link
+                cloud sign-in is used.
               </p>
               {!cert ? (
                 <button onClick={() => run("inspect")}>
@@ -380,8 +357,8 @@ function Device({ cam }: { cam: Cam }) {
               )}
               {!profile.writable && (
                 <p>
-                  Read only. To allow edits, enable confirmed changes under
-                  Settings and save.
+                  Read only. To allow edits, open Settings → Drivers, enable
+                  confirmed changes and save.
                 </p>
               )}
               {profile.automatic && (
@@ -435,6 +412,10 @@ function Device({ cam }: { cam: Cam }) {
                 })}
               {proposal && (
                 <div className="tapo-confirm">
+                  <p>
+                    KamiruCho will save this value and reapply it on this camera
+                    after verified reconnection.
+                  </p>
                   <p>
                     Change {labels[proposal.field].toLowerCase()} on{" "}
                     <strong>{cam.name}</strong> from{" "}

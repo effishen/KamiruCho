@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-dev.22 · Development preview
+
+- Open Live, Recordings and Intelligence as full pages. Jump from a camera to its recordings, investigate a clip and return at the selected time. Manage plugins and hardware drivers separately under Settings.
+- Use one signed Intelligence 0.1.0-dev.2 package for search, visual analysis, rules and alerts. Remove 0.1.0-dev.1 in the old interface before upgrading Core. New and existing cameras are included by default. Exclude individual cameras in Coverage.
+- Index local recordings with Recording 0.1.0-dev.8. Ask separately for archive access. Track completed clips, pause a queue, resume and retry failures. Keep historical analysis separate from active rules.
+- Choose 1, 3, 7 or 14 days for recording retention, live history, search and rule tests. New installations default to 7 days with recording off. Updating an active recorder briefly restarts capture.
+- Keep Kamiru API app permissions through restarts. Choose Until revoked by default or grant 30 minutes, 1 hour, 24 hours, 7 days or 14 days. Codes work once within five minutes. The Python client supports reconnecting with a securely stored token.
+- Store desired camera settings locally and compare with the last confirmed values. Restore supported choices after verified re-registration, keeping login, certificate and camera permissions separate.
+
 ## 0.1.0-dev.21 · Development preview
 
 - Open **Users → Kamiru API** to pair external apps directly with Core. Limit each app by camera, crop, frame rate, duration and optional permissions. Revoke a single camera or an entire app.

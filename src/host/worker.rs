@@ -61,7 +61,7 @@ impl Process {
             "1",
         ]);
         if pkg.official
-            && m.id == super::vision::ID
+            && m.id == super::intelligence::ID
             && m.capabilities.iter().any(|v| v == "models.local")
         {
             let triplet = format!("{}-linux-gnu", std::env::consts::ARCH);
@@ -150,18 +150,18 @@ struct Report {
     start: Option<Instant>,
 }
 
-pub struct Worker {
+struct Instance {
     tx: mpsc::Sender<Job>,
     stats: Arc<Mutex<Report>>,
     task: JoinHandle<()>,
 }
-impl Drop for Worker {
+impl Drop for Instance {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
-impl Worker {
+impl Instance {
     pub async fn start(pkg: Arc<Bundle>, sel: Selection, probe: bool) -> Result<Self> {
         let process = if probe {
             Some(timeout(DEADLINE, Process::open(&pkg, &sel)).await??)
@@ -260,5 +260,170 @@ async fn supervise(
         loop {
             tokio::select! {_= &mut delay=>break,job=rx.recv()=>if job.is_none(){return}}
         }
+    }
+}
+
+// One signed Intelligence installation controls independent sandboxes. The
+// visual runtimes do not share a queue, so a backlog cannot block live frames.
+struct Role {
+    name: &'static str,
+    modules: &'static [&'static str],
+    caps: &'static [&'static str],
+    fields: &'static [&'static str],
+    memory: u32,
+    cpu: u32,
+}
+const VISUAL: &[&str] = &["visual.py", "detector.py", "features.py"];
+const FEATURES: &[&str] = &[
+    "confidence",
+    "detector",
+    "sensitivity",
+    "interval",
+    "sampling",
+    "days",
+];
+const ROLES: [Role; 4] = [
+    Role {
+        name: "search",
+        modules: &["conversation.py", "language.py"],
+        caps: &[
+            "observations.read",
+            "rules.propose",
+            "model.prompt",
+            "frames.still",
+        ],
+        fields: &["hours", "similarity", "results"],
+        memory: 96,
+        cpu: 10,
+    },
+    Role {
+        name: "live",
+        modules: VISUAL,
+        caps: &["frames.sample", "observations.write", "models.local"],
+        fields: FEATURES,
+        memory: 656,
+        cpu: 48,
+    },
+    Role {
+        name: "rules",
+        modules: &["rules.py", "conditions.py"],
+        caps: &[
+            "camera.status",
+            "rules.run",
+            "recordings.trigger",
+            "events.notify",
+            "observations.read",
+        ],
+        fields: &["history", "grace"],
+        memory: 128,
+        cpu: 12,
+    },
+    Role {
+        name: "index",
+        modules: VISUAL,
+        caps: &["recordings.analyze", "models.local", "observations.write"],
+        fields: FEATURES,
+        memory: 656,
+        cpu: 30,
+    },
+];
+
+pub(super) fn validate_roles(
+    m: &extensions::Manifest,
+    files: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    if ROLES.iter().any(|r| {
+        r.modules.iter().any(|key| !files.contains_key(*key))
+            || r.caps
+                .iter()
+                .any(|key| !m.capabilities.iter().any(|item| item == key))
+            || r.fields
+                .iter()
+                .any(|key| m.configuration.get(*key).is_none())
+    }) || m.resources.memory_mib < ROLES.iter().map(|r| r.memory).sum::<u32>()
+        || m.resources.cpu_percent < ROLES.iter().map(|r| r.cpu).sum::<u32>()
+    {
+        return err("incomplete Intelligence package");
+    }
+    Ok(())
+}
+
+impl Role {
+    fn project(&self, pkg: &Bundle, selection: &Selection) -> Result<(Arc<Bundle>, Selection)> {
+        let mut m = pkg.manifest.clone();
+        m.resources.memory_mib = self.memory;
+        m.resources.cpu_percent = self.cpu;
+        m.capabilities.retain(|c| self.caps.contains(&c.as_str()));
+        m.configuration
+            .as_object_mut()
+            .ok_or("schema")?
+            .retain(|k, _| self.fields.contains(&k.as_str()));
+        let mut sel = selection.clone();
+        sel.config
+            .as_object_mut()
+            .ok_or("configuration")?
+            .retain(|k, _| self.fields.contains(&k.as_str()));
+        let mut files: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&pkg.sources)?;
+        files.retain(|key, _| key == "worker.py" || self.modules.contains(&key.as_str()));
+        files.insert("kamirucho.json".into(), serde_json::to_string(&m)?);
+        let mut sources = serde_json::to_vec(&files)?;
+        sources.push(b'\n');
+        let group = Bundle {
+            manifest: m,
+            digest: pkg.digest.clone(),
+            official: pkg.official,
+            fingerprint: pkg.fingerprint.clone(),
+            sources,
+            raw: String::new(),
+        };
+        Ok((Arc::new(group), sel))
+    }
+}
+
+pub struct Worker(Vec<Instance>);
+impl Worker {
+    pub async fn start(pkg: Arc<Bundle>, sel: Selection, probe: bool) -> Result<Self> {
+        if pkg.manifest.id != super::intelligence::ID {
+            return Ok(Self(vec![Instance::start(pkg, sel, probe).await?]));
+        }
+        let mut jobs = Vec::with_capacity(ROLES.len());
+        for role in &ROLES {
+            let (package, selection) = role.project(&pkg, &sel)?;
+            jobs.push(Instance::start(package, selection, probe).await?);
+        }
+        Ok(Self(jobs))
+    }
+    pub fn info(&self) -> Value {
+        let mut info = self.0[0].info();
+        if self.0.len() > 1 {
+            let mut roles = json!({});
+            let mut online = true;
+            let mut calls = 0;
+            let mut failures = 0;
+            for (role, worker) in ROLES.iter().zip(&self.0) {
+                let state = worker.info();
+                online &= state["online"] == true;
+                calls += state["calls"].as_u64().unwrap_or(0);
+                failures += state["failures"].as_u64().unwrap_or(0);
+                roles[role.name] = state;
+            }
+            info["roles"] = roles;
+            info["online"] = json!(online);
+            info["calls"] = json!(calls);
+            info["failures"] = json!(failures);
+        }
+        info
+    }
+    pub fn client(&self, cap: Option<&str>) -> Option<Client> {
+        let position = if self.0.len() == 1 || cap.is_none() {
+            0
+        } else {
+            ROLES
+                .iter()
+                .position(|r| r.caps.contains(&cap.unwrap_or_default()))?
+        };
+        let worker = self.0.get(position)?;
+        (worker.info()["online"] == true).then(|| worker.client())
     }
 }

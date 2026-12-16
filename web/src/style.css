@@ -175,7 +175,7 @@ header {
 }
 article,
 .picture,
-.notice,
+.feed-notice,
 video {
   height: 100%;
   width: 100%;
@@ -195,7 +195,7 @@ article:focus-within {
   outline-offset: 1px;
 }
 .empty,
-.notice,
+.feed-notice,
 .signin,
 .shade {
   display: flex;
@@ -227,7 +227,7 @@ article:focus-within {
   position: relative;
   touch-action: none;
 }
-.notice {
+.feed-notice {
   position: absolute;
   inset: 0;
   color: #b4c0ce;
@@ -1070,7 +1070,7 @@ input {
   .grid .bottom,
   .grid .controller,
   .grid .state,
-  .grid .notice svg {
+  .grid .feed-notice svg {
     display: none;
   }
   .grid .empty select {
@@ -1093,7 +1093,7 @@ input {
     width: 25px;
     height: 25px;
   }
-  .grid article[data-state]:not([data-state="Live"]) .notice {
+  .grid article[data-state]:not([data-state="Live"]) .feed-notice {
     background: var(--base);
     font-size: 11px;
     display: flex;
@@ -1601,4 +1601,58 @@ footer .account-link {
 }
 .camera-menu .trailing {
   margin-left: auto;
+}
+
+.settings-origin,
+.device-prefs {
+  border-top: 1px solid #ffffff1c;
+  margin-top: 16px;
+  padding-top: 16px;
+}
+.settings-origin h3,
+.device-prefs h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+.mirror {
+  border: 1px solid #ffffff20;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin: 14px 0;
+}
+.mirror-head,
+.mirror-field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 7px 0;
+}
+.mirror-field {
+  border-top: 1px solid #ffffff16;
+  font-size: 0.9rem;
+}
+.mirror-field small {
+  display: block;
+  line-height: 1.6;
+}
+.mirror-field .verified {
+  color: #6ce1c4;
+}
+.mirror-field .awaiting {
+  color: #f9ca89;
+}
+.mirror-field button {
+  font-size: 0.84rem;
+}
+.settings-origin p,
+.device-prefs p {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+@media (max-width: 580px) {
+  .mirror-field > div:first-child {
+    flex-basis: 100%;
+  }
 }

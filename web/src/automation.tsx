@@ -14,6 +14,8 @@ import {
 import { api, type Cam } from "./live";
 import { RuleEditor, type RulePlan, type Area } from "./rule";
 import { when, Scene, thumbnail, type Playback } from "./scene";
+import { useNav, type Target } from "./navigation";
+import { Period, defaultDays } from "./period";
 import { inputDate, footage } from "./vision";
 import "./automation.css";
 
@@ -61,7 +63,6 @@ type Test = {
   report: Metrics & { times: number[] };
   since: number;
   until: number;
-  partial: boolean;
   receipt: string;
 };
 type Edit = { title: string; plan: RulePlan; id?: string; revision: string };
@@ -110,7 +111,7 @@ function explanation(r: RulePlan) {
 }
 function validate(p: RulePlan, cams: Cam[]) {
   if (!cams.some((c) => c.id === p.camera))
-    return "Choose a camera assigned to Automation.";
+    return "Choose a camera included in Intelligence.";
   if (!p.days) return "Choose at least one day.";
   if (!Number.isInteger(p.minimum) || p.minimum < 1 || p.minimum > 32)
     return "Choose a count from 1 to 32.";
@@ -158,13 +159,15 @@ function Counters({ value: v }: { value: Metrics }) {
 }
 export function Automation({
   cams,
-  proposal,
-  onConsume,
+  target,
+  archive,
+  alerts,
   onUnread,
 }: {
   cams: Cam[];
-  proposal?: RulePlan;
-  onConsume: () => void;
+  target?: Target;
+  archive: boolean;
+  alerts: boolean;
   onUnread: (n: number) => void;
 }) {
   const [info, show] = useState<Status>();
@@ -176,7 +179,10 @@ export function Automation({
   const [playback, play] = useState<Playback>();
   const media = useRef<HTMLImageElement | HTMLVideoElement>(null);
   const [busy, working] = useState("");
-  const [from, start] = useState(inputDate(Date.now() - 86400000));
+  const nav = useNav();
+  const consumed = useRef<number>(0);
+  const [period, setPeriod] = useState(defaultDays);
+  const [from, start] = useState("");
   const [to, end] = useState("");
   const [more, limit] = useState(12);
   const [remove, confirm] = useState("");
@@ -209,14 +215,30 @@ export function Automation({
     };
   }, [busy]);
   useEffect(() => {
-    if (info && proposal) {
-      setEdit({ title: "", plan: proposal, revision: info.revision });
-      tell(
-        "Draft from Intelligence. Review the conditions and test before enabling.",
-      );
-      onConsume();
-    }
-  }, [info, proposal]);
+    if (!info || !target || consumed.current === target.token || alerts) return;
+    consumed.current = target.token;
+    const plan =
+      target.plan ||
+      (target.camera && cams.some((c) => c.id === target.camera)
+        ? blank(target.camera)
+        : undefined);
+    if (!plan) return;
+    if (edit && !window.confirm("Replace the unsaved rule draft?")) return;
+    setEdit({ title: "", plan, revision: info.revision });
+    report(undefined);
+    confirm("");
+    warn("");
+    tell(
+      target.plan
+        ? "Draft from Search. Test the conditions before enabling."
+        : "",
+    );
+  }, [info, target, alerts]);
+  useEffect(() => {
+    play(undefined);
+    warn("");
+    if (alerts) tell("");
+  }, [alerts]);
   const name = (id: string) =>
     cams.find((c) => c.id === id)?.name || "Choose a camera";
   const begin = (rule?: Saved) => {
@@ -274,15 +296,20 @@ export function Automation({
       "Testing history",
       async () => {
         report(undefined);
+        const end = Date.now();
         const data = await request("test", {
           plan: edit?.plan,
-          since: from ? Date.parse(from) : undefined,
-          until: to ? Date.parse(to) : undefined,
+          since: period
+            ? end - period * 86400000
+            : from
+              ? Date.parse(from)
+              : undefined,
+          until: period ? end : to ? Date.parse(to) : undefined,
         });
         report(data);
         expire(Date.now() + 900000);
       },
-      "Could not test history. Check camera access, time range, and required plugins.",
+      "Could not test history. Check camera access and the selected time range.",
     );
   const reference = (file?: File) =>
     run(
@@ -318,7 +345,7 @@ export function Automation({
           "Reference ready. Only the appearance descriptor is used in the rule.",
         );
       },
-      "Use a JPEG, PNG or WebP up to 10 MB or wait for a fresh frame in Vision.",
+      "Use a JPEG, PNG or WebP up to 10 MB or wait for a fresh camera frame.",
     );
   const review = (camera: string, stamp: number, recorded = false) =>
     run(
@@ -329,6 +356,7 @@ export function Automation({
           camera,
           stamp - 1000,
           stamp + (recorded ? 15000 : 1000),
+          archive,
           32,
         );
         const clip =
@@ -347,7 +375,9 @@ export function Automation({
               " seconds after this alert.",
           );
       },
-      "No accessible video at this time. If a clip is still recording, try again after it closes.",
+      archive
+        ? "No accessible video at this time. If a clip is still recording, try again after it closes."
+        : "No available local recording at this time. Check Recordings for archived footage.",
     );
   const p = edit?.plan;
   const visual = p?.trigger === "change" || p?.trigger === "object";
@@ -357,10 +387,10 @@ export function Automation({
   const conflict = edit && edit.revision !== info?.revision;
   const condition = p ? validate(p, cams) : "";
   const range = !!(
+    !period &&
     from &&
-    to &&
-    (Date.parse(from) >= Date.parse(to) ||
-      Date.parse(to) - Date.parse(from) > 604800000)
+    (Date.parse(from) >= (to ? Date.parse(to) : now) ||
+      (to ? Date.parse(to) : now) - Date.parse(from) > 14 * 86400000)
   );
   const testable =
     !condition && !busy && !range && !conflict && !offline && (!visual || see);
@@ -381,26 +411,31 @@ export function Automation({
       enabled ? "Rule enabled." : "Saved as a paused rule.",
     );
   return (
-    <section aria-label="Automation rules" className="vision-panel automation">
-      <div className="vision-head">
-        <h3>
-          <CalendarClock /> Rules
-        </h3>
-        <small>
-          {info?.rules.filter((r) => r.enabled).length || 0} active ·{" "}
-          {info?.rules.length || 0} saved
-        </small>
-        {!edit && (
-          <button
-            className="primary"
-            disabled={!info || !cams.length || !!busy || offline}
-            onClick={() => begin()}
-          >
-            <Plus />
-            New rule
-          </button>
-        )}
-      </div>
+    <section
+      aria-label={alerts ? "Alert inbox" : "Rules"}
+      className="vision-panel automation"
+    >
+      {!alerts && (
+        <div className="vision-head">
+          <h3>
+            <CalendarClock /> Rules
+          </h3>
+          <small>
+            {info?.rules.filter((r) => r.enabled).length || 0} active ·{" "}
+            {info?.rules.length || 0} saved
+          </small>
+          {!edit && (
+            <button
+              className="primary"
+              disabled={!info || !cams.length || !!busy || offline}
+              onClick={() => begin()}
+            >
+              <Plus />
+              New rule
+            </button>
+          )}
+        </div>
+      )}
       {!cams.length && (
         <p>Assign cameras to create rules and see their notifications.</p>
       )}
@@ -413,318 +448,355 @@ export function Automation({
       )}
       {(message || busy) && <p role="status">{busy ? busy + "…" : message}</p>}
       {fault && <p role="alert">{fault}</p>}
-      {edit && p && info && (
-        <fieldset disabled={!!busy} className="rule-edit">
-          <legend>{edit.id ? "Edit rule" : "New rule"}</legend>
-          <div className="rule-fields">
-            <label>
-              Rule name
-              <input
-                value={edit.title}
-                aria-label="Rule name"
-                placeholder="Name the alert"
-                maxLength={96}
-                onChange={(e) => setEdit({ ...edit, title: e.target.value })}
+      {!alerts && (
+        <>
+          {edit && p && info && (
+            <fieldset disabled={!!busy} className="rule-edit">
+              <legend>{edit.id ? "Edit rule" : "New rule"}</legend>
+              <div className="rule-fields">
+                <label>
+                  Rule name
+                  <input
+                    value={edit.title}
+                    aria-label="Rule name"
+                    placeholder="Name the alert"
+                    maxLength={96}
+                    onChange={(e) =>
+                      setEdit({ ...edit, title: e.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              <RuleEditor
+                value={p}
+                cams={cams}
+                zones={info.zones}
+                onChange={(plan) => {
+                  setEdit({ ...edit, plan });
+                  report(undefined);
+                  tell("");
+                  warn("");
+                }}
               />
-            </label>
-          </div>
-          <RuleEditor
-            value={p}
-            cams={cams}
-            zones={info.zones}
-            onChange={(plan) => {
-              setEdit({ ...edit, plan });
-              report(undefined);
-              tell("");
-              warn("");
-            }}
-          />
-          {visual && (
-            <>
-              {!see && (
-                <p>
-                  Enable Vision and assign the same camera for this condition.
-                </p>
-              )}
-              {p.trigger === "object" && (
+              {visual && (
                 <>
-                  <p>
-                    Use an exact detector label such as person. A saved area
-                    with a reference can match stationary items. Reanalyse older
-                    clips in Vision to add area samples.
-                  </p>
-                  <div className="vision-tools">
-                    {!!p.box && (
-                      <button disabled={!see} onClick={() => reference()}>
-                        <ScanEye />
-                        Use current area
-                      </button>
-                    )}
-                    <label className="reference-file">
-                      Reference image
-                      <input
-                        type="file"
-                        aria-label="Rule reference image"
-                        disabled={!see}
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) reference(file);
-                          e.target.value = "";
-                        }}
-                      />
-                    </label>
-                  </div>
+                  {!see && (
+                    <p>
+                      Include this camera in Intelligence to use this condition.
+                    </p>
+                  )}
+                  {p.trigger === "object" && (
+                    <>
+                      <p>
+                        Use an exact detector label such as person. A saved area
+                        with a reference can match stationary items. Reanalyse
+                        older clips in Visual search to add area samples.
+                      </p>
+                      <div className="vision-tools">
+                        {!!p.box && (
+                          <button disabled={!see} onClick={() => reference()}>
+                            <ScanEye />
+                            Use current area
+                          </button>
+                        )}
+                        <label className="reference-file">
+                          Reference image
+                          <input
+                            type="file"
+                            aria-label="Rule reference image"
+                            disabled={!see}
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) reference(file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </>
+                  )}
+                  {p.box && (
+                    <p>
+                      Coordinates are copied into this rule. Reselect the area
+                      to use later changes.
+                    </p>
+                  )}
                 </>
               )}
-              {p.box && (
+              {p.trigger === "offline" && (
                 <p>
-                  Coordinates are copied into this rule. Reselect the area to
-                  use later changes.
+                  Core monitors incoming video for this camera. A loss must
+                  exceed the grace period before the duration starts. History is
+                  available only during monitoring.
                 </p>
               )}
-            </>
-          )}
-          {p.trigger === "offline" && (
-            <p>
-              Core monitors incoming video for this camera. A loss must exceed
-              the grace period before the duration starts. History is available
-              only during monitoring.
-            </p>
-          )}
-          {p.trigger === "schedule" && (
-            <p>
-              The schedule is evaluated on the server. Equal times mean all day.
-              A continuous selection across days counts as one event.
-            </p>
-          )}
-          {needsEvent && (
-            <p role="alert">
-              Arm this camera in Recording using Event mode before enabling the
-              rule.
-            </p>
-          )}
-          {condition && <p role="alert">{condition}</p>}
-          {conflict && (
-            <p role="alert">
-              The saved rules changed in another session. Close and reopen this
-              editor.
-            </p>
-          )}
-          <div className="rule-preview">
-            <div>
-              <Bell />
-              <b>{edit.title.trim() || "Preview"}</b>
-            </div>
-            <small>
-              {name(p.camera)} · {explanation(p)}
-            </small>
-          </div>
-          <div className="vision-tools">
-            <label>
-              From
-              <input
-                type="datetime-local"
-                value={from}
-                onChange={(e) => {
-                  start(e.target.value);
-                  report(undefined);
-                }}
-              />
-            </label>
-            <label>
-              Until
-              <input
-                type="datetime-local"
-                value={to}
-                onChange={(e) => {
-                  end(e.target.value);
-                  report(undefined);
-                }}
-              />
-            </label>
-            <button className="primary" disabled={!testable} onClick={replay}>
-              Test history
-            </button>
-          </div>
-          <p>
-            Up to seven days in browser time. Leave Until blank for now. Testing
-            runs no actions.
-          </p>
-          {range && (
-            <p role="alert">
-              Choose a range of up to seven days ending after the start.
-            </p>
-          )}
-          {result && (
-            <section className="rule-report" aria-label="Historical test">
-              <b>Historical test</b>
-              <small>
-                {when(result.since)} – {when(result.until)}
-              </small>
-              <Counters value={result.report} />
-              {!result.report.samples ? (
-                <p role="alert">
-                  No matching source samples were available. This test cannot
-                  predict alerts.
-                </p>
-              ) : (
+              {p.trigger === "schedule" && (
                 <p>
-                  First sample {when(result.report.first!)}
-                  {result.report.last &&
-                    " · Last sample " + when(result.report.last)}
-                  . Matches count samples. Missing data breaks continuous time.
+                  The schedule is evaluated on the server. Equal times mean all
+                  day. A continuous selection across days counts as one event.
                 </p>
               )}
-              {result.partial && (
+              {needsEvent && (
                 <p role="alert">
-                  Partial coverage. Only the latest 60,000 records were
-                  evaluated. Try a shorter range.
+                  Arm this camera in Recording using Event mode before enabling
+                  the rule.
                 </p>
               )}
-              {!!result.report.times.length && (
-                <details>
-                  <summary>Alert times · up to 30</summary>
-                  <div className="vision-tools">
-                    {result.report.times.map((t) => (
-                      <button key={t} onClick={() => review(p.camera, t)}>
-                        {when(t)}
-                      </button>
-                    ))}
-                  </div>
-                </details>
-              )}
-              {expired && (
+              {condition && <p role="alert">{condition}</p>}
+              {conflict && (
                 <p role="alert">
-                  Test expired. Test history again to enable this rule.
+                  The saved rules changed in another session. Close and reopen
+                  this editor.
                 </p>
               )}
-            </section>
-          )}
-          <p>
-            {!titled ? "Enter a short rule name to save. " : ""}
-            {!result ? "Test this version to enable it. " : ""}
-            {edit.id && "Saving paused stops the existing rule."}
-          </p>
-          <div className="vision-tools">
-            <button
-              className="primary"
-              disabled={
-                !testable || !result || !!expired || !titled || !!needsEvent
-              }
-              onClick={() => save(true)}
-            >
-              Enable rule
-            </button>
-            <button
-              disabled={!titled || !!condition || !!conflict || offline}
-              onClick={() => save(false)}
-            >
-              Save paused
-            </button>
-            <button
-              onClick={() => {
-                setEdit(undefined);
-                report(undefined);
-                warn("");
-                tell("");
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </fieldset>
-      )}
-      {!edit && !!info?.rules.length && (
-        <div className="rule-list">
-          {info.rules.map((rule) => {
-            const m = rule.progress;
-            return (
-              <article key={rule.id}>
+              <div className="rule-preview">
                 <div>
-                  <b>{rule.title}</b>
-                  <span className={"badge " + (rule.enabled ? "on" : "")}>
-                    {rule.enabled ? m?.state || "Waiting" : "Paused"}
-                  </span>
+                  <Bell />
+                  <b>{edit.title.trim() || "Preview"}</b>
+                </div>
+                <small>
+                  {name(p.camera)} · {explanation(p)}
+                </small>
+              </div>
+              <div className="vision-tools">
+                <label>
+                  Test period
+                  <Period
+                    value={period}
+                    label="Test period"
+                    inherit="Custom range"
+                    change={(v) => {
+                      setPeriod(v);
+                      start(
+                        v ? "" : inputDate(Date.now() - defaultDays * 86400000),
+                      );
+                      end("");
+                      report(undefined);
+                    }}
+                  />
+                </label>
+                <label>
+                  From
+                  <input
+                    type="datetime-local"
+                    value={from}
+                    onChange={(e) => {
+                      setPeriod(0);
+                      start(e.target.value);
+                      report(undefined);
+                    }}
+                  />
+                </label>
+                <label>
+                  Until
+                  <input
+                    type="datetime-local"
+                    value={to}
+                    onChange={(e) => {
+                      setPeriod(0);
+                      end(e.target.value);
+                      report(undefined);
+                    }}
+                  />
+                </label>
+                <button
+                  className="primary"
+                  disabled={!testable}
+                  onClick={replay}
+                >
+                  Test history
+                </button>
+              </div>
+              <p>
+                Choose up to 14 days. A blank end date means now. Testing runs
+                no actions.
+              </p>
+              {range && (
+                <p role="alert">
+                  Choose a range of up to 14 days ending after the start.
+                </p>
+              )}
+              {result && (
+                <section className="rule-report" aria-label="Historical test">
+                  <b>Historical test</b>
                   <small>
-                    {name(rule.plan.camera)} · {explanation(rule.plan)}
+                    {when(result.since)} – {when(result.until)}
                   </small>
-                  {rule.last && <small>Last action {when(rule.last)}</small>}
-                  {rule.enabled &&
-                    rule.plan.action !== "notify" &&
-                    !info.armed.includes(rule.plan.camera) && (
-                      <p role="alert">
-                        Recording is no longer armed for events.
-                      </p>
-                    )}
-                  {m && (
+                  <Counters value={result.report} />
+                  {!result.report.samples ? (
+                    <p role="alert">
+                      No matching source samples were available. This test
+                      cannot predict alerts.
+                    </p>
+                  ) : (
+                    <p>
+                      First sample {when(result.report.first!)}
+                      {result.report.last &&
+                        " · Last sample " + when(result.report.last)}
+                      . Matches count samples. Missing data breaks continuous
+                      time.
+                    </p>
+                  )}
+                  {!!result.report.times.length && (
                     <details>
-                      <summary>Since worker start</summary>
-                      <Counters value={m} />
-                      {m.since && <small>Matching since {when(m.since)}</small>}
+                      <summary>First 30 alert times</summary>
+                      <div className="vision-tools">
+                        {result.report.times.map((t) => (
+                          <button key={t} onClick={() => review(p.camera, t)}>
+                            {when(t)}
+                          </button>
+                        ))}
+                      </div>
                     </details>
                   )}
-                </div>
-                <div className="vision-tools">
-                  {rule.enabled && (
-                    <button
-                      disabled={!!busy || offline}
-                      onClick={() =>
-                        change("pause", { id: rule.id }, "Rule paused.")
-                      }
-                    >
-                      <Pause />
-                      Pause
-                    </button>
+                  {expired && (
+                    <p role="alert">
+                      Test expired. Test history again to enable this rule.
+                    </p>
                   )}
-                  <button
-                    disabled={!!busy || offline}
-                    onClick={() => begin(rule)}
-                  >
-                    <Pencil />
-                    Edit
-                  </button>
-                  {remove === rule.id ? (
-                    <>
+                </section>
+              )}
+              <p>
+                {!titled ? "Enter a short rule name to save. " : ""}
+                {!result ? "Test this version to enable it. " : ""}
+                {edit.id && "Saving paused stops the existing rule."}
+              </p>
+              <div className="vision-tools">
+                <button
+                  className="primary"
+                  disabled={
+                    !testable || !result || !!expired || !titled || !!needsEvent
+                  }
+                  onClick={() => save(true)}
+                >
+                  Enable rule
+                </button>
+                <button
+                  disabled={!titled || !!condition || !!conflict || offline}
+                  onClick={() => save(false)}
+                >
+                  Save paused
+                </button>
+                <button
+                  onClick={() => {
+                    setEdit(undefined);
+                    report(undefined);
+                    warn("");
+                    tell("");
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </fieldset>
+          )}
+          {!edit && !!info?.rules.length && (
+            <div className="rule-list">
+              {info.rules.map((rule) => {
+                const m = rule.progress;
+                return (
+                  <article key={rule.id}>
+                    <div>
+                      <b>{rule.title}</b>
+                      <span className={"badge " + (rule.enabled ? "on" : "")}>
+                        {rule.enabled ? m?.state || "Waiting" : "Paused"}
+                      </span>
+                      <small>
+                        {name(rule.plan.camera)} · {explanation(rule.plan)}
+                      </small>
+                      {rule.last && (
+                        <small>Last action {when(rule.last)}</small>
+                      )}
+                      {rule.enabled &&
+                        rule.plan.action !== "notify" &&
+                        !info.armed.includes(rule.plan.camera) && (
+                          <p role="alert">
+                            Recording is no longer armed for events.
+                          </p>
+                        )}
+                      {m && (
+                        <details>
+                          <summary>Since worker start</summary>
+                          <Counters value={m} />
+                          {m.since && (
+                            <small>Matching since {when(m.since)}</small>
+                          )}
+                        </details>
+                      )}
+                    </div>
+                    <div className="vision-tools">
+                      {rule.enabled && (
+                        <button
+                          disabled={!!busy || offline}
+                          onClick={() =>
+                            change("pause", { id: rule.id }, "Rule paused.")
+                          }
+                        >
+                          <Pause />
+                          Pause
+                        </button>
+                      )}
                       <button
                         disabled={!!busy || offline}
-                        onClick={() =>
-                          change(
-                            "delete",
-                            { id: rule.id },
-                            "Rule deleted. Action history kept.",
-                          )
-                        }
+                        onClick={() => begin(rule)}
                       >
-                        Confirm deletion
+                        <Pencil />
+                        Edit
                       </button>
-                      <button onClick={() => confirm("")}>Keep</button>
-                    </>
-                  ) : (
-                    <button
-                      disabled={!!busy || offline}
-                      onClick={() => confirm(rule.id)}
-                    >
-                      <Trash2 />
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-      {!edit && info && !info.rules.length && !!cams.length && (
-        <p>
-          Create a schedule or a camera alert. Vision adds object and image
-          conditions. Testing and activation are separate steps.
-        </p>
+                      {remove === rule.id ? (
+                        <>
+                          <button
+                            disabled={!!busy || offline}
+                            onClick={() =>
+                              change(
+                                "delete",
+                                { id: rule.id },
+                                "Rule deleted. Action history kept.",
+                              )
+                            }
+                          >
+                            Confirm deletion
+                          </button>
+                          <button onClick={() => confirm("")}>Keep</button>
+                        </>
+                      ) : (
+                        <button
+                          disabled={!!busy || offline}
+                          onClick={() => confirm(rule.id)}
+                        >
+                          <Trash2 />
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+          {!edit && info && !info.rules.length && !!cams.length && (
+            <p>
+              Create a schedule or an alert for movement, objects or a camera
+              going offline. Test it against history before enabling it.
+            </p>
+          )}
+        </>
       )}
       {playback && (
         <div className="rule-play">
           <div className="vision-tools">
             <b>Recorded video · {when(playback.clip.startMs)}</b>
+            <button
+              onClick={() =>
+                nav.go("clips", {
+                  clip: playback.clip,
+                  stamp: playback.clip.startMs + (playback.seek || 0) * 1000,
+                })
+              }
+            >
+              Open recording
+            </button>
             <button onClick={() => play(undefined)}>
               <X />
               Close video
@@ -733,66 +805,83 @@ export function Automation({
           <Scene playback={playback} media={media} />
         </div>
       )}
-      <div className="vision-head">
-        <h3>
-          <BellRing /> Notifications
-        </h3>
-        <small>{info?.unread || 0} unread</small>
-        {!!info?.unread && (
-          <button disabled={!!busy || offline} onClick={() => change("read")}>
-            <CheckCheck />
-            Mark all read
-          </button>
-        )}
-        {info?.entries.some((e) => e.seen) && (
-          <button disabled={!!busy || offline} onClick={() => change("clear")}>
-            Clear read
-          </button>
-        )}
-      </div>
-      {!info?.entries.length && (
-        <p>
-          Local notifications and recording requests appear here. All
-          administrators share this inbox.
-        </p>
-      )}
-      <div className="rule-list">
-        {info?.entries.slice(0, more).map((e) => (
-          <article key={e.id} className={e.seen ? "" : "unread"}>
-            <div>
-              <b>{e.title}</b>
-              <small>
-                {name(e.camera)}
-                {e.recorded !== "none" &&
-                  " · Recording " +
-                    (e.recorded === "triggered" ? "requested" : e.recorded)}
-              </small>
-            </div>
-            <div className="vision-tools">
+      {alerts && (
+        <>
+          <div className="vision-head">
+            <h3>
+              <BellRing /> Alerts
+            </h3>
+            <small>{info?.unread || 0} unread</small>
+            {!!info?.unread && (
               <button
-                disabled={!!busy}
-                title="Find recorded video"
-                onClick={() =>
-                  review(e.camera, e.stamp, e.recorded === "triggered")
-                }
+                disabled={!!busy || offline}
+                onClick={() => change("read")}
               >
-                {when(e.stamp)}
+                <CheckCheck />
+                Mark all read
               </button>
-              {!e.seen && (
-                <button
-                  disabled={!!busy || offline}
-                  onClick={() => change("read", { id: e.id })}
-                >
-                  Mark read
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
-        {info && info.entries.length > more && (
-          <button onClick={() => limit(more + 20)}>Show older</button>
-        )}
-      </div>
+            )}
+            {info?.entries.some((e) => e.seen) && (
+              <button
+                disabled={!!busy || offline}
+                onClick={() => change("clear")}
+              >
+                Clear read
+              </button>
+            )}
+          </div>
+          {!info?.entries.length && (
+            <p>
+              Local notifications and recording requests appear here. All
+              administrators share this inbox.
+            </p>
+          )}
+          <div className="rule-list">
+            {info?.entries.slice(0, more).map((e) => (
+              <article key={e.id} className={e.seen ? "" : "unread"}>
+                <div>
+                  <b>{e.title}</b>
+                  <small>
+                    {name(e.camera)}
+                    {e.recorded !== "none" &&
+                      " · Recording " +
+                        (e.recorded === "triggered" ? "requested" : e.recorded)}
+                  </small>
+                </div>
+                <div className="vision-tools">
+                  <button
+                    disabled={!!busy}
+                    title="Find recorded video"
+                    onClick={() =>
+                      review(e.camera, e.stamp, e.recorded === "triggered")
+                    }
+                  >
+                    {when(e.stamp)}
+                  </button>
+                  <button
+                    onClick={() =>
+                      nav.go("search", { camera: e.camera, stamp: e.stamp })
+                    }
+                  >
+                    Investigate
+                  </button>
+                  {!e.seen && (
+                    <button
+                      disabled={!!busy || offline}
+                      onClick={() => change("read", { id: e.id })}
+                    >
+                      Mark read
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+            {info && info.entries.length > more && (
+              <button onClick={() => limit(more + 20)}>Show older</button>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }

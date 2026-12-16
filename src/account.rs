@@ -26,8 +26,8 @@ pub async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let s = session(&a, &h)?;
     let now = Instant::now();
     let sessions:Vec<_>=a.sessions.lock().unwrap().values()
-        .filter(|other|other.name==s.name && other.alive.load(Ordering::Acquire)&&other.until>now)
-        .map(|other|json!({"id":other.id,"current":other.id==s.id,"remaining":other.until.saturating_duration_since(now).as_secs()})).collect();
+        .filter(|other|other.name==s.name && other.valid())
+        .map(|other|json!({"id":other.id,"current":other.id==s.id,"remaining":other.until.map(|t| t.saturating_duration_since(now).as_secs())})).collect();
     Ok(Json(json!({"sessions":sessions})))
 }
 #[derive(Deserialize)]

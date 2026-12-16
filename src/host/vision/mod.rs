@@ -1,11 +1,12 @@
 //! Scope every image to the active worker generation. Do not store pixels.
 pub(super) mod index;
+mod library;
 mod review;
+use super::intelligence::ID;
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::Connection;
 use tokio::{sync::Semaphore, task::JoinHandle};
-pub const ID: &str = "effishen.vision";
 type Http<T> = std::result::Result<T, StatusCode>;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 
@@ -21,6 +22,7 @@ pub struct Engine {
     latest: Mutex<HashMap<String, Latest>>,
     db: Mutex<Option<Connection>>,
     failure: AtomicBool,
+    queue: library::Queue,
 }
 impl Engine {
     pub(super) fn forget(&self, camera: &str) {
@@ -43,6 +45,7 @@ impl Engine {
 }
 
 pub fn start(a: &Shared) {
+    library::start(a);
     let weak = Arc::downgrade(a);
     tokio::spawn(async move {
         let mut tasks = HashMap::<String, JoinHandle<()>>::new();
@@ -334,7 +337,29 @@ pub struct Command {
     filter: Option<index::Filter>,
     jpeg: Option<String>,
     clip: Option<String>,
+    scope: Option<String>,
 }
+// Playback inside Intelligence uses the same grant and storage boundary as
+// analysis. A clip can have moved from local storage since the last query.
+pub(crate) async fn scene(a: &App, user: &Session, id: &str, route: &str) -> Http<Vec<u8>> {
+    user.require_admin()?;
+    let (scope, camera) = route.split_once(':').ok_or(BAD)?;
+    let camera = uuid::Uuid::parse_str(camera).map_err(|_| BAD)?.to_string();
+    let grant = a.host.grant(ID, Some("observations.read"), Some(&camera))?;
+    let remote = match scope {
+        "local" => false,
+        "archive" if grant.selection.archive == Some(true) => true,
+        _ => return Err(FORBIDDEN),
+    };
+    let valid = || grant.valid(a) && user.valid();
+    let (_, bytes) = recording::analysis_clip(a, &camera, id, remote, valid).await?;
+    let data = exports::playback(bytes, true, true).await?;
+    if !valid() {
+        return Err(FORBIDDEN);
+    }
+    Ok(data)
+}
+
 pub(super) static READS: Semaphore = Semaphore::const_new(3);
 static REPLAY: Semaphore = Semaphore::const_new(1);
 
@@ -342,8 +367,18 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Comma
     let user = session(&a, &h)?;
     user.require_admin()?;
     let camera = req.camera.as_deref();
-    let g = a.host.grant(ID, Some("observations.write"), camera)?;
+    let g = a.host.grant(
+        ID,
+        Some(match req.op.as_str() {
+            "index" | "scan" | "pause" | "resume" | "retry" | "search" => "observations.read",
+            _ => "observations.write",
+        }),
+        camera,
+    )?;
     let data = match req.op.as_str() {
+        "index" | "scan" | "pause" | "resume" | "retry" => {
+            library::control(&a, &g, &req.op, req.scope.as_deref()).await?
+        }
         "plan" | "reviews" | "review" => a
             .host
             .vision
@@ -382,7 +417,8 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Comma
             let _guard = READS
                 .try_acquire()
                 .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-            let f = req.filter.unwrap_or_default();
+            let mut f = req.filter.unwrap_or_default();
+            f.archives = g.selection.archive == Some(true);
             if f.camera
                 .as_ref()
                 .is_some_and(|id| !g.selection.cameras.contains(id))
@@ -440,7 +476,7 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Comma
         }
         _ => return Err(BAD),
     };
-    if !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+    if !user.valid() {
         return Err(DENIED);
     }
     if !g.valid(&a) {
@@ -451,7 +487,9 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Comma
 
 async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str) -> Http<Value> {
     log("vision.replay", camera);
-    let (meta, bytes, _) = recording::read(a, user, clip, false).await?;
+    let epoch = a.host.vision.queue.epoch();
+    let (meta, bytes, _) =
+        recording::read_scoped(a, user, clip, false, g.selection.archive == Some(true)).await?;
     if uuid::Uuid::parse_str(meta["camera"].as_str().ok_or(BAD)?)
         .map_err(|_| BAD)?
         .to_string()
@@ -473,7 +511,7 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
     let job = random();
     let mut entries = vec![];
     for (i, jpeg) in shots.into_iter().enumerate() {
-        if !g.valid(a) || !user.alive.load(Ordering::Acquire) || user.until <= Instant::now() {
+        if !g.valid(a) || !user.valid() {
             return Err(FORBIDDEN);
         }
         let stamp = start + i as i64 * 1000;
@@ -496,12 +534,11 @@ async fn replay(a: &Shared, user: &Session, g: &Grant, camera: &str, clip: &str)
             if !g.valid(a) {
                 return err("revoked");
             }
-            let tx = db.unchecked_transaction()?;
-            for row in &entries {
-                index::store(&tx, row)?;
+            if epoch!=a.host.vision.queue.epoch() {
+                let present:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM clip_index WHERE clip=?1 AND camera=?2 AND remote=?3)",rusqlite::params![clip,camera,meta["remote"]==true],|r|r.get(0))?;
+                if !present{return err("changed clip")}
             }
-            tx.commit()?;
-            Ok(())
+            library::commit(db, clip, camera, meta["remote"] == true, end, &entries)
         })
         .map_err(|_| UNAVAILABLE)?;
     log("vision.indexed", &format!("{camera} samples={count}"));
@@ -535,4 +572,25 @@ pub(super) async fn app_objects(
     let objects=reply["objects"].as_array().ok_or(UNAVAILABLE)?.iter()
         .map(|o|json!({"label":o["label"],"box":o["box"],"score":o["score"],"color":o["color"],"state":o["state"]})).collect::<Vec<_>>();
     Ok((g, Value::Array(objects)))
+}
+
+pub(crate) fn new_recordings(a: &App) {
+    a.host.vision.queue.recent()
+}
+pub(crate) fn rescan(a: &App) {
+    a.host.vision.queue.refresh()
+}
+
+pub(crate) async fn changed_recordings(a: &Shared, ids: Vec<String>, remote: bool) {
+    if ids.is_empty() {
+        return;
+    }
+    let app = a.clone();
+    if !matches!(
+        tokio::task::spawn_blocking(move || library::changed(&app, &ids, remote)).await,
+        Ok(Ok(()))
+    ) {
+        log("intelligence.reconcile.deferred", "catalogue");
+        rescan(a)
+    }
 }

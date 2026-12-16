@@ -86,7 +86,7 @@ async fn controls(login: &Login, source: &str, range: &str) -> Result<Vec<Field>
     )
 }
 
-async fn apply(a: &Shared, s: &Session, id: &str, change: Change) -> Reply {
+async fn apply(a: &Shared, s: &Session, id: &str, change: Change, replay: Option<&str>) -> Reply {
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
@@ -108,7 +108,7 @@ async fn apply(a: &Shared, s: &Session, id: &str, change: Change) -> Reply {
         return Err(UNSUPPORTED);
     }
     let current = || {
-        if !s.alive.load(Ordering::Acquire) || s.until <= Instant::now() {
+        if !s.valid() {
             return Err(DENIED);
         }
         let now = lookup(a, id)?;
@@ -133,6 +133,11 @@ async fn apply(a: &Shared, s: &Session, id: &str, change: Change) -> Reply {
         }
         let _guard = a.camera_ops.try_lock().map_err(|_| STALE)?;
         current()?;
+        if !super::verify_firmware(&c).await.map_err(|_| FAIL)? {
+            return Err(STALE);
+        }
+        current()?;
+        preferences::intend(a, &c, &format!("image.{name}"), json!(value), replay)?;
         let body = format!(
             "{source}<t:ImagingSettings><x:{0}>{1}</x:{0}></t:ImagingSettings><t:ForcePersistence>true</t:ForcePersistence>",
             f.name, value as i32
@@ -143,13 +148,57 @@ async fn apply(a: &Shared, s: &Session, id: &str, change: Change) -> Reply {
             .map_err(|_| FAIL)?;
         fields = controls(&login, &source, &range).await.map_err(|_| FAIL)?;
         if !fields.iter().any(|f| f.name == name && f.value == value) {
+            current()?;
+            report(a, &c, &fields)?;
             return Err(STALE);
         }
         log("camera.imaging.confirmed", &format!("{id} field={name}"));
     }
     current()?;
+    report(a, &c, &fields)?;
     Ok(Json(json!({"fields":fields})))
 }
+fn report(a: &App, c: &Camera, fields: &[Field]) -> std::result::Result<(), StatusCode> {
+    let mut values = json!({});
+    for f in fields {
+        values[f.name] = json!(f.value)
+    }
+    preferences::observe(a, c, "image.", &values)
+}
+
+pub(crate) async fn restore(
+    a: &Shared,
+    s: &Session,
+    c: &Camera,
+    name: &str,
+    desired: &Value,
+    revision: &str,
+) -> std::result::Result<(), StatusCode> {
+    let fields = apply(a, s, &c.id, Change::Read, None).await?.0;
+    let previous = fields["fields"]
+        .as_array()
+        .and_then(|v| v.iter().find(|f| f["name"] == name))
+        .and_then(|v| v["value"].as_f64())
+        .ok_or(UNSUPPORTED)?;
+    let value = desired.as_f64().ok_or(BAD)?;
+    if previous != value {
+        let _ = apply(
+            a,
+            s,
+            &c.id,
+            Change::Set {
+                name: name.into(),
+                value,
+                previous,
+                confirm: true,
+            },
+            Some(revision),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 pub async fn handle(
     State(a): State<Shared>,
     h: HeaderMap,
@@ -160,9 +209,12 @@ pub async fn handle(
     user.require_admin()?;
     let cam = lookup(&a, &id)?;
     log("camera.imaging.read", &cam.id);
-    let result = tokio::time::timeout(Duration::from_secs(14), apply(&a, &user, &cam.id, change))
-        .await
-        .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
+    let result = tokio::time::timeout(
+        Duration::from_secs(14),
+        apply(&a, &user, &cam.id, change, None),
+    )
+    .await
+    .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
     if let Err(status) = &result {
         log(
             "camera.imaging.failed",

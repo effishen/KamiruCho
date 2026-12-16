@@ -29,7 +29,7 @@ impl Default for Policy {
             enabled: false,
             cameras: vec![],
             audio: false,
-            hours: 48,
+            hours: 168,
             archive: false,
             rolling: true,
             rules: BTreeMap::new(),
@@ -333,8 +333,8 @@ pub async fn reorient(a: &Shared, c: &Camera) -> std::result::Result<usize, Stat
             .cloned()
             .collect::<Vec<_>>()
     };
+    host::kamiru_api::forget_camera(a, &c.id)?;
     let paused = host::reorient(a, c).map_err(|_| ERROR)?;
-    host::kamiru_api::forget_camera(a, &c.id);
     a.frames.invalidate(&c.id);
     a.controls.clear(&c.id).await;
     m.drain(&keep).await;
@@ -359,7 +359,8 @@ pub async fn device_changed(
             .collect::<Vec<_>>();
         let mut policy = s.policy.clone();
         policy.cameras.retain(|cam| cam != id);
-        policy.rules.remove(id);
+        // Retention and schedules belong to the remembered identity. Removing
+        // access clears assignment and any active trigger, never those settings.
         if policy.cameras.is_empty() {
             policy.enabled = false;
         }
@@ -447,18 +448,19 @@ pub fn boot(a: &Shared) {
             if !policy.enabled || (!policy.archive && !policy.rolling) {
                 continue;
             }
-            let result = maintain(m, &pkg, &policy).await;
+            let result = maintain(&app, &pkg, &policy).await;
             if result.is_err() {
                 log("recording.maintenance_failed", "worker");
             }
         }
     });
 }
-async fn maintain(m: &Manager, pkg: &Package, policy: &Policy) -> Reply {
+async fn maintain(a: &Shared, pkg: &Package, policy: &Policy) -> Reply {
+    let m = &a.recording;
     let param = if policy.archive {
-        json!({"op":"sweep","limit":32})
+        json!({"op":"sweep","limit":32,"changes":true})
     } else if policy.rolling {
-        json!({"op":"rotate","localOnly":true})
+        json!({"op":"rotate","localOnly":true,"changes":true})
     } else {
         return Err(BAD);
     };
@@ -468,7 +470,25 @@ async fn maintain(m: &Manager, pkg: &Package, policy: &Policy) -> Reply {
     } else {
         String::new()
     };
-    result.map(Json)
+    let mut result = match result {
+        Ok(v) => v,
+        Err(code) => {
+            host::vision::rescan(a);
+            return Err(code);
+        }
+    };
+    if let Some(ids) = result
+        .as_object_mut()
+        .and_then(|r| r.remove("changed"))
+        .and_then(|ids| serde_json::from_value::<Vec<String>>(ids).ok())
+        && ids.len() <= 128
+        && result["evicted"] == ids.len()
+    {
+        host::vision::changed_recordings(a, ids, policy.archive).await;
+    } else if result["evicted"] != 0 {
+        host::vision::rescan(a);
+    }
+    Ok(Json(result))
 }
 async fn supervise(
     a: Shared,
@@ -533,8 +553,14 @@ async fn capture(
                 match data["event"].as_str(){
                     Some("writing")=>{writing=true;a.recording.report(&c.id,"Recording");},
                     Some("audio_unavailable")=>log("recording.video_only",&c.id),
-                    Some("committed")=>a.recording.committed(&c.id),
-                    Some("recovered")=>log("recording.recovered",&c.id),
+                    Some("committed")=>{
+                        a.recording.committed(&c.id);
+                        host::vision::new_recordings(a);
+                    },
+                    Some("recovered")=>{
+                        log("recording.recovered",&c.id);
+                        host::vision::new_recordings(a);
+                    },
                     Some("incomplete")=>log("recording.incomplete",&c.id),
                     _=>{let code=data["reason"].as_str().unwrap_or("unknown");
                     if code.len()<80 && code.bytes().all(|ch|ch.is_ascii_alphanumeric()||ch==b'_') {log("recording.worker_failed",code);}
@@ -575,6 +601,7 @@ async fn capture(
     if !writing {
         log("recording.no_frames", &c.id);
     }
+    host::vision::new_recordings(a);
     log("recording.closed", &c.id);
     Ok(true)
 }
@@ -601,6 +628,7 @@ pub async fn status(State(a): State<Shared>, h: HeaderMap) -> Reply {
 pub struct Change {
     action: String,
     digest: Option<String>,
+    expected: Option<String>,
     package: Option<String>,
     policy: Option<Policy>,
 }
@@ -645,7 +673,7 @@ async fn change(a: Shared, req: Change) -> Reply {
     let mut restart = true;
     let mut keep = vec![];
     match req.action.as_str() {
-        "preview" | "install" => {
+        "preview" | "install" | "upgrade" => {
             let new = if let Some(raw) = req.package {
                 Package::verify(raw).map_err(|_| BAD)?
             } else {
@@ -657,8 +685,22 @@ async fn change(a: Shared, req: Change) -> Reply {
             if req.action == "preview" {
                 return Ok(Json(new.info()));
             }
+            // A confirmed upgrade checks the exact running revision. Save the
+            // new package and unchanged policy together before cycling writers.
+            let upgrading = req.action == "upgrade";
+            if upgrading
+                && !pkg.as_ref().is_some_and(|old| {
+                    req.expected.as_ref() == Some(&old.digest)
+                        && semver::Version::parse(&old.version)
+                            .ok()
+                            .zip(semver::Version::parse(&new.version).ok())
+                            .is_some_and(|(from, to)| to > from)
+                })
+            {
+                return Err(StatusCode::CONFLICT);
+            }
             if req.digest.as_ref() != Some(&new.digest)
-                || policy.enabled
+                || policy.enabled && !upgrading
                 || pkg.as_ref().is_some_and(|p| p.digest == new.digest)
             {
                 return Err(StatusCode::CONFLICT);
@@ -683,15 +725,22 @@ async fn change(a: Shared, req: Change) -> Reply {
             if pkg.is_none() {
                 return Err(BAD);
             }
-            let next = req.policy.ok_or(BAD)?;
+            let mut next = req.policy.ok_or(BAD)?;
             let cams = a.db.lock().unwrap().cameras().map_err(|_| ERROR)?;
-            if !(1..=168).contains(&next.hours)
+            // Keep detached cameras' saved limits in force for historical clips.
+            // They cannot be edited or granted recording access until re-added.
+            for (id, rule) in &policy.rules {
+                if !cams.iter().any(|c| c.id == *id) {
+                    next.rules.entry(id.clone()).or_insert_with(|| rule.clone());
+                }
+            }
+            if !matches!(next.hours, 24 | 72 | 168 | 336)
                 || next.cameras.len() > cams.len()
                 || next.rules.len() > 128
-                || next
-                    .rules
-                    .iter()
-                    .any(|(id, rule)| !rule.valid() || !cams.iter().any(|c| c.id == *id))
+                || next.rules.iter().any(|(id, rule)| {
+                    !rule.valid()
+                        || (!cams.iter().any(|c| c.id == *id) && policy.rules.get(id) != Some(rule))
+                })
                 || (!next.rules.is_empty() && !pkg.as_ref().is_some_and(|p| p.library))
                 || next.cameras.iter().enumerate().any(|(i, id)| {
                     next.cameras[..i].contains(id) || !cams.iter().any(|c| c.id == *id)
@@ -724,7 +773,7 @@ async fn change(a: Shared, req: Change) -> Reply {
         {
             return Err(StatusCode::PRECONDITION_FAILED);
         }
-        if matches!(req.action.as_str(), "install" | "rollback") {
+        if matches!(req.action.as_str(), "install" | "upgrade" | "rollback") {
             m.rpc(p, json!({"op":"check"}), false).await?;
         }
         let reply = m.rpc(p, json!({"op":"status"}), false).await?;
@@ -868,7 +917,7 @@ pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<
             if !policy.enabled {
                 return Err(BAD);
             }
-            return maintain(m, &pkg, &policy).await;
+            return maintain(&a, &pkg, &policy).await;
         }
         Some("pin") => {
             log("recording.pin", "admin");
@@ -880,13 +929,20 @@ pub async fn library(State(a): State<Shared>, h: HeaderMap, Json(mut req): Json<
         Some("rebuild") => {
             let grant = req["archive"] == true;
             log("recording.rebuild", "admin");
-            return Ok(Json(m.rpc(&pkg, req, grant).await?));
+            let rebuilt = m.rpc(&pkg, req, grant).await?;
+            host::vision::rescan(&a);
+            return Ok(Json(rebuilt));
         }
         _ => return Err(BAD),
     }
     let action = req["op"].as_str().ok_or(BAD)?.to_owned();
     let data = m.rpc(&pkg, req, false).await?;
-    if !caller.alive.load(Ordering::Relaxed) || caller.until <= Instant::now() {
+    if action == "delete"
+        && let Some(id) = data["removed"].as_str()
+    {
+        host::vision::changed_recordings(&a, vec![id.to_owned()], false).await;
+    }
+    if !caller.valid() {
         return Err(DENIED);
     }
     if action != "status" {
@@ -925,12 +981,16 @@ pub async fn file(
     Path(id): Path<String>,
 ) -> std::result::Result<Response, StatusCode> {
     let s = session(&a, &h)?;
-    let (_, bytes, grant) = read(&a, &s, &id, false).await?;
-    let compatible = h
-        .get("x-kamiru-playback")
-        .is_some_and(|v| v == "compatible");
-    let data = exports::playback(bytes, !grant.listen, compatible).await?;
-    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
+    let data = if let Some(route) = h.get("x-kamiru-scene") {
+        host::vision::scene(&a, &s, &id, route.to_str().map_err(|_| BAD)?).await?
+    } else {
+        let (_, bytes, grant) = read(&a, &s, &id, false).await?;
+        let compatible = h
+            .get("x-kamiru-playback")
+            .is_some_and(|v| v == "compatible");
+        exports::playback(bytes, !grant.listen, compatible).await?
+    };
+    if !s.valid() {
         return Err(DENIED);
     }
     log("recording.play", &format!("{} actor={}", id, s.actor()));
@@ -990,6 +1050,115 @@ pub(crate) async fn read_scoped(
     if !grant.history || export && !grant.export {
         return Err(StatusCode::FORBIDDEN);
     }
+    let bytes = checked_bytes(m, &meta, id, archive).await?;
+    if !s.valid() {
+        return Err(DENIED);
+    }
+    log("recording.access", &format!("{} actor={}", id, s.actor()));
+    Ok((meta, bytes, grant))
+}
+
+pub fn summary(path: &FsPath) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let result = db.query_row("SELECT v FROM settings WHERE k=?1", [KEY], |row| {
+        row.get::<_, String>(0)
+    });
+    if matches!(result, Err(rusqlite::Error::QueryReturnedNoRows)) {
+        return Ok(());
+    }
+    let saved: Saved = serde_json::from_str(&result?)?;
+    if saved.current.is_none() && saved.policy.enabled {
+        return err("missing recorder");
+    }
+    if let Some(raw) = saved.previous {
+        Package::verify(raw)?;
+    }
+    if let Some(raw) = saved.current {
+        let pkg = Package::verify(raw)?;
+        log(
+            "plugin.installed",
+            &format!(
+                "effishen.recording version={} enabled={} assignments={} archive={}",
+                pkg.version,
+                saved.policy.enabled,
+                saved.policy.cameras.len(),
+                saved.policy.archive
+            ),
+        );
+    }
+    Ok(())
+}
+
+// The catalogue and the archive grant belong to Recording. Analysis gets
+// bounded, authenticated bytes for one already-authorised camera, never a
+// session, a media path, a copy of the credentials or the catalogue itself.
+pub(crate) async fn inventory(
+    a: &App,
+    cameras: &[String],
+    archives: bool,
+    before: Value,
+    since: i64,
+) -> std::result::Result<Value, StatusCode> {
+    let m = &a.recording;
+    let package = m.current()?;
+    m.rpc(
+        &package,
+        json!({"op":"inventory","allowed":cameras,"archive":archives,
+          "since":since.max(0),"before":before,"limit":2048}),
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn analysis_clip(
+    a: &App,
+    camera: &str,
+    id: &str,
+    remote: bool,
+    valid: impl Fn() -> bool,
+) -> std::result::Result<(Value, Vec<u8>), StatusCode> {
+    if !valid() || id.len() != 64 || !id.bytes().all(|v| v.is_ascii_hexdigit()) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let m = &a.recording;
+    let _permit = m
+        .reads
+        .try_acquire()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let package = m.current()?;
+    let archive = if remote {
+        Some(m.archive.current().ok_or(UNAVAILABLE)?)
+    } else {
+        None
+    };
+    let meta = package
+        .call(&m.media, archive.as_ref(), json!({"op":"open","id":id}))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    let owner = meta["camera"]
+        .as_str()
+        .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        .ok_or(BAD)?;
+    if owner.to_string() != camera || meta["remote"] != remote || !valid() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let bytes = checked_bytes(m, &meta, id, archive).await?;
+    if !valid() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok((meta, bytes))
+}
+
+async fn checked_bytes(
+    m: &Manager,
+    meta: &Value,
+    id: &str,
+    archive: Option<archive::Grant>,
+) -> std::result::Result<Vec<u8>, StatusCode> {
     let size = meta["bytes"].as_u64().ok_or(UNAVAILABLE)?;
     let expected = meta["digest"].clone();
     if size == 0 || size > 96 * 1024 * 1024 {
@@ -1038,44 +1207,5 @@ pub(crate) async fn read_scoped(
     .await
     .map_err(|_| ERROR)?
     .map_err(|_| UNAVAILABLE)?;
-    if !s.alive.load(Ordering::Relaxed) || s.until <= Instant::now() {
-        return Err(DENIED);
-    }
-    log("recording.access", &format!("{} actor={}", id, s.actor()));
-    Ok((meta, bytes, grant))
-}
-
-pub fn summary(path: &FsPath) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let db =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let result = db.query_row("SELECT v FROM settings WHERE k=?1", [KEY], |row| {
-        row.get::<_, String>(0)
-    });
-    if matches!(result, Err(rusqlite::Error::QueryReturnedNoRows)) {
-        return Ok(());
-    }
-    let saved: Saved = serde_json::from_str(&result?)?;
-    if saved.current.is_none() && saved.policy.enabled {
-        return err("missing recorder");
-    }
-    if let Some(raw) = saved.previous {
-        Package::verify(raw)?;
-    }
-    if let Some(raw) = saved.current {
-        let pkg = Package::verify(raw)?;
-        log(
-            "plugin.installed",
-            &format!(
-                "effishen.recording version={} enabled={} assignments={} archive={}",
-                pkg.version,
-                saved.policy.enabled,
-                saved.policy.cameras.len(),
-                saved.policy.archive
-            ),
-        );
-    }
-    Ok(())
+    Ok(bytes)
 }

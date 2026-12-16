@@ -42,14 +42,14 @@ fn default_change() -> u8 {
     5
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Model {
     id: String,
     revision: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct View {
     camera: String,
@@ -72,7 +72,7 @@ pub struct View {
     provider: Option<Model>,
 }
 impl View {
-    fn check(&self, a: &App) -> Http<()> {
+    fn validate(&self) -> Http<()> {
         if !label(&self.alias)
             || !(1..=50).contains(&self.change)
             || !(1..=6).contains(&self.fps)
@@ -83,13 +83,17 @@ impl View {
         {
             return Err(BAD);
         }
+        Ok(())
+    }
+    fn check(&self, a: &App) -> Http<()> {
+        self.validate()?;
         let c = lookup(a, &self.camera)?;
         if self.orientation != c.orientation {
             return Err(CONFLICT);
         }
         if self.objects
             && a.host
-                .grant(vision::ID, Some("models.local"), Some(&self.camera))
+                .grant(intelligence::ID, Some("models.local"), Some(&self.camera))
                 .is_err()
         {
             return Err(FORBIDDEN);
@@ -149,7 +153,7 @@ impl Live {
         }
     }
     fn valid(&self) -> bool {
-        self.actor.alive.load(Ordering::Acquire) && self.actor.until > Instant::now()
+        self.actor.valid()
     }
     fn check(&self, a: &App) -> Http<()> {
         // Revocation permanently invalidates this actor even if the camera
@@ -161,7 +165,14 @@ impl Live {
     }
 }
 impl Channel {
-    fn open(&mut self, client: &str, id: String, until: Instant) {
+    fn new(view: View) -> Self {
+        Self {
+            view: Arc::new(view),
+            gate: Arc::new(Mutex::new(Instant::now())),
+            active: None,
+        }
+    }
+    fn open(&mut self, client: &str, id: String, until: Option<Instant>) {
         if self.active.is_some() {
             return;
         }
@@ -238,32 +249,40 @@ struct Instance {
     digest: [u8; 32],
     paired: bool,
     invite_until: Instant,
-    until: Instant,
+    created: i64,
+    minutes: u16,
+    until: Option<Instant>,
     channels: BTreeMap<String, Channel>,
     calls: VecDeque<Instant>,
 }
 impl Instance {
-    fn deadline(&self) -> Instant {
-        if self.paired {
-            self.until
-        } else {
-            self.until.min(self.invite_until)
-        }
+    fn remaining(&self, now: Instant) -> Option<Duration> {
+        let until = self
+            .until
+            .map(|deadline| deadline.saturating_duration_since(now));
+        let clock = remaining_ms(self.created, self.minutes).map(Duration::from_millis);
+        until.zip(clock).map(|(a, b)| a.min(b))
+    }
+    fn expired(&self, now: Instant) -> bool {
+        (!self.paired && now >= self.invite_until) || self.remaining(now) == Some(Duration::ZERO)
     }
     fn summary(&self, id: &str) -> Value {
-        let remaining = self
-            .deadline()
-            .saturating_duration_since(Instant::now())
-            .as_secs();
+        let now = Instant::now();
+        let remaining = if self.paired {
+            self.remaining(now)
+        } else {
+            Some(self.invite_until.saturating_duration_since(now))
+        }
+        .map(|t| t.as_secs_f64().ceil() as u64);
         let channels = self
             .channels
             .values()
             .map(|e| json!({"view":e.view.as_ref(),"active":e.active.is_some()}))
             .collect::<Vec<_>>();
-        json!({"id":id,"name":self.name,"paired":self.paired,"remaining":remaining,"views":channels})
+        json!({"id":id,"name":self.name,"paired":self.paired,"remaining":remaining,"minutes":self.minutes,"views":channels})
     }
     fn authorize(&mut self, when: Instant) -> Http<()> {
-        if self.deadline() <= when {
+        if self.expired(when) {
             return Err(DENIED);
         }
         self.calls.retain(|t| t.elapsed() < Duration::from_secs(1));
@@ -278,8 +297,152 @@ impl Instance {
 #[derive(Default)]
 pub struct Engine(Mutex<Registry>);
 
-// No keys or assignments are inherited from a previous process or plugin.
-// The administrator explicitly enables sharing and pairs each app separately.
+// App grants survive a Core restart. Pairing codes, live views, temporary
+// frame data and usable bearer tokens are never written to disk.
+const ACCESS_KEY: &str = "kamiru.api.grants";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Access {
+    enabled: bool,
+    apps: BTreeMap<String, Paired>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Paired {
+    name: String,
+    digest: [u8; 32],
+    created: i64,
+    minutes: u16,
+    views: BTreeMap<String, View>,
+}
+
+fn duration_allowed(minutes: u16) -> bool {
+    matches!(minutes, 0 | 30 | 60 | 1440 | 10080 | 20160)
+}
+
+fn remaining_ms(created: i64, minutes: u16) -> Option<u64> {
+    if minutes == 0 {
+        return None;
+    }
+    let age = frames::now_ms().checked_sub(created).filter(|n| *n >= 0);
+    // A clock earlier than the grant must not extend temporary access.
+    Some(age.map_or(0, |n| (i64::from(minutes) * 60_000 - n).max(0) as u64))
+}
+
+impl Registry {
+    fn load(db: &store::Store) -> Result<Self> {
+        let mut registry = Self::default();
+        let Some(raw) = db.unseal(ACCESS_KEY)? else {
+            return Ok(registry);
+        };
+        let saved: Access = serde_json::from_slice(&raw)?;
+        if (!saved.enabled && !saved.apps.is_empty())
+            || saved.apps.len() > 16
+            || saved
+                .apps
+                .values()
+                .map(|app| app.views.len())
+                .sum::<usize>()
+                > 32
+        {
+            return err("api grants");
+        }
+        registry.enabled = saved.enabled;
+        let cameras = db.cameras()?;
+        let now = Instant::now();
+        for (id, app) in saved.apps {
+            if !duration_allowed(app.minutes)
+                || !label(&app.name)
+                || app.views.is_empty()
+                || app.views.len() > 8
+                || app.created <= 0
+            {
+                return err("api grant");
+            }
+            let left = remaining_ms(app.created, app.minutes);
+            if left == Some(0) {
+                continue;
+            }
+            let mut channels = BTreeMap::new();
+            for (handle, view) in app.views {
+                // Optional recording and model services may come up later.
+                // Their grants are checked again when the app uses them.
+                if view.validate().is_err() {
+                    return err("api view");
+                }
+                if cameras
+                    .iter()
+                    .any(|c| c.id == view.camera && c.orientation == view.orientation)
+                {
+                    channels.insert(handle, Channel::new(view));
+                }
+            }
+            if !channels.is_empty() {
+                registry.apps.insert(
+                    id,
+                    Instance {
+                        name: app.name,
+                        digest: app.digest,
+                        created: app.created,
+                        minutes: app.minutes,
+                        paired: true,
+                        invite_until: now,
+                        until: left.map(|ms| now + Duration::from_millis(ms)),
+                        channels,
+                        calls: VecDeque::new(),
+                    },
+                );
+            }
+        }
+        Ok(registry)
+    }
+
+    // Commit the new scope first, under the same lock as dispatch. A failed
+    // write must never report a successful revocation that vanishes on boot.
+    fn save(&self, a: &App, enabled: bool, keep: impl Fn(&str, &View) -> bool) -> Http<()> {
+        let mut apps = BTreeMap::new();
+        for (id, app) in &self.apps {
+            if !enabled || !app.paired || app.expired(Instant::now()) {
+                continue;
+            }
+            let views: BTreeMap<_, _> = app
+                .channels
+                .iter()
+                .filter(|(_, c)| keep(id, &c.view))
+                .map(|(key, c)| (key.clone(), c.view.as_ref().clone()))
+                .collect();
+            if !views.is_empty() {
+                apps.insert(
+                    id.clone(),
+                    Paired {
+                        name: app.name.clone(),
+                        digest: app.digest,
+                        created: app.created,
+                        minutes: app.minutes,
+                        views,
+                    },
+                );
+            }
+        }
+        let data = serde_json::to_vec(&Access { enabled, apps }).map_err(|_| ERROR)?;
+        a.db.lock().unwrap().seal(ACCESS_KEY, &data).map_err(|_| {
+            log("api.save_failed", "core");
+            ERROR
+        })
+    }
+    fn revoke(&mut self, a: &Shared, keep: impl Fn(&str, &View) -> bool) -> Http<()> {
+        self.save(a, self.enabled, &keep)?;
+        self.retain(a, keep);
+        Ok(())
+    }
+}
+
+pub fn check(db: &store::Store) -> Result<()> {
+    Registry::load(db).map(|_| ())
+}
+
 struct Registry {
     enabled: bool,
     revision: String,
@@ -310,7 +473,7 @@ impl Registry {
     fn retain(&mut self, a: &Shared, keep: impl Fn(&str, &View) -> bool) {
         let now = Instant::now();
         self.apps.retain(|id, client| {
-            let expired = client.deadline() <= now;
+            let expired = client.expired(now);
             client.channels.retain(|_, channel| {
                 if expired || !keep(id, &channel.view) {
                     channel.release(a);
@@ -364,29 +527,47 @@ impl Engine {
     }
 }
 
-pub fn forget_camera(a: &Shared, id: &str) {
+pub fn forget_camera(a: &Shared, id: &str) -> Http<()> {
     let mut registry = a.host.kamiru_api.0.lock().unwrap();
+    if registry
+        .apps
+        .values()
+        .flat_map(|app| app.channels.values())
+        .any(|c| c.view.camera == id)
+    {
+        registry.revoke(a, |_, v| v.camera != id)?;
+    }
     registry.revision = random();
-    registry.retain(a, |_, v| v.camera != id);
+    Ok(())
 }
-pub fn start(a: &Shared) {
+pub fn start(a: &Shared) -> Result<()> {
+    let registry = Registry::load(&a.db.lock().unwrap())?;
+    if registry.enabled {
+        log("api.restored", &format!("grants={}", registry.apps.len()));
+        registry
+            .save(a, true, |_, _| true)
+            .map_err(|_| "api grants")?;
+    }
+    *a.host.kamiru_api.0.lock().unwrap() = registry;
     let weak = Arc::downgrade(a);
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(200)).await;
             let Some(a) = weak.upgrade() else { break };
             let online = ready(&a).is_ok();
-            a.host
-                .kamiru_api
-                .0
-                .lock()
-                .unwrap()
-                .retain(&a, |_, _| online);
+            let mut registry = a.host.kamiru_api.0.lock().unwrap();
+            let before = registry.apps.len();
+            registry.retain(&a, |_, _| online);
+            if online && registry.apps.len() != before {
+                // Expiry is also checked against the original deadline at load.
+                let _ = registry.save(&a, registry.enabled, |_, _| true);
+            }
             if !online {
                 break;
             }
         }
     });
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -442,7 +623,7 @@ fn state(a: &App) -> Http<Value> {
                 .is_ok();
             let objects = a
                 .host
-                .grant(vision::ID, Some("models.local"), Some(id))
+                .grant(intelligence::ID, Some("models.local"), Some(id))
                 .is_ok();
             let positions = if c.capabilities.absolute && c.capabilities.feedback {
                 controls::list(c, &[])
@@ -473,6 +654,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
                 return Err(CONFLICT);
             }
             if registry.enabled != enabled {
+                registry.save(&a, enabled, |_, _| true)?;
                 registry.enabled = enabled;
                 registry.revision = random();
                 if !enabled {
@@ -495,10 +677,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             let mut rx = images::subscribe(&a, &c)?;
             let image = images::fresh(&mut rx, Instant::now()).await?;
             ready(&a)?;
-            if !user.alive.load(Ordering::Acquire)
-                || user.until <= Instant::now()
-                || c.orientation != lookup(&a, &camera)?.orientation
-            {
+            if !user.valid() || c.orientation != lookup(&a, &camera)?.orientation {
                 return Err(CONFLICT);
             }
             api.0.lock().unwrap().authorize(&revision)?;
@@ -515,9 +694,9 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             {
                 return Err(StatusCode::NOT_FOUND);
             }
-            registry.retain(&a, |key, view| {
+            registry.revoke(&a, |key, view| {
                 key != id || camera.as_ref().is_some_and(|cam| cam != &view.camera)
-            });
+            })?;
             Ok(Json(json!({"revoked":true})))
         }
         Admin::Create {
@@ -530,7 +709,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             let _ops = a.host.operations.try_lock().map_err(|_| CONFLICT)?;
             api.0.lock().unwrap().authorize(&revision)?;
             if !label(&name)
-                || !(1..=1440).contains(&minutes)
+                || !duration_allowed(minutes)
                 || views.is_empty()
                 || views.len() > 8
                 || views
@@ -551,14 +730,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
             let mut channels = BTreeMap::new();
             for view in views {
                 view.check(&a)?;
-                channels.insert(
-                    random(),
-                    Channel {
-                        view: Arc::new(view),
-                        gate: Arc::new(Mutex::new(Instant::now())),
-                        active: None,
-                    },
-                );
+                channels.insert(random(), Channel::new(view));
             }
             let mut registry = api.0.lock().unwrap();
             registry.authorize(&revision)?;
@@ -591,7 +763,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
                 log(
                     "api.allowed",
                     &format!(
-                        "client={id} camera={} fps={} cropped={} recent={} archive={} audio={} places={} objects={} questions={}",
+                        "client={id} camera={} minutes={minutes} fps={} cropped={} recent={} archive={} audio={} places={} objects={} questions={}",
                         channel.view.camera,
                         channel.view.fps,
                         channel.view.crop != WHOLE,
@@ -611,13 +783,16 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
                     digest: sha256(code.as_bytes()),
                     paired: false,
                     invite_until: now + Duration::from_secs(300),
-                    until: now + Duration::from_secs(u64::from(minutes) * 60),
+                    created: frames::now_ms(),
+                    minutes,
+                    until: (minutes != 0)
+                        .then(|| now + Duration::from_secs(u64::from(minutes) * 60)),
                     channels,
                     calls: VecDeque::new(),
                 },
             );
             Ok(Json(
-                json!({"id":id,"code":code,"seconds":300u32.min(u32::from(minutes)*60)}),
+                json!({"id":id,"code":code,"seconds":300,"minutes":minutes}),
             ))
         }
     }

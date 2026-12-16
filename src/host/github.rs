@@ -143,6 +143,12 @@ async fn topic(kind: &str) -> Result<Vec<String>> {
 }
 
 pub async fn lookup(url: &str, credential: Option<&str>) -> Result<Value> {
+    if let Some(kind @ ("plugin" | "driver")) = url.strip_prefix("discover/") {
+        let mut list = topic(kind).await?;
+        list.sort();
+        list.dedup();
+        return Ok(json!({"repositories":list}));
+    }
     if url == "discover" {
         let (a, b) = tokio::join!(topic("plugin"), topic("driver"));
         if a.is_err() && b.is_err() {
