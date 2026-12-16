@@ -10,6 +10,7 @@ pub mod vision;
 mod worker;
 use crate::*;
 use bundle::Bundle;
+pub(crate) use github::recording_release;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use worker::{Client, Worker};
 

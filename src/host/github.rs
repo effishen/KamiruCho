@@ -5,6 +5,8 @@ use crate::*;
 use std::process::Stdio;
 use tokio::{io::AsyncWriteExt, process::Command};
 
+const RECORDING: &str = "effishen/KamiruCho-Plugin-Recording";
+
 async fn api(path: &str, credential: Option<&str>, asset: bool) -> Result<Vec<u8>> {
     let limit = if asset {
         bundle::LIMIT
@@ -142,6 +144,18 @@ async fn topic(kind: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Recording's dedicated endpoint only accepts anonymous lookups of the
+/// official repository or the public plugin topic. Release order can vary.
+pub(crate) async fn recording_release(source: &str) -> Result<Value> {
+    match source {
+        "discover" => lookup("discover/plugin", None).await,
+        url if url.strip_prefix("https://github.com/") == Some(RECORDING) => {
+            lookup(url, None).await
+        }
+        _ => err("unsupported publisher"),
+    }
+}
+
 pub async fn lookup(url: &str, credential: Option<&str>) -> Result<Value> {
     if let Some(kind @ ("plugin" | "driver")) = url.strip_prefix("discover/") {
         let mut list = topic(kind).await?;
@@ -194,7 +208,7 @@ pub async fn lookup(url: &str, credential: Option<&str>) -> Result<Value> {
         true,
     )
     .await?;
-    if repo == "effishen/KamiruCho-Plugin-Recording" {
+    if repo == RECORDING {
         let pkg = package::Package::verify(String::from_utf8(bytes)?)?;
         if version.to_string() != pkg.version {
             return err("origin");

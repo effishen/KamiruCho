@@ -707,7 +707,7 @@ pub async fn edit(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Change>
             .try_acquire()
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
         log("plugin.discovery", "github");
-        return package::github(req.package.as_deref().ok_or(BAD)?)
+        return host::recording_release(req.package.as_deref().ok_or(BAD)?)
             .await
             .map(Json)
             .map_err(|_| BAD);

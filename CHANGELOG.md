@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.25 · Development preview
+
+- Check the version numbers of available Recording releases even when GitHub returns an older release first. Recording and Plugins now share the same release selection and signature checks.
+- Recording 0.1.0-dev.10 corrects overlapping audio and video timestamps in new clips. Install it separately from **Settings → Plugins**. Existing clips stay unchanged.
+
 ## 0.1.0-dev.24 · Development preview
 
 - With Intelligence 0.1.0-dev.3, ask for the first or last recorded sighting across included cameras. The answer shows the camera and local time. Open the selected recording at the matching sample.
