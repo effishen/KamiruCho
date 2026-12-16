@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   Play,
   Pause,
@@ -48,65 +48,74 @@ function bound(value: number, min: number, max: number) {
 }
 
 // Browsers that cannot play backwards or faster than 8x use time-based seeks.
-const rates = [
-  -128, -32, -8, -4, -2, -1, -0.5, -0.1, 0.1, 0.25, 0.5, 1, 1.5, 2, 4, 8, 16,
-  32, 64, 128,
-];
+const rates = [0.1, 0.25, 0.5, 1, 1.5, 2, 4, 8, 16, 32, 64, 128];
 
-function Tile({
-  cam,
+// A mounted clip owns one verified blob URL. Keep the adjacent clip mounted
+// across the boundary so its decoded frame is ready when the clock reaches it.
+function Segment({
   clip,
+  active,
+  visible,
   at,
-  playing,
   rate,
-  selected,
-  select,
-  admin,
+  playing,
   audio,
-  toggle,
+  fast,
+  screen,
+  ready,
+  failed,
 }: {
-  cam: HistoryCam;
-  clip?: Clip;
+  clip: Clip;
+  active: boolean;
+  visible: boolean;
   at: number;
-  playing: boolean;
   rate: number;
-  selected: boolean;
-  select: (c: Clip) => void;
-  admin: boolean;
+  playing: boolean;
   audio: boolean;
-  toggle: () => void;
+  fast: boolean;
+  screen: React.RefObject<HTMLCanvasElement | null>;
+  ready: () => void;
+  failed: () => void;
 }) {
-  const [url, show] = useState<{ src: string; id: string }>();
-  const [fault, fail] = useState(false),
-    [zoom, scale] = useState(1);
-  const [offset, move] = useState({ x: 0, y: 0 });
-  const pan = useRef<number[]>([]);
+  const [src, source] = useState("");
+  const [fault, fail] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
-  const id = clip?.id;
-  const src = id === url?.id ? url?.src : undefined;
+  const id = clip.id;
+  // Speed adjustments and pauses must not reload an in-flight clip.
+  const [profile] = useState(fast ? "timeline-fast" : "compatible");
+  useLayoutEffect(() => {
+    const element = video.current;
+    return () => {
+      if (!element) return;
+      element.pause();
+      element.muted = true;
+      element.removeAttribute("src");
+      element.load();
+    };
+  }, [src]);
   useEffect(() => {
-    show(undefined);
-    if (!id) return;
+    source("");
+    fail(false);
     let link = "";
     const cancel = new AbortController();
-    fail(false);
     async function load() {
-      for (let n = 0; n < 4; n++) {
+      // Stagger retries when multiple verified reads or transcodes
+      // compete for bounded slots. Keep permission errors immediate.
+      for (let n = 0; n < 9; n++) {
         const r = await fetch("/api/recordings/" + id, {
-          headers: { "X-Kamiru": "1", "X-Kamiru-Playback": "compatible" },
+          headers: { "X-Kamiru": "1", "X-Kamiru-Playback": profile },
           signal: cancel.signal,
         });
         if (r.status === 401) location.reload();
-        if (r.status === 429 && !cancel.signal.aborted) {
+        if (r.status === 429 && n < 8 && !cancel.signal.aborted) {
           await new Promise((resolve) => setTimeout(resolve, 250 * (n + 1)));
           continue;
         }
         if (!r.ok) throw Error();
         const b = await r.blob();
-        if (!cancel.signal.aborted && id) {
+        if (!cancel.signal.aborted) {
           link = URL.createObjectURL(b);
-          fail(false);
-          show({ id, src: link });
+          source(link);
         }
         return;
       }
@@ -119,33 +128,174 @@ function Tile({
       cancel.abort();
       if (link) URL.revokeObjectURL(link);
     };
-  }, [id]);
-  const sync = () => {
-    const v = video.current;
-    if (!src || !clip || !v || v.readyState < 1) return;
-    const forward = playing && rate >= 0.25 && rate <= 8;
-    const t = bound(
-      (at - start(clip)) / 1000,
-      0,
-      Math.max(0, v.duration - 0.001),
-    );
-    if (!Number.isFinite(t)) return;
+  }, [id, profile]);
+  useEffect(() => {
+    if (!active || visible || fault) return;
+    const timer = setTimeout(() => fail(true), 90000);
+    return () => clearTimeout(timer);
+  }, [active, visible, fault]);
+  // Keep the last presented frame during a seek. Some decoders discard
+  // their video surface before assigning the next frame, even with a blob.
+  function reveal() {
+    const v = video.current,
+      canvas = screen.current;
     if (
-      Math.abs(v.currentTime - t) > (forward ? 0.16 : 0.002) &&
-      (!v.seeking || !playing)
+      !active ||
+      !canvas ||
+      !v ||
+      v.readyState < 2 ||
+      v.seeking ||
+      !v.videoWidth ||
+      !v.videoHeight
     )
+      return;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) {
+      fail(true);
+      return;
+    }
+    if (canvas.width !== v.videoWidth || canvas.height !== v.videoHeight) {
+      canvas.width = v.videoWidth;
+      canvas.height = v.videoHeight;
+    }
+    context.drawImage(v, 0, 0);
+    if (!visible) ready();
+  }
+  const forward = active && playing && rate >= 0.25 && rate <= 8;
+  useLayoutEffect(() => {
+    const v = video.current;
+    if (!v || !forward || !visible || !v.requestVideoFrameCallback) return;
+    let frame = v.requestVideoFrameCallback(paint);
+    function paint() {
+      reveal();
+      frame = v!.requestVideoFrameCallback(paint);
+    }
+    return () => v.cancelVideoFrameCallback(frame);
+  }, [src, forward, visible]);
+  function sync() {
+    if (fault) {
+      if (active) failed();
+      return;
+    }
+    const v = video.current;
+    if (!src || !v || v.readyState < 1) return;
+    v.muted = !audio || !forward;
+    if (!forward) v.pause();
+    const last = Math.max(0, v.duration - 0.5 / (clip.fps || 15));
+    const t = active
+      ? bound((at - start(clip)) / 1000, 0, last)
+      : rate < 0
+        ? last
+        : 0;
+    if (!Number.isFinite(t)) return;
+    // A tick spans several frames at high speeds. Continually seeking to
+    // correct one tick of drift can starve the decoder.
+    const tolerance = forward ? Math.max(0.16, rate * 0.1) : 0.002;
+    if (Math.abs(v.currentTime - t) > tolerance && (!v.seeking || !playing))
       v.currentTime = t;
-    v.muted = !audio || !forward || !cam.listen;
+    if (!visible || (forward && !v.requestVideoFrameCallback)) reveal();
     if (forward) {
-      v.playbackRate = rate;
+      if (v.playbackRate !== rate) v.playbackRate = rate;
       if (v.paused && !v.ended)
-        v.play().catch(() => {
+        v.play().catch((e) => {
+          if (e.name !== "NotAllowedError" || !v.isConnected || v.muted) return;
           v.muted = true;
           v.play().catch(() => {});
         });
-    } else v.pause();
-  };
-  useEffect(sync, [src, at, playing, rate, audio]);
+    }
+  }
+  useLayoutEffect(sync, [
+    src,
+    active,
+    visible,
+    at,
+    playing,
+    rate,
+    audio,
+    fault,
+  ]);
+  return src && !fault ? (
+    <video
+      ref={video}
+      muted
+      playsInline
+      preload="auto"
+      aria-hidden="true"
+      data-active={active}
+      src={src}
+      onLoadedMetadata={sync}
+      onLoadedData={reveal}
+      onCanPlay={reveal}
+      onSeeked={reveal}
+      onError={() => fail(true)}
+    />
+  ) : null;
+}
+
+function continuous(a: Clip, b: Clip) {
+  return end(a) === start(b) || end(b) === start(a);
+}
+
+function Tile({
+  cam,
+  clip,
+  adjacent,
+  buffering,
+  multi,
+  onReady,
+  at,
+  playing,
+  rate,
+  selected,
+  select,
+  admin,
+  audio,
+  toggle,
+}: {
+  cam: HistoryCam;
+  clip?: Clip;
+  adjacent?: Clip;
+  buffering: boolean;
+  multi: boolean;
+  onReady: (camera: string, clip: string) => void;
+  at: number;
+  playing: boolean;
+  rate: number;
+  selected: boolean;
+  select: (c: Clip) => void;
+  admin: boolean;
+  audio: boolean;
+  toggle: () => void;
+}) {
+  const [zoom, scale] = useState(1);
+  const [offset, move] = useState({ x: 0, y: 0 });
+  const pan = useRef<number[]>([]);
+  const screen = useRef<HTMLCanvasElement>(null);
+  const [displayed, show] = useState<Clip>();
+  const [fault, fail] = useState("");
+  const ready = clip && displayed?.id === clip.id;
+  const unavailable = clip && clip.id === fault;
+  const hold =
+    playing &&
+    clip &&
+    displayed &&
+    !ready &&
+    !unavailable &&
+    continuous(displayed, clip);
+  useLayoutEffect(() => {
+    if (!ready && !hold) show(undefined);
+    if (!unavailable) fail("");
+    onReady(cam.id, (ready || unavailable) && clip ? clip.id : "");
+  }, [cam.id, clip?.id, ready, hold, unavailable]);
+  // Never hold a picture across a gap, an error, a seek or a camera change.
+  const layers: Clip[] = [];
+  if (clip && !unavailable) {
+    layers.push(clip);
+    if (ready && playing && adjacent && continuous(clip, adjacent)) {
+      const remaining = rate < 0 ? at - start(clip) : end(clip) - at;
+      if (remaining <= Math.abs(rate) * 5000) layers.push(adjacent);
+    }
+  }
   function adjust(z: number) {
     const value = bound(z, 1, 6);
     scale(value);
@@ -176,33 +326,47 @@ function Tile({
           }
         }}
       >
-        {!clip ? (
-          <small>No footage at this time</small>
-        ) : fault ? (
-          <small role="alert">Footage unavailable</small>
-        ) : src ? (
-          <video
-            key={src}
-            ref={video}
-            muted
-            playsInline
-            src={src}
-            onLoadedMetadata={sync}
-            onError={() => fail(true)}
+        {clip && !unavailable && (
+          <canvas
+            ref={screen}
+            role="img"
+            aria-label={cam.name + " recording"}
             style={{
-              transform:
-                "translate(" +
-                offset.x +
-                "%," +
-                offset.y +
-                "%) scale(" +
-                zoom +
-                ")",
+              visibility: ready || hold ? "visible" : "hidden",
+              transform: `translate(${offset.x}%,${offset.y}%) scale(${zoom})`,
             }}
           />
-        ) : (
-          <small>Verifying clip…</small>
         )}
+        {layers.map((part) => (
+          <Segment
+            key={part.id}
+            clip={part}
+            active={part.id === clip?.id}
+            visible={part.id === displayed?.id}
+            at={at}
+            playing={playing && !buffering}
+            rate={rate}
+            fast={multi && Math.abs(rate) >= 4}
+            audio={audio && !!cam.listen}
+            screen={screen}
+            ready={() => show(part)}
+            failed={() => {
+              show(undefined);
+              fail(part.id);
+            }}
+          />
+        ))}
+        {!clip ? (
+          <small>No footage at this time</small>
+        ) : unavailable ? (
+          <small role="alert">
+            Footage unavailable <button onClick={() => fail("")}>Retry</button>
+          </small>
+        ) : hold ? (
+          <small className="review-buffer">Buffering next frame…</small>
+        ) : !ready ? (
+          <small>Verifying clip…</small>
+        ) : null}
       </div>
       <div className="review-controls">
         <b>{cam.name}</b>
@@ -283,6 +447,10 @@ export function Timeline({
     [error, fail] = useState(""),
     [rev, reload] = useState(0);
   const isDragging = useRef(false);
+  // React preserves the timeline position across workspaces. Resume paused.
+  useLayoutEffect(() => {
+    play(false);
+  }, []);
   const left = focus - span / 2,
     right = focus + span / 2;
   const rows = useMemo<Row[]>(
@@ -292,7 +460,9 @@ export function Timeline({
         .filter((c): c is HistoryCam => c !== undefined)
         .map((cam) => ({
           cam,
-          clips: data.filter((c) => matchCamera(cam, c)),
+          clips: data
+            .filter((c) => matchCamera(cam, c))
+            .sort((a, b) => start(a) - start(b)),
         })),
     [cams, list, data],
   );
@@ -334,10 +504,21 @@ export function Timeline({
       alive = false;
     };
   }, [left, right, rev]);
-  const active = rows.map(({ clips }) =>
-    clips.find((c) => start(c) <= at && end(c) > at),
+  const indices = rows.map(({ clips }) =>
+    clips.findIndex((c) => start(c) <= at && end(c) > at),
   );
+  const active = rows.map(({ clips }, i) => clips[indices[i]]);
   const current = active.find(Boolean);
+  const [ready, report] = useState<Record<string, string>>({});
+  function onReady(camera: string, id: string) {
+    report((v) => (v[camera] === id ? v : { ...v, [camera]: id }));
+  }
+  // Pause the shared clock at a slow handoff. Keep verified pictures visible
+  // and allow the other cameras to continue once a failed tile has reported.
+  const buffering =
+    playing &&
+    Math.abs(rate) <= 8 &&
+    active.some((clip, i) => clip && ready[rows[i].cam.id] !== clip.id);
   const jump = (at: number) => {
     play(false);
     seek(at);
@@ -352,7 +533,7 @@ export function Timeline({
     return point;
   }
   useEffect(() => {
-    if (!playing || busy) return;
+    if (!playing || busy || buffering) return;
     let last = performance.now();
     const timer = setInterval(() => {
       const now = performance.now();
@@ -369,7 +550,7 @@ export function Timeline({
       });
     }, 40);
     return () => clearInterval(timer);
-  }, [playing, busy, all, rate, skip, left, right]);
+  }, [playing, busy, buffering, all, rate, skip, left, right]);
   useEffect(() => {
     if ((rate > 0 && at >= right) || (rate < 0 && at <= left)) play(false);
   }, [at, left, right, rate]);
@@ -395,13 +576,27 @@ export function Timeline({
     seek(next);
   }
   async function latest() {
+    play(false);
     try {
       const r = await api("recordings", { op: "list" });
-      if (!r.clips.length) {
-        fail("No clips yet.");
+      let newest: Clip | undefined = r.clips.find((c: Clip) =>
+        rows.some(({ cam }) => matchCamera(cam, c)),
+      );
+      if (!newest && r.more) {
+        for (const { cam } of rows) {
+          const result = await api("recordings", {
+            op: "list",
+            camera: cam.id,
+          });
+          const clip: Clip | undefined = result.clips[0];
+          if (clip && (!newest || start(clip) > start(newest))) newest = clip;
+        }
+      }
+      if (!newest) {
+        fail("No clips for the selected cameras.");
         return;
       }
-      const target = start(r.clips[0]);
+      const target = start(newest);
       setFocus(target);
       jump(target);
       reload((x) => x + 1);
@@ -409,10 +604,19 @@ export function Timeline({
       fail("Could not read recent clips.");
     }
   }
+  function transport(direction: 1 | -1) {
+    if (playing && Math.sign(rate) === direction) {
+      play(false);
+      return;
+    }
+    speed(Math.abs(rate) * direction);
+    play(true);
+  }
+  const forward = playing && rate > 0,
+    reverse = playing && rate < 0;
   const rateOptions = rates.map((r) => (
     <option key={r} value={r}>
-      {r < 0 ? "Reverse " : ""}
-      {Math.abs(r)}×
+      {r}×
     </option>
   ));
   return (
@@ -477,11 +681,15 @@ export function Timeline({
       </div>
       {error && <p role="alert">{error}</p>}
       <div className={"review-grid count-" + rows.length}>
-        {rows.map(({ cam }, i) => (
+        {rows.map(({ cam, clips }, i) => (
           <Tile
             key={cam.id}
             cam={cam}
             clip={active[i]}
+            buffering={buffering}
+            multi={rows.length > 1}
+            onReady={onReady}
+            adjacent={clips[indices[i] + (rate < 0 ? -1 : 1)]}
             at={at}
             playing={playing}
             rate={rate}
@@ -496,24 +704,34 @@ export function Timeline({
       <div className="transport">
         <span>
           {day(at)} · {time(at, true)}
+          {buffering ? " · Buffering" : ""}
         </span>
         <button title="Previous frame" onClick={() => step(-1)}>
           <SkipBack />
         </button>
         <button
-          title={playing ? "Pause timeline" : "Play timeline"}
+          title={reverse ? "Pause reverse playback" : "Reverse play"}
           disabled={busy || !all.length}
-          onClick={() => play(!playing)}
+          className={reverse ? "active" : ""}
+          onClick={() => transport(-1)}
         >
-          {playing ? <Pause /> : <Play />}
+          {reverse ? <Pause /> : <Play style={{ transform: "scaleX(-1)" }} />}
+        </button>
+        <button
+          title={forward ? "Pause timeline" : "Play timeline"}
+          disabled={busy || !all.length}
+          className={forward ? "active" : ""}
+          onClick={() => transport(1)}
+        >
+          {forward ? <Pause /> : <Play />}
         </button>
         <button title="Next frame" onClick={() => step(1)}>
           <SkipForward />
         </button>
         <select
           aria-label="Timeline speed"
-          value={rate}
-          onChange={(e) => speed(Number(e.target.value))}
+          value={Math.abs(rate)}
+          onChange={(e) => speed(Math.sign(rate) * Number(e.target.value))}
         >
           {rateOptions}
         </select>

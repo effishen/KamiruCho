@@ -204,7 +204,9 @@ Use an empty directory with durable sync and atomic hard links or no-replace ren
 
 ### Investigations
 
-Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Reverse and extreme speeds use seeks. Blank intervals show missing footage.
+Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse and extreme speeds use a series of muted seeks. The frames you see depend on the browser and decoder.
+
+The timeline prepares adjacent clips as you play. At up to 8× the shared clock can wait for another camera to catch up. A buffering label identifies the last frame held during a slow handoff. Gaps have a **No footage at this time** message. **Retry** reloads a clip that failed. For multiple cameras at 4× or faster, newly loaded HEVC previews are limited to 960 × 540 pixels to reduce processing and transfer time. Use **Open clip** for a closer look. Playback leaves original recordings and exports untouched.
 
 Select clips and open **Incidents** to protect them with a title and notes. Releasing an incident restores normal retention and leaves independent pins intact. **Evidence & redaction** can mute audio or black out a fixed area throughout the selected clips. Check each view before exporting. The original files stay unchanged. Keep downloads private.
 
@@ -220,7 +222,7 @@ done
 
 ## Intelligence
 
-Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.1.0-dev.3 or later for local visual search, questions, rules and alerts. One installation covers all of them. A language model is optional.
+Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.1.0-dev.5 or later for local visual search, questions, rules and alerts. One installation covers all of them. A language model is optional.
 
 1. Run `./kamirucho.sh --prepare motion` for change detection or `./kamirucho.sh --prepare vision` to include the optional object model. Install the signed package under **Settings → Plugins** and select **Set up Intelligence**.
 2. Choose **Local recordings only** or **Include archives**, then enable Intelligence. Existing and new cameras are included by default. To opt a camera out, clear its checkbox in **Intelligence → Coverage**. Its active rules pause.
@@ -231,6 +233,10 @@ Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.
 Use **Intelligence → Coverage → Manage plugin** or **Settings → Plugins → Intelligence** for plugin controls. To turn Intelligence off across restarts, select **Disable**, then confirm **Disable Intelligence**. Detection, indexing, search and rule processing stop. Settings, existing results and recordings stay in place. **Stop** is temporary until you restart the plugin or Core. **Remove extension** is separate. Check what will be kept or deleted in the confirmation dialog. Choose **Cancel** or press Escape to leave the current state unchanged.
 
 “First” and “last” search completed, indexed recordings in the selected period across included cameras. Archive results require permission in Coverage. The answer shows the first or last matching sample in browser time. **Later samples** moves forward from the earliest results. **Earlier samples** moves back from the latest. An ordinary activity search also includes live observations that may have no recording. Choose **Edit question** to refine the search.
+
+For **When did you first see a person?**, the built-in search favours strong detections and those with movement in the same place. Choose **Include uncertain detections** to review weaker matches, including stationary objects that may resemble people. With object detection enabled, a background pass checks short passages in recordings with localised movement after routine indexing. **Coverage** shows its progress separately. An earlier match can appear as more clips are checked.
+
+Ask **When did the lights turn on?** or **When did the lights go off yesterday?** to find sustained changes across each camera’s image. Select a group to compare close results. Use **Review 10 seconds earlier** to see the lead-in on the timeline. The time is a sample estimate. Daylight, exposure and night mode can look like a light switch. A small lamp, a short flash or a gap in the recording can be missed.
 
 Search and history windows default to 7 days, with choices of 1, 3, 7 or 14 days. Date filters can reach older indexed recordings. Live observation history expires independently of the clips. Turning archive indexing off removes archive-only matches from search and leaves archive files intact. The recording policy controls which clips are stored and for how long.
 

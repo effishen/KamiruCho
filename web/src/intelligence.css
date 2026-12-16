@@ -86,6 +86,14 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.intelligence .light-groups {
+  margin: 12px 0;
+}
+.intelligence .light-groups button {
+  height: auto;
+  white-space: normal;
+  text-align: left;
+}
 .intelligence .answer-when svg {
   flex-shrink: 0;
   color: var(--accent);

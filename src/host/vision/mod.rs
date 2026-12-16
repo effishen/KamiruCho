@@ -1,4 +1,6 @@
 //! Scope every image to the active worker generation. Do not store pixels.
+mod detail;
+mod illumination;
 pub(super) mod index;
 mod library;
 mod review;
@@ -353,7 +355,7 @@ pub(crate) async fn scene(a: &App, user: &Session, id: &str, route: &str) -> Htt
     };
     let valid = || grant.valid(a) && user.valid();
     let (_, bytes) = recording::analysis_clip(a, &camera, id, remote, valid).await?;
-    let data = exports::playback(bytes, true, true).await?;
+    let data = exports::playback(bytes, true, exports::Playback::Compatible).await?;
     if !valid() {
         return Err(FORBIDDEN);
     }

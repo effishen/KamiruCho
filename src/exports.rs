@@ -142,20 +142,31 @@ fn hevc(mut bytes: &[u8]) -> bool {
     false
 }
 
-pub async fn playback(bytes: Vec<u8>, mute: bool, compatible: bool) -> Http<Vec<u8>> {
-    let transcode = compatible && hevc(&bytes);
-    render(bytes, mute, None, transcode).await
+#[derive(Clone, Copy, PartialEq)]
+pub enum Playback {
+    Original,
+    Compatible,
+    FastTimeline,
+}
+
+pub async fn playback(bytes: Vec<u8>, mute: bool, mode: Playback) -> Http<Vec<u8>> {
+    let profile = if mode != Playback::Original && hevc(&bytes) {
+        mode
+    } else {
+        Playback::Original
+    };
+    render(bytes, mute, None, profile).await
 }
 pub async fn filter(bytes: Vec<u8>, mute: bool, region: Option<Region>) -> Http<Vec<u8>> {
-    render(bytes, mute, region, false).await
+    render(bytes, mute, region, Playback::Original).await
 }
 async fn render(
     bytes: Vec<u8>,
     mute: bool,
     region: Option<Region>,
-    transcode: bool,
+    profile: Playback,
 ) -> Http<Vec<u8>> {
-    if !mute && region.is_none() && !transcode {
+    if !mute && region.is_none() && profile == Playback::Original {
         return Ok(bytes);
     }
     let _permit = FILTERS
@@ -193,7 +204,12 @@ async fn render(
         }
         cmd.args(["-vf",&format!("drawbox=x=iw*{}/1000:y=ih*{}/1000:w=ceil(iw*{}/1000):h=ceil(ih*{}/1000):color=black:t=fill",r.x,r.y,r.w,r.h),
             "-c:v","libx264","-preset","veryfast","-tune","zerolatency","-crf","20","-threads","2"]);
-    } else if transcode {
+    } else if profile == Playback::FastTimeline {
+        // A fast multi-camera timeline needs a new set of clips every few
+        // seconds. Keep frame timing and audio policy, reduce HEVC preview size.
+        cmd.args(["-vf","scale=w='min(iw,960)':h='min(ih,540)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p",
+            "-c:v","libx264","-preset","ultrafast","-crf","25","-g","15","-threads","1"]);
+    } else if profile == Playback::Compatible {
         cmd.args(["-vf","scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=fast_bilinear,format=yuv420p",
             "-c:v","libx264","-preset","ultrafast","-crf","21","-g","30","-threads","2"]);
     } else {
@@ -365,26 +381,40 @@ pub async fn download(
 /// Decode an immutable segment in the same isolated media environment used
 /// for exports. Sound, data tracks and the original metadata are excluded.
 pub async fn sampled_frames(data: Vec<u8>, max_frames: usize) -> Http<Vec<Vec<u8>>> {
-    extract(data, max_frames, None).await
+    extract(data, max_frames, Sampling::Manual).await
 }
 
 pub async fn index_frames(data: Vec<u8>, step: u64) -> Http<Vec<Vec<u8>>> {
-    extract(data, 60, Some(step)).await
+    extract(data, 60, Sampling::Index(step)).await
 }
 
-async fn extract(data: Vec<u8>, max_frames: usize, step: Option<u64>) -> Http<Vec<Vec<u8>>> {
+pub async fn detail_frames(data: Vec<u8>) -> Http<Vec<Vec<u8>>> {
+    extract(data, 60, Sampling::Motion).await
+}
+
+#[derive(Clone, Copy)]
+enum Sampling {
+    Manual,
+    Index(u64),
+    Motion,
+}
+
+async fn extract(data: Vec<u8>, max_frames: usize, step: Sampling) -> Http<Vec<Vec<u8>>> {
     let _permit = FILTERS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let mut cmd = sandbox();
     let filter = match step {
-        Some(sec) => format!(
+        Sampling::Index(sec) => format!(
             "fps=fps=1/{}:start_time=0:round=up:eof_action=pass,scale=640:360:flags=fast_bilinear",
             sec.max(1)
         ),
-        None => "fps=fps=1:start_time=0:round=near,scale=640:360".into(),
+        Sampling::Manual => "fps=fps=1:start_time=0:round=near,scale=640:360".into(),
+        Sampling::Motion => {
+            "fps=fps=2:start_time=0:round=near,scale=640:360:flags=fast_bilinear".into()
+        }
     };
-    if step.is_some() {
+    if !matches!(step, Sampling::Manual) {
         cmd.args(["/usr/bin/nice", "-n", "12"]);
     }
     cmd.args([
@@ -400,9 +430,9 @@ async fn extract(data: Vec<u8>, max_frames: usize, step: Option<u64>) -> Http<Ve
         "-threads",
         "1",
     ]);
-    // The automatic pass samples random access pictures. A detailed
-    // inspection uses the normal decoder and one image per second.
-    if step.is_some() {
+    // The first pass uses only random access pictures. Motion detail and
+    // explicit review need a normal decoder to see between keyframes.
+    if matches!(step, Sampling::Index(_)) {
         cmd.args(["-skip_frame", "nokey"]);
     }
     cmd.args([

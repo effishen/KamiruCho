@@ -65,8 +65,68 @@ pub fn open(root: &Dir) -> Result<Connection> {
         ")?;
         tx.commit()?;
     }
+    add_signals(&db)?;
     Ok(db)
 }
+// The sparse key is an inexpensive candidate set. Verify support for the
+// exact box in Rust so another object cannot lend it confidence or motion.
+const STRONG: f64 = 0.75;
+const MOVING: f64 = 0.45;
+const MAX_LOCAL: f64 = 0.30;
+fn add_signals(db: &Connection) -> Result<()> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='observation_signals')", [], |r| r.get::<_,bool>(0))? {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction()?;
+    tx.execute_batch(super::detail::SCHEMA)?;
+    let candidates = |source: &str| {
+        format!("
+        SELECT DISTINCT 'e:' || lower(obj.value->>'label'),{source}.stamp,{source}.rowid
+        FROM {}json_each({source}.body,'$.objects') obj
+        WHERE length(obj.value->>'label') BETWEEN 1 AND 80 AND (
+          obj.value->>'score'>={STRONG} OR
+          (obj.value->>'score'>={MOVING} AND {source}.body->>'motion'>0 AND {source}.body->>'motion'<={MAX_LOCAL})
+        )",if source=="new" {""} else {"observations o JOIN "})
+    };
+    // The covering index holds just the existing scene signature and its
+    // scope keys. Neither migration nor a light search opens any media.
+    tx.execute_batch(&format!("
+        CREATE INDEX IF NOT EXISTS obs_scene ON observations(stamp,camera,clip,body->>'$.scene.signature') WHERE clip!='' AND body->>'detail' IS NULL;
+        CREATE TRIGGER IF NOT EXISTS observation_signals AFTER INSERT ON observations BEGIN
+            INSERT OR IGNORE INTO object_keys {};
+        END;
+        INSERT OR IGNORE INTO object_keys {};",
+        candidates("new"), candidates("o")))?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn supported(item: &Value, motion: f64, changes: &[Rect]) -> bool {
+    let score = item["score"].as_f64().unwrap_or_default();
+    if (STRONG..=1.0).contains(&score) {
+        return true;
+    }
+    if !(MOVING..=1.0).contains(&score)
+        || motion <= 0.
+        || motion > MAX_LOCAL
+        || item["state"] == "lost"
+    {
+        return false;
+    }
+    let Some([x, y, r, b]) = rect(&item["box"]) else {
+        return false;
+    };
+    let area = u32::from(r - x) * u32::from(b - y);
+    changes.iter().any(|&[a, d, e, f]| {
+        let width = r.min(e).saturating_sub(x.max(a));
+        let height = b.min(f).saturating_sub(y.max(d));
+        // A global exposure change or an isolated pixel touching a box
+        // provides little evidence of an object moving through that box.
+        u32::from(e - a) * u32::from(f - d) < 600_000
+            && u32::from(width) * u32::from(height) * 10 >= area
+    })
+}
+
 pub fn store(db: &Connection, row: &Value) -> Result<()> {
     let data = serde_json::to_string(row)?;
     if data.len() > 49152 || row["objects"].as_array().is_none_or(|v| v.len() > 64) {
@@ -191,6 +251,8 @@ pub struct Filter {
     pub omit_lost: bool,
     pub oldest_first: bool,
     pub recorded_only: bool,
+    pub likely_only: bool,
+    pub lighting: Option<super::illumination::Direction>,
     pub cursor: Option<(i64, i64)>,
     #[serde(skip)]
     pub archives: bool,
@@ -230,6 +292,9 @@ fn object_keys(db: &Connection, f: &Filter) -> Result<Vec<String>> {
     if !f.clip.is_empty() {
         return Ok(vec![]);
     }
+    if f.likely_only {
+        return Ok(vec![format!("e:{}", f.label.to_ascii_lowercase())]);
+    }
     if !f.track.is_empty() {
         return Ok(vec![format!("t:{}", f.track.to_ascii_lowercase())]);
     }
@@ -266,7 +331,8 @@ fn object_keys(db: &Connection, f: &Filter) -> Result<Vec<String>> {
 
 pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> {
     let until = f.until.unwrap_or_else(|| frames::now_ms() + 1000);
-    if f.since < 0
+    if f.likely_only && (!f.exact_label || f.label.is_empty())
+        || f.since < 0
         || until <= f.since
         || f.camera.as_ref().is_some_and(|c| !allowed.contains(c))
         || f.region.is_some_and(|b| rect(&json!(b)).is_none())
@@ -307,6 +373,12 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
             [],
             |row| row.get::<_, bool>(0),
         )?;
+    if let Some(direction) = f.lighting {
+        if targeted || !f.recorded_only || !f.clip.is_empty() {
+            return err("lighting filter");
+        }
+        return super::illumination::search(db, allowed, f, direction, until, archives, maximum);
+    }
     let mut condition = format!(
         "o.stamp>=?1 AND o.stamp<?2 AND (o.stamp,o.rowid){advance}(?3,?4)
         AND o.camera IN (SELECT value FROM json_each(?5))"
@@ -381,8 +453,21 @@ pub fn search(db: &Connection, allowed: &[String], f: &Filter) -> Result<Value> 
         window.1 = window.1.max(stamp);
         window.2 += 1;
         let mut body: Value = serde_json::from_str(&r.get::<_, String>(3)?)?;
+        let motion = body["motion"].as_f64().unwrap_or_default();
         let entries = body["objects"].as_array_mut().ok_or("objects")?;
+        let mut changes = vec![];
+        if f.likely_only {
+            changes.extend(
+                entries
+                    .iter()
+                    .filter(|v| v["label"] == "change" && v["state"] == "changed")
+                    .filter_map(|v| rect(&v["box"])),
+            );
+        }
         entries.retain_mut(|object| {
+            if f.likely_only && !supported(object, motion, &changes) {
+                return false;
+            }
             let Some(score) = retain(object, f, signature.as_ref()) else {
                 return false;
             };

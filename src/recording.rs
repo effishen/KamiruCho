@@ -1050,10 +1050,12 @@ pub async fn file(
         host::vision::scene(&a, &s, &id, route.to_str().map_err(|_| BAD)?).await?
     } else {
         let (_, bytes, grant) = read(&a, &s, &id, false).await?;
-        let compatible = h
-            .get("x-kamiru-playback")
-            .is_some_and(|v| v == "compatible");
-        exports::playback(bytes, !grant.listen, compatible).await?
+        let mode = match h.get("x-kamiru-playback").map(|v| v.as_bytes()) {
+            Some(b"compatible") => exports::Playback::Compatible,
+            Some(b"timeline-fast") => exports::Playback::FastTimeline,
+            _ => exports::Playback::Original,
+        };
+        exports::playback(bytes, !grant.listen, mode).await?
     };
     if !s.valid() {
         return Err(DENIED);

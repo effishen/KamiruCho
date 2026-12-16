@@ -19,6 +19,12 @@ export type Observation = {
   objects: Finding[];
   gap: boolean;
   motion: number;
+  detail?: boolean;
+  lighting?: {
+    direction: "brighter" | "darker";
+    before: number;
+    after: number;
+  };
   model: string;
   version: string;
   sampled: boolean;

@@ -32,12 +32,13 @@ struct View {
     scanning: bool,
     complete: u64,
     issue: &'static str,
+    detail: bool,
     scanned: Option<i64>,
     working: Option<bool>,
 }
 
 impl Queue {
-    fn allowed(&self, remote: bool) -> bool {
+    pub(super) fn allowed(&self, remote: bool) -> bool {
         self.paused.load(Ordering::Acquire) & (1 << u8::from(remote)) == 0
     }
     pub(super) fn epoch(&self) -> u64 {
@@ -100,6 +101,7 @@ fn totals(db: &Connection, cameras: &[String], remote: bool, paused: u8) -> Resu
     let total = queued + indexed + failed;
     Ok(
         json!({"indexed":indexed,"total":total,"failed":failed,"queued":queued,
+        "detail":detail::progress(db,cameras,remote)?,
         "percent":(indexed*100).checked_div(total),"paused":paused&(1<<u8::from(remote))!=0}),
     )
 }
@@ -133,6 +135,7 @@ pub(super) async fn control(a: &Shared, g: &Grant, op: &str, scope: Option<&str>
                 }
                 "retry"=>{
                     db.execute("UPDATE clip_index SET state=0,attempts=0,due=0 WHERE remote=?1 AND state=2",[remote])?;
+                    db.execute("UPDATE clip_detail SET state=0,attempts=0,due=0 WHERE state=2 AND clip IN (SELECT clip FROM clip_index WHERE remote=?1)",[remote])?;
                     queue.refresh();
                 }
                 "scan"=>queue.refresh(),
@@ -150,7 +153,7 @@ pub(super) async fn control(a: &Shared, g: &Grant, op: &str, scope: Option<&str>
             local["percent"]=Value::Null;
             if include{archive["percent"]=Value::Null;}
         }
-        Ok(json!({"local":local,"archive":archive,"consent":g.selection.archive,"ready":ready,
+        Ok(json!({"local":local,"archive":archive,"consent":g.selection.archive,"ready":ready,"detail":v.detail,
            "scanning":v.scanning || (pending && v.issue.is_empty()),"scannedAt":v.scanned,"issue":v.issue,
            "working":v.working.map(|remote|if remote{"archive"}else{"local"})}))
     }).await.map_err(|_|ERROR)?
@@ -249,36 +252,55 @@ async fn inventory(a: &Shared, g: &Grant, full: bool, after: i64) -> Http<()> {
     Ok(())
 }
 
-struct Clip {
-    id: String,
-    camera: String,
-    remote: bool,
+pub(super) struct Clip {
+    pub(super) id: String,
+    pub(super) camera: String,
+    pub(super) remote: bool,
+    detail: Option<i64>,
 }
-fn next(a: &App, g: &Grant, prefer_archive: bool) -> Result<Option<Clip>> {
+fn next(a: &App, g: &Grant, prefer_archive: bool, detail: bool) -> Result<Option<Clip>> {
     let engine = &a.host.vision;
     engine.with(a, |db| {
-        for remote in [prefer_archive, !prefer_archive] {
-            if !engine.queue.allowed(remote) || remote && g.selection.archive != Some(true) {
+        let cameras = serde_json::to_string(&g.selection.cameras)?;
+        let scopes = [prefer_archive, !prefer_archive];
+        let permitted =
+            |remote| engine.queue.allowed(remote) && (!remote || g.selection.archive == Some(true));
+        for remote in scopes {
+            if !permitted(remote) {
                 continue;
             }
             let item = db
                 .query_row(
                     "SELECT clip,camera FROM clip_index WHERE remote=?1 AND state=0 AND due<=?2
-                ORDER BY created DESC LIMIT 1",
-                    params![remote, frames::now_ms()],
+                 AND camera IN (SELECT value FROM json_each(?3)) ORDER BY created DESC LIMIT 1",
+                    params![remote, frames::now_ms(), cameras],
                     |r| {
                         Ok(Clip {
                             id: r.get(0)?,
                             camera: r.get(1)?,
                             remote,
+                            detail: None,
                         })
                     },
                 )
                 .optional()?;
-            if let Some(item) = item
-                && g.selection.cameras.contains(&item.camera)
-            {
-                return Ok(Some(item));
+            if item.is_some() {
+                return Ok(item);
+            }
+        }
+        if detail {
+            for remote in scopes {
+                if permitted(remote)
+                    && let Some((id, camera, token)) =
+                        detail::next(db, remote, &g.selection.cameras)?
+                {
+                    return Ok(Some(Clip {
+                        id,
+                        camera,
+                        remote,
+                        detail: Some(token),
+                    }));
+                }
             }
         }
         Ok(None)
@@ -314,6 +336,7 @@ pub(super) fn commit(
             entries.len()
         ],
     )?;
+    detail::schedule(&tx, clip, entries)?;
     tx.commit()?;
     Ok(())
 }
@@ -329,6 +352,9 @@ async fn process(a: &Shared, g: &Grant, clip: &Clip) -> Http<()> {
     let end = meta["endMs"].as_i64().ok_or(BAD)?;
     if end <= start || end - start > 86_400_000 {
         return Err(BAD);
+    }
+    if let Some(token) = clip.detail {
+        return detail::process(a, g, clip, token, bytes, start, end).await;
     }
     let step = ((end - start + 59999) / 60000).max(4);
     let frames = exports::index_frames(bytes, step as u64).await?;
@@ -396,6 +422,8 @@ pub fn start(app: &Shared) {
         let mut recent = None::<Instant>;
         let mut since = 0;
         let mut turn = 0u32;
+        let mut detail = false;
+        let mut probed = None::<Instant>;
         let mut wait = 200;
         loop {
             sleep(Duration::from_millis(wait)).await;
@@ -411,11 +439,22 @@ pub fn start(app: &Shared) {
             let queue = &engine.queue;
             if revision != g.revision {
                 revision = g.revision.clone();
+                detail = false;
+                probed = None;
                 *queue.view.lock().unwrap() = View {
                     revision: revision.clone(),
                     ..Default::default()
                 };
                 full = None;
+            }
+            // A transient worker restart or busy reply must not disable
+            // closer checks for the lifetime of a grant.
+            if probed.is_none_or(|v| v.elapsed() >= Duration::from_secs(60)) {
+                probed = Some(Instant::now());
+                if let Ok(info) = g.call(&a, json!({"op":"engine"})).await {
+                    detail = info["motionDetail"] == true;
+                    queue.view.lock().unwrap().detail = detail;
+                }
             }
             // A request arriving during inventory needs its own pass. Never
             // answer it with a completed percentage from the previous pass.
@@ -460,7 +499,7 @@ pub fn start(app: &Shared) {
             if !g.valid(&a) {
                 continue;
             }
-            let item = match next(&a, &g, turn % 5 == 4) {
+            let item = match next(&a, &g, turn % 5 == 4, detail) {
                 Ok(Some(item)) => item,
                 Ok(None) => continue,
                 Err(_) => {
@@ -481,10 +520,24 @@ pub fn start(app: &Shared) {
                     wait = 900;
                     continue;
                 }
-                let saved=engine.with(&a,|db|{
-                    if !g.valid(&a){return Ok(())}
-                    db.execute("UPDATE clip_index SET attempts=attempts+1,state=CASE WHEN attempts>=2 THEN 2 ELSE 0 END,
-                        due=?2 WHERE clip=?1 AND state=0",params![item.id,frames::now_ms()+15000])?;
+                let saved = engine.with(&a, |db| {
+                    if !g.valid(&a) {
+                        return Ok(());
+                    }
+                    let due = frames::now_ms() + 15000;
+                    if let Some(token) = item.detail {
+                        db.execute(
+                            "UPDATE clip_detail SET attempts=attempts+1,state=CASE WHEN attempts>=2 THEN 2 ELSE 0 END,
+                             due=?2 WHERE clip=?1 AND token=?3 AND state=0",
+                            params![item.id, due, token],
+                        )?;
+                    } else {
+                        db.execute(
+                            "UPDATE clip_index SET attempts=attempts+1,state=CASE WHEN attempts>=2 THEN 2 ELSE 0 END,
+                             due=?2 WHERE clip=?1 AND state=0",
+                            params![item.id, due],
+                        )?;
+                    }
                     Ok(())
                 });
                 if saved.is_err() {

@@ -26,6 +26,12 @@ import { Automation } from "./automation";
 type Scope = "local" | "archive";
 type Queue = {
   queued: number;
+  detail?: {
+    indexed: number;
+    total: number;
+    failed: number;
+    percent: number | null;
+  };
   indexed: number;
   total: number;
   failed: number;
@@ -34,6 +40,7 @@ type Queue = {
 };
 type Status = {
   ready: boolean;
+  detail?: boolean;
   working: Scope | null;
   scanning: boolean;
   scannedAt: number | null;
@@ -101,6 +108,41 @@ function useProgress(active: boolean, revision?: string) {
   return { data, fault, busy, control };
 }
 type Progress = ReturnType<typeof useProgress>;
+
+function coverageSummary(status: Status | undefined, includeArchive: boolean) {
+  if (!status?.ready) return { text: "Index status", done: false };
+  const queues = [status.local];
+  if (includeArchive && status.archive) queues.push(status.archive);
+  const indexed = queues.every((q) => q.indexed === q.total);
+  if (indexed && status.detail) {
+    const pending = queues.filter(
+      (q) => q.detail && q.detail.indexed < q.detail.total,
+    );
+    if (pending.length) {
+      const q = pending.find((v) => !v.paused) ?? pending[0];
+      const title = q.detail?.failed
+        ? "Check failed"
+        : q.paused
+          ? "Check paused"
+          : q === status.local
+            ? "Motion check"
+            : "Archive motion";
+      return { text: title + " · " + q.detail?.percent + "%", done: false };
+    }
+  }
+  const text = queues
+    .map((q, i) =>
+      q.percent == null
+        ? ""
+        : (q.paused ? "Paused" : i ? "Archive" : "Local") +
+          " · " +
+          q.percent +
+          "%",
+    )
+    .filter(Boolean)
+    .join(" · ");
+  return { text: text || "Index status", done: indexed && !!text };
+}
 
 function ArchiveChoice({
   item,
@@ -266,6 +308,8 @@ function IndexProgress({
   const q = data?.[scope];
   const title = scope === "local" ? "Local recordings" : "Archive";
   const value = q?.percent;
+  const detail = data?.detail && q?.detail?.total ? q.detail : undefined;
+  const checking = detail && detail.total > detail.indexed + detail.failed;
   const running = data?.working === scope;
   const label = q?.paused
     ? "Paused"
@@ -275,11 +319,13 @@ function IndexProgress({
         ? "Indexing"
         : q?.queued
           ? "Queued"
-          : q?.failed
-            ? "Needs attention"
-            : q?.total
-              ? "Up to date"
-              : "No clips";
+          : checking
+            ? "Checking movement"
+            : q?.failed || detail?.failed
+              ? "Needs attention"
+              : q?.total
+                ? "Up to date"
+                : "No clips";
   return (
     <section className="index-status" aria-label={title}>
       <div className="spread">
@@ -306,6 +352,26 @@ function IndexProgress({
             (q.failed ? " · " + q.failed.toLocaleString() + " failed" : "")
           : "Counting eligible recordings…"}
       </p>
+      {data?.ready && detail && (
+        <div>
+          <div className="meter">
+            <b>{detail.percent ?? 0}%</b>
+            <progress
+              max={100}
+              value={detail.percent ?? 0}
+              aria-label={title + " movement checked"}
+            />
+          </div>
+          <p>
+            Checked {detail.indexed.toLocaleString()} of{" "}
+            {detail.total.toLocaleString()} clips with movement for brief
+            appearances.
+            {detail.failed
+              ? " " + detail.failed.toLocaleString() + " failed."
+              : ""}
+          </p>
+        </div>
+      )}
       {q && (
         <div className="plugactions">
           <button
@@ -315,7 +381,7 @@ function IndexProgress({
             {q.paused ? <Play /> : <Pause />}
             {q.paused ? "Resume" : "Pause"} {scope} indexing
           </button>
-          {!!q.failed && (
+          {(!!q.failed || !!detail?.failed) && (
             <button disabled={busy} onClick={() => control("retry", scope)}>
               Retry failed clips
             </button>
@@ -440,7 +506,7 @@ export function Workbench({
   );
   const active = !!item?.enabled && !!item?.worker?.online;
   const progress = useProgress(active, item?.revision);
-  const local = progress.data?.local;
+  const summary = coverageSummary(progress.data, !!item?.selection.archive);
   const assigned = cams.filter((c) => item?.selection.cameras.includes(c.id));
   const target = targets[page];
   const excluded =
@@ -463,13 +529,8 @@ export function Workbench({
         active &&
         page !== "coverage" && (
           <button className="coverage-link" onClick={() => go("coverage")}>
-            {local?.percent === 100 ? <CircleCheck /> : <Film />}
-            {local?.percent == null
-              ? "Index status"
-              : (local.paused ? "Paused · " : "Local · ") + local.percent + "%"}
-            {progress.data?.archive?.percent != null && item?.selection.archive
-              ? " · Archive " + progress.data.archive.percent + "%"
-              : ""}
+            {summary.done ? <CircleCheck /> : <Film />}
+            {summary.text}
             <ChevronRight />
           </button>
         )

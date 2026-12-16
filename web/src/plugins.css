@@ -496,6 +496,7 @@
   overflow: hidden;
 }
 .review-screen {
+  position: relative;
   aspect-ratio: 16/9;
   overflow: hidden;
   background: #05070a;
@@ -503,13 +504,27 @@
   display: grid;
   place-items: center;
 }
+.review-screen canvas,
 .review-screen video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   min-height: 0;
   max-height: 100%;
   pointer-events: none;
+}
+.review-screen video[aria-hidden="true"] {
+  opacity: 0;
+}
+.review-screen small.review-buffer {
+  position: absolute;
+  bottom: 8px;
+  padding: 4px 8px;
+  background: #05070ac7;
+  color: #fff;
+  border-radius: 5px;
 }
 .review-screen small {
   padding: 16px;

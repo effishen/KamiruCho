@@ -155,7 +155,7 @@ fn observations(
     let db = index::open(root)?;
     let mut query = db.prepare(
         "SELECT stamp,body FROM observations o
-        WHERE camera=?1 AND stamp>=?2 AND stamp<?3
+        WHERE camera=?1 AND stamp>=?2 AND stamp<?3 AND o.body->>'detail' IS NULL
         AND (?4 OR clip='' OR EXISTS(SELECT 1 FROM clip_index i WHERE i.clip=o.clip AND remote=0))
         ORDER BY stamp,rowid",
     )?;

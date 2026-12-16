@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.26 · Development preview
+
+- Select **Reverse play** beside Play to change direction at the selected timeline speed. Select the active button again to pause.
+- Preload adjoining clips and keep the last decoded picture visible during a short handoff. Show buffering, gaps and errors separately. At 4× or faster, new multi-camera HEVC previews use up to 960 × 540 pixels. Originals and exports retain their resolution.
+- With Intelligence 0.1.0-dev.5, search for sustained brightening or dimming, compare nearby camera results and start review ten seconds before a match.
+- Separate likely person sightings from uncertain detections. Check recorded movement for brief appearances after routine indexing and show its progress in Coverage.
+
 ## 0.1.0-dev.25 · Development preview
 
 - Check the version numbers of available Recording releases even when GitHub returns an older release first. Recording and Plugins now share the same release selection and signature checks.

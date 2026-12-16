@@ -35,6 +35,8 @@ type Query = {
   similarity?: number;
   oldestFirst?: boolean;
   recordedOnly?: boolean;
+  likelyOnly?: boolean;
+  lighting?: "brighter" | "darker" | "either";
 };
 type Reply = {
   intent: "clarify" | "search" | "proposal" | "time";
@@ -57,6 +59,24 @@ type Turn = {
   answer: string;
   match?: { stamp: number; camera: string };
 };
+// Several cameras can record the same change at slightly different times.
+// Keep the individual samples selectable and group only the links above them.
+function lightGroups(rows: Observation[]) {
+  const groups: { first: Observation; cameras: Set<string> }[] = [];
+  for (const row of rows) {
+    const prev = groups.at(-1);
+    if (
+      prev &&
+      prev.first.lighting?.direction === row.lighting?.direction &&
+      Math.abs(row.stamp - prev.first.stamp) <= 12000 &&
+      !prev.cameras.has(row.camera)
+    ) {
+      prev.cameras.add(row.camera);
+    } else groups.push({ first: row, cameras: new Set([row.camera]) });
+  }
+  return groups;
+}
+
 export function Intelligence({
   cams,
   days,
@@ -246,8 +266,9 @@ export function Intelligence({
       wait("");
     }
   }
-  async function send(propose = false, more = false) {
-    if (busy || (!more && !text.trim())) return;
+  async function send(propose = false, more = false, toggleEvidence = false) {
+    const repeat = more || toggleEvidence;
+    if (busy || (repeat ? !query || !last : !text.trim())) return;
     explain(undefined);
     wait(
       more
@@ -260,10 +281,12 @@ export function Intelligence({
     tell("");
     job.current++;
     try {
-      const body = more
+      const body = repeat
         ? {
             op: oldest ? "later" : "earlier",
-            query: { ...query, cursor: samples?.cursor },
+            query: toggleEvidence
+              ? { ...query, likelyOnly: !query?.likelyOnly, cursor: undefined }
+              : { ...query, cursor: samples?.cursor },
           }
         : {
             op: "ask",
@@ -284,18 +307,24 @@ export function Intelligence({
       const data: Reply = await api("intelligence", body);
       answer(data);
       if (data.intent !== "clarify") draft(data.draft);
-      const question = more && last ? last.question : text.trim();
+      const question = repeat && last ? last.question : text.trim();
       const match = data.samples?.results[0];
       add((p) => [
         ...p.slice(-11),
         {
           question,
-          page: more ? nextPage : undefined,
+          page: more
+            ? nextPage
+            : toggleEvidence
+              ? data.query?.likelyOnly
+                ? "Likely sightings"
+                : "All detections"
+              : undefined,
           answer: data.note,
           match: match && { camera: match.camera, stamp: match.stamp },
         },
       ]);
-      if (!more) write("");
+      if (!repeat) write("");
       const first = data.point || data.samples?.results[0];
       if (first) select(first);
       else if (data.intent !== "clarify") {
@@ -530,6 +559,7 @@ export function Intelligence({
         <div className="vision-tools prompts">
           {[
             "When was a person first seen?",
+            "When did the lights turn on?",
             "What changed today?",
             "How many people were seen?",
             "Notify me if a dog stays for 2 minutes",
@@ -562,6 +592,25 @@ export function Intelligence({
             </p>
           )}
           <p>{last.answer}</p>
+          {query?.lighting && samples?.results.length ? (
+            <div className="vision-tools light-groups">
+              {lightGroups(samples.results).map(({ first, cameras }) => (
+                <button
+                  key={first.camera + first.stamp}
+                  disabled={!!busy}
+                  onClick={() => inspect(first)}
+                >
+                  {first.lighting?.direction === "brighter"
+                    ? "Brighter"
+                    : "Darker"}{" "}
+                  · {when(first.stamp)} ·{" "}
+                  {cameras.size === 1
+                    ? caption(first.camera)
+                    : cameras.size + " cameras"}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {query && (
             <small>
               {[
@@ -572,7 +621,18 @@ export function Intelligence({
                 oldest ? "Oldest first" : "Newest first",
                 reply?.zone,
                 query.color,
-                query.label,
+                query.label === "person"
+                  ? query.likelyOnly
+                    ? "Likely person sightings"
+                    : "All person detections"
+                  : query.label,
+                query.lighting === "brighter"
+                  ? "Lights on"
+                  : query.lighting === "darker"
+                    ? "Lights off"
+                    : query.lighting
+                      ? "Lighting changes"
+                      : "",
                 query.state,
                 query.reference ? "Similarity ≥ " + query.similarity + "%" : "",
                 when(query.since) + " – " + when(query.until),
@@ -583,6 +643,16 @@ export function Intelligence({
           )}
           <div className="model-controls">
             <small>Built-in engine</small>
+            {query?.label === "person" && (
+              <button
+                disabled={!!busy}
+                onClick={() => send(false, false, true)}
+              >
+                {query.likelyOnly
+                  ? "Include uncertain detections"
+                  : "Show likely sightings"}
+              </button>
+            )}
             <button
               disabled={!!busy}
               onClick={() => editQuestion(last.question)}
@@ -716,6 +786,16 @@ export function Intelligence({
                     {when(r.stamp)} · {caption(r.camera)}
                   </button>
                   <div className="vision-tools">
+                    {r.lighting && (
+                      <small>
+                        {r.lighting.direction === "brighter"
+                          ? "Brighter"
+                          : "Darker"}{" "}
+                        · Estimated brightness{" "}
+                        {Math.round((r.lighting.before * 100) / 255)}% →{" "}
+                        {Math.round((r.lighting.after * 100) / 255)}%
+                      </small>
+                    )}
                     {r.objects.slice(0, 8).map((o, j) => (
                       <button
                         key={j}
@@ -732,8 +812,12 @@ export function Intelligence({
                     ))}
                   </div>
                   <small>
-                    {r.model} · {r.version}
-                    {r.gap ? " · New sequence" : ""}
+                    {r.lighting ? "Scene comparison" : r.model} · {r.version}
+                    {r.detail
+                      ? " · Closer motion check"
+                      : r.gap
+                        ? " · New sequence"
+                        : ""}
                   </small>
                 </div>
               ))}
@@ -778,6 +862,18 @@ export function Intelligence({
                 waiting={missing || "Opening…"}
               />
               <div className="vision-tools prompts">
+                {playback && (
+                  <button
+                    onClick={() =>
+                      nav.go("timeline", {
+                        clip: playback.clip,
+                        stamp: Math.max(0, anchor.stamp - 10000),
+                      })
+                    }
+                  >
+                    Review 10 seconds earlier
+                  </button>
+                )}
                 <button
                   onClick={() =>
                     nav.go("visual", {

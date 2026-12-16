@@ -50,12 +50,27 @@ export type Cam = {
   delete?: boolean;
 };
 export async function api(path: string, body?: unknown) {
-  const r = await fetch("/api/" + path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
-    body: JSON.stringify(body),
-    keepalive: path.startsWith("move/") || path === "control",
-  });
+  const send = () =>
+    fetch("/api/" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", "X-Kamiru": "1" },
+      body: JSON.stringify(body),
+      keepalive: path.startsWith("move/") || path === "control",
+    });
+  let r = await send();
+  // A simultaneous batch of clip reads can briefly fill the media slots.
+  // Retry only catalogue reads, never a command that mutates recordings.
+  const operation =
+    path === "recordings" && body && typeof body === "object" && "op" in body
+      ? body.op
+      : undefined;
+  if (operation === "list" || operation === "timeline") {
+    for (const delay of [125, 250, 500, 1000]) {
+      if (r.status !== 429) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      r = await send();
+    }
+  }
   if (r.status === 401 && path !== "login" && path !== "site")
     location.reload();
   if (r.status === 412 && (path === "plugins" || path.startsWith("device/")))
