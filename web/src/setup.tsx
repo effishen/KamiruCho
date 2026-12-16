@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState } from "react";
 import { CameraSettings } from "./preferences";
 import type { Orientation } from "./orientation";
@@ -319,13 +320,16 @@ export function Setup({
     rename(c?.name || "");
     go(c ? "edit" : "connect");
   }
+  const { ask } = useNav();
   async function operate(action: string, orientation?: Orientation) {
     if (!edit) return;
     if (
       action === "remove" &&
-      !confirm(
-        "Disconnect this camera and clear its live access and assignments? KamiruCho will remember its name, orientation, local presets and saved device settings. Its login will be removed. Existing recordings and retention settings remain.",
-      )
+      !(await ask(
+        "Remove “" + edit.name + "”?",
+        "Disconnect the camera and remove its login, live access and assignments. KamiruCho will remember its name, orientation, local presets and saved device settings. Existing recordings and retention settings remain.",
+        "Remove camera",
+      ))
     )
       return;
     setBusy(true);

@@ -67,7 +67,8 @@ type Edit = (
   extra?: object,
 ) => Promise<boolean>;
 
-export function useRegistry(active: boolean) {
+export function useRegistry(active: boolean, initial = "") {
+  const nav = useNav();
   const [items, set] = useState<Item[]>([]);
   const [loaded, mark] = useState(false);
   const [available, local] = useState<Pack[]>([]);
@@ -76,7 +77,7 @@ export function useRegistry(active: boolean) {
   const [fault, warn] = useState("");
   const [quarantined, block] = useState(0);
   const [notice, say] = useState("");
-  const [selected, focus] = useState("");
+  const [selected, focus] = useState(initial);
   const n = useRef(0);
   useEffect(() => {
     if (!notice) return;
@@ -115,6 +116,76 @@ export function useRegistry(active: boolean) {
     }
   };
   const edit: Edit = async (action, item, extra = {}) => {
+    const smart = item?.pack.manifest.id === "effishen.intelligence";
+    if (item) {
+      const name = label(item.pack);
+      if (
+        action === "disable" &&
+        !(await nav.ask(
+          "Disable " + name + "?",
+          smart
+            ? "Live analysis, recording indexing, searches and rules will stop until you enable Intelligence again. Camera choices, settings and indexed results stay saved. Recording continues independently."
+            : "This stops the " +
+                item.pack.manifest.packageType +
+                " and keeps it off after a restart. Its settings and camera assignments stay saved.",
+          "Disable " + name,
+        ))
+      )
+        return false;
+      if (
+        action === "stop" &&
+        !(await nav.ask(
+          "Stop " + name + "?",
+          "Its features will be unavailable until you start it again or restart KamiruCho. Settings and assignments stay saved.",
+          "Stop " + name,
+        ))
+      )
+        return false;
+      if (
+        action === "restart" &&
+        !(await nav.ask(
+          "Restart " + name + "?",
+          "This briefly interrupts its features. Settings and assignments stay saved.",
+          "Restart " + name,
+        ))
+      )
+        return false;
+      if (action === "remove") {
+        const keep = "keep" in extra && extra.keep === true;
+        const effect = smart
+          ? "This stops analysis and removes camera assignments, saved models and server keys. Recordings and CLI sign-ins are unchanged. "
+          : "This stops the " +
+            item.pack.manifest.packageType +
+            " and removes its camera assignments and access. ";
+        if (
+          !(await nav.ask(
+            "Remove " + name + "?",
+            effect +
+              (keep
+                ? smart
+                  ? "Keep settings, indexed results and paused rules for a future install."
+                  : "Keep saved settings for a future install."
+                : smart
+                  ? "Permanently delete settings, indexed results, rules and alerts."
+                  : "Permanently delete its settings and data."),
+            keep ? "Remove " + name : "Remove and delete data",
+          ))
+        )
+          return false;
+      }
+      if (
+        item.selection.archive === true &&
+        (action === "archives" || action === "enable") &&
+        "archive" in extra &&
+        extra.archive === false &&
+        !(await nav.ask(
+          "Stop including archives?",
+          "Intelligence will stop reading archives and remove archive-only search results. Archived recordings stay in place.",
+          "Stop including archives",
+        ))
+      )
+        return false;
+    }
     working(true);
     n.current++;
     warn("");
@@ -128,6 +199,8 @@ export function useRegistry(active: boolean) {
       });
       if (v.installed) set(v.installed);
       if (action === "remove") focus("");
+      if (smart && ["stop", "disable", "remove"].includes(action))
+        nav.resetIntelligence();
       if (action === "install") select(undefined);
       say(
         v.message ||
@@ -644,19 +717,7 @@ export function Extension({
           Keep settings and data
         </label>
         <p>Removal clears assignments and revokes access.</p>
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (
-              confirm(
-                keep
-                  ? "Remove this extension and retain its data?"
-                  : "Remove the extension and permanently delete its data?",
-              )
-            )
-              edit("remove", item, { keep });
-          }}
-        >
+        <button disabled={busy} onClick={() => edit("remove", item, { keep })}>
           <Trash2 />
           Remove {label(pack)}
         </button>
@@ -678,6 +739,7 @@ export function Assignments({
   busy: boolean;
   setRecording: (ids: string[]) => void;
 }) {
+  const nav = useNav();
   const [pending, tick] = useState<{
     camera: string;
     app: string;
@@ -745,14 +807,29 @@ export function Assignments({
                             : a.cameras.includes(c.id)
                         }
                         disabled={busy || registry.busy}
-                        onChange={(e) => {
+                        onChange={async (e) => {
+                          const checked = e.target.checked;
+                          if (
+                            !checked &&
+                            a.key !== "effishen.recording" &&
+                            !(await nav.ask(
+                              "Remove “" + c.name + "” from " + a.name + "?",
+                              a.key === "effishen.intelligence"
+                                ? "This camera will leave live analysis and recording searches. Its active rules will pause. Recordings stay in place."
+                                : a.key === "effishen.tapo"
+                                  ? "The driver will lose access to this camera. Reassigning it may require trusting its certificate again."
+                                  : "This extension will lose access to the camera. The camera stays in KamiruCho.",
+                              "Remove assignment",
+                            ))
+                          )
+                            return;
                           tick({
                             camera: c.id,
                             app: a.key,
-                            value: e.target.checked,
+                            value: checked,
                           });
                           a.set(
-                            e.target.checked
+                            checked
                               ? [...a.cameras, c.id]
                               : a.cameras.filter((id) => id !== c.id),
                           );

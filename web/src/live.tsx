@@ -140,29 +140,82 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         if (["failed", "disconnected"].includes(peer.connectionState))
           restart();
       };
-      const stream = new MediaStream();
+      let stream = new MediaStream();
+      let negotiated = false,
+        presented = 0,
+        checking = false,
+        refreshed = false;
+      function attach() {
+        // Share one media element binding across both tracks.
+        if (
+          !negotiated ||
+          !valid() ||
+          el.srcObject === stream ||
+          !stream.getVideoTracks().length
+        )
+          return;
+        const source = stream;
+        el.srcObject = source;
+        last = performance.now();
+        frame = el.requestVideoFrameCallback(received);
+        el.play().catch(() => {
+          if (!valid() || el.srcObject !== source) return;
+          el.muted = true;
+          el.play().catch(() => {});
+        });
+      }
       peer.ontrack = (e) => {
-        if (valid()) {
-          stream.addTrack(e.track);
-          el.srcObject = stream;
-          el.play().catch(() => {
-            el.muted = true;
-            el.play().catch(() => {});
-          });
-        }
+        if (!valid()) return;
+        stream.addTrack(e.track);
+        attach();
       };
       const received = () => {
         if (!valid()) return;
         last = performance.now();
-        seen = true;
-        backoff = 900;
-        setStatus("Live");
+        // A single poster frame can appear even if the renderer is stuck.
+        presented++;
+        if (presented >= 2) {
+          seen = true;
+          backoff = 900;
+          setStatus("Live");
+        }
         frame = el.requestVideoFrameCallback(received);
       };
+      // Occasionally WebKit starts decoding but paints only the first frame.
+      // Rebind the same tracks once, without opening another camera session.
+      async function checkPresentation() {
+        if (checking || refreshed || document.hidden || el.srcObject !== stream)
+          return;
+        checking = true;
+        const before = presented;
+        try {
+          const stats = await peer.getStats();
+          if (!valid() || before !== presented || document.hidden) return;
+          let decoded = 0;
+          stats.forEach((r) => {
+            if (
+              r.type === "inbound-rtp" &&
+              (r.kind === "video" || r.mediaType === "video")
+            )
+              decoded = Math.max(decoded, r.framesDecoded ?? 0);
+          });
+          if (decoded < 6) return;
+          refreshed = true;
+          el.cancelVideoFrameCallback(frame);
+          presented = 0;
+          stream = new MediaStream(stream.getTracks());
+          attach();
+        } catch {
+          // Keep the ordinary connection watchdog when stats are unavailable.
+        } finally {
+          checking = false;
+        }
+      }
       let pending = false,
         checked = 0;
       watch = window.setInterval(() => {
         const age = performance.now() - last;
+        if (!seen && age > 600) void checkPresentation();
         if (seen && age > 2500) setStatus((s) => (s === "Live" ? "Frozen" : s));
         if (age > 2500 && !pending && performance.now() - checked > 2500) {
           pending = true;
@@ -211,7 +264,8 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         if (!valid()) return release(answer.viewer);
         viewer = answer.viewer;
         await peer.setRemoteDescription(answer);
-        if (valid()) frame = el.requestVideoFrameCallback(received);
+        negotiated = true;
+        attach();
       } catch {
         restart();
       }
@@ -315,6 +369,8 @@ export function Tile({
     }
     function outside(e: Event) {
       const node = e.target;
+      if (node instanceof Element && node.closest("dialog.confirmation"))
+        return;
       if (node instanceof Element && tile.current?.contains(node)) {
         if (node.closest(".pad, .move-panel, [data-ptz-trigger]")) return;
         if (ptz.aim && node.closest(".picture")) return;
@@ -322,6 +378,11 @@ export function Tile({
       dismiss();
     }
     function escape(e: KeyboardEvent) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("dialog.confirmation")
+      )
+        return;
       if (e.key === "Escape") {
         e.stopPropagation();
         dismiss();

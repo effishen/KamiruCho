@@ -30,6 +30,45 @@ impl Sequence {
     }
 }
 
+/// Advance only on a new presentation time. Both supported video payloads
+/// use a 90 kHz clock. A stall can leave every packet number consecutive.
+#[derive(Default)]
+pub struct VideoTime(Option<(u32, u32)>);
+
+impl VideoTime {
+    pub fn input(&mut self, packet: &[u8]) -> u64 {
+        if packet.len() < 12 || packet[0] >> 6 != 2 {
+            return 0;
+        }
+        let read =
+            |i: usize| u32::from_be_bytes([packet[i], packet[i + 1], packet[i + 2], packet[i + 3]]);
+        self.advance(read(8), read(4))
+    }
+
+    pub fn parsed(&mut self, ms: u64) -> u64 {
+        self.advance(0, (ms as u32).wrapping_mul(90))
+    }
+
+    fn advance(&mut self, id: u32, stamp: u32) -> u64 {
+        let mut elapsed = 0;
+        if let Some((source, last)) = self.0
+            && id == source
+        {
+            // Ignore slices of the same picture and small reordering. A much
+            // larger jump indicates a clock reset, not an interval to report.
+            if last.wrapping_sub(stamp) <= 90_000 {
+                return 0;
+            }
+            let ticks = stamp.wrapping_sub(last);
+            if ticks <= 90_000 * 60 {
+                elapsed = u64::from(ticks) / 90
+            }
+        }
+        self.0 = Some((id, stamp));
+        elapsed
+    }
+}
+
 #[derive(Default)]
 pub struct Clock {
     last: Option<(u64, u16, u32, Instant)>,

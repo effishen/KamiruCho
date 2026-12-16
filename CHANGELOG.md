@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-dev.23 · Development preview
+
+- Show a three-second notice on manual terminal starts with instructions to enable startup at boot using `./kamirucho.sh --install-service`. Installed services and scripts skip the wait.
+- Right-click a live picture and open **Presets**. Save the current direction by name in KamiruCho or recall a saved position. Restricted viewers see only their assigned positions.
+- Manage Intelligence from **Settings → Plugins → Intelligence**. Coverage links directly there. Disabling or removing a plugin now requires confirmation. Cancelling leaves the current settings in place.
+- Review the consequences before stopping recording, changing expiry to delete clips, removing saved items, deleting rules or revoking access.
+- Finish an H.264 recording at a complete picture boundary when stopped between slices.
+- Open **Intelligence → AI Models** to choose the built-in engine or optional models separately for search results, alerts and individual stills. Detection, indexing and rules stay local.
+- Enter a private server address to list compatible models automatically. HTTPS is preferred. A private HTTP address needs explicit approval before lookup.
+- Prepare the optional Claude Code and Codex programs through the launcher. Sign in separately under AI Models and review text before sending it. CLI accounts cannot receive stills, recordings or audio.
+- Recover an initial playback freeze in WebKit by reattaching the same media tracks when the browser decodes video but stops displaying frames.
+- Check **Settings → System health** for video intervals over 500 ms, even when packet numbers remain consecutive.
+
 ## 0.1.0-dev.22 · Development preview
 
 - Open Live, Recordings and Intelligence as full pages. Jump from a camera to its recordings, investigate a clip and return at the selected time. Manage plugins and hardware drivers separately under Settings.

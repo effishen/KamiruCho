@@ -19,6 +19,7 @@ import {
 } from "./extensions";
 import { Workspace, useNav } from "./navigation";
 import { Intelligence } from "./intelligence";
+import { Models } from "./model";
 import { Vision } from "./vision";
 import { Automation } from "./automation";
 
@@ -182,9 +183,22 @@ function ArchiveChoice({
 
 function Sources({ item, registry, cams }: { cams: Cam[] } & Inputs) {
   const { selection } = item;
+  const { ask } = useNav();
   const ids = selection.cameras;
   const [pending, pendingSelection] = useState<string[]>();
   async function save(cameras: string[]) {
+    const excluded = cams.find(
+      (c) => ids.includes(c.id) && !cameras.includes(c.id),
+    );
+    if (
+      excluded &&
+      !(await ask(
+        "Exclude “" + excluded.name + "” from Intelligence?",
+        "This camera will leave live analysis and recording searches. Its active rules will pause. Recordings stay in place.",
+        "Exclude camera",
+      ))
+    )
+      return;
     pendingSelection(cameras);
     try {
       await registry.edit("save", item, {
@@ -318,6 +332,7 @@ function Coverage({
   cams,
   progress,
 }: Inputs & { cams: Cam[]; progress: Progress }) {
+  const nav = useNav();
   const { data, busy, control } = progress;
   const archive = item.selection.archive;
   return (
@@ -397,9 +412,11 @@ function Coverage({
       <div className="plugactions">
         <button
           disabled={registry.busy}
-          onClick={() => registry.edit("disable", item)}
+          onClick={() =>
+            nav.go("plugins", { extension: item.pack.manifest.id })
+          }
         >
-          Disable Intelligence
+          Manage plugin
         </button>
       </div>
     </div>
@@ -440,6 +457,7 @@ export function Workbench({
         ["rules", "Rules"],
         ["alerts", "Alerts", unread],
         ["coverage", "Coverage"],
+        ["models", "AI Models"],
       ]}
       tools={
         active &&
@@ -481,9 +499,53 @@ export function Workbench({
             </button>
           </div>
         )}
-        {item && inputs && !item.enabled && (
+        {item && !item.enabled && page === "models" && (
           <div className="intro">
-            <h2>Set up Intelligence</h2>
+            <h2>AI Models</h2>
+            <p>
+              Intelligence is off. When you enable it, the built-in engine
+              handles detection, search and alerts locally. No extra model or
+              account is required.
+            </p>
+            <p>
+              You can then add a local server, Claude Code or ChatGPT via Codex
+              for optional explanations. Only local image models can review a
+              still.
+            </p>
+            <button className="primary" onClick={() => go("coverage")}>
+              Review coverage
+            </button>
+          </div>
+        )}
+        {item && !item.enabled && page !== "coverage" && page !== "models" && (
+          <div className="intro">
+            <h2>Intelligence is off</h2>
+            <p>
+              Live analysis, indexing and rules are off. Your recording settings
+              stay the same. Review camera coverage and archive access before
+              enabling Intelligence.
+            </p>
+            <div className="plugactions">
+              <button className="primary" onClick={() => go("coverage")}>
+                Review coverage
+              </button>
+              <button onClick={() => go("live")}>Back to Live</button>
+            </div>
+          </div>
+        )}
+        {item && inputs && !item.enabled && page === "coverage" && (
+          <div className="intro">
+            <div className="spread">
+              <h2>Set up Intelligence</h2>
+              <button
+                onClick={() => {
+                  nav.resetIntelligence();
+                  go("live");
+                }}
+              >
+                Back to Live
+              </button>
+            </div>
             <p>
               One switch covers live analysis, existing and new local
               recordings, search, rules and alerts. Creating or enabling a rule
@@ -521,8 +583,10 @@ export function Workbench({
         )}
         {item && inputs && active && (
           <>
-            {item.selection.archive == null && <ArchiveChoice {...inputs} />}
-            {page !== "coverage" && !assigned.length && (
+            {page !== "models" && item.selection.archive == null && (
+              <ArchiveChoice {...inputs} />
+            )}
+            {page !== "coverage" && page !== "models" && !assigned.length && (
               <p>No cameras included. Select cameras in Coverage.</p>
             )}
             {excluded && (
@@ -541,6 +605,7 @@ export function Workbench({
               {page === "coverage" && (
                 <Coverage {...inputs} cams={cams} progress={progress} />
               )}
+              {page === "models" && <Models />}
               {seen.has("search") && (
                 <Preserve
                   mode={page === "search" && !excluded ? "visible" : "hidden"}

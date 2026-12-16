@@ -1,9 +1,11 @@
+import { useNav } from "./navigation";
 import { useState, useEffect } from "react";
 import { KeyRound, LogOut, X, Monitor } from "lucide-react";
 import { api } from "./live";
 
 type Login = { id: string; remaining: number; current: boolean };
 export function Account({ close, name }: { close: () => void; name: string }) {
+  const { ask } = useNav();
   const [sessions, update] = useState<Login[]>([]),
     [error, fail] = useState(""),
     [busy, work] = useState(false);
@@ -18,6 +20,14 @@ export function Account({ close, name }: { close: () => void; name: string }) {
     void check();
   }, []);
   async function revoke(id: string) {
+    if (
+      !(await ask(
+        "Sign out this session?",
+        "That browser will lose camera access until it signs in again. This session stays open.",
+        "Sign out session",
+      ))
+    )
+      return;
     fail("");
     work(true);
     try {

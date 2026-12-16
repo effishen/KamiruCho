@@ -521,6 +521,65 @@ async fn supervise(
         tokio::select! {_=stop.changed()=>break,_=tokio::time::sleep(retry)=>{}}
     }
 }
+// Recording API 1 takes one AVC NAL per message. Stop and reconnect can
+// arrive between the slices of a single picture. Keep those NALs together
+// until the parser marks the last one. On senders without a marker the next
+// presentation timestamp closes the previous picture. At shutdown, discard
+// only the unconfirmed tail. PCMA and HEVC already arrive as whole units.
+#[derive(Default)]
+struct AvcPicture {
+    units: Vec<gstreamer::Buffer>,
+    bytes: usize,
+    pts: u64,
+}
+impl AvcPicture {
+    async fn flush(&mut self, input: &mut tokio::process::ChildStdin) -> Result<()> {
+        for nal in self.units.drain(..) {
+            write_unit(input, 0, self.pts, &nal).await?;
+        }
+        self.bytes = 0;
+        Ok(())
+    }
+
+    async fn push(
+        &mut self,
+        input: &mut tokio::process::ChildStdin,
+        pts: u64,
+        nal: gstreamer::Buffer,
+    ) -> Result<()> {
+        if self.pts != pts && !self.units.is_empty() {
+            self.flush(input).await?;
+        }
+        self.pts = pts;
+        self.bytes = self.bytes.saturating_add(nal.size());
+        if self.bytes > 8 * 1024 * 1024 || self.units.len() >= 1024 {
+            return err("AVC picture limit");
+        }
+        let complete = nal.flags().contains(gstreamer::BufferFlags::MARKER);
+        self.units.push(nal);
+        if complete {
+            self.flush(input).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn write_unit(
+    input: &mut tokio::process::ChildStdin,
+    kind: u8,
+    pts: u64,
+    buffer: &gstreamer::Buffer,
+) -> Result<()> {
+    let data = buffer.map_readable()?;
+    let mut header = [0u8; 13];
+    header[0] = kind;
+    header[1..9].copy_from_slice(&pts.to_be_bytes());
+    header[9..].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    input.write_all(&header).await?;
+    input.write_all(&data).await?;
+    Ok(())
+}
+
 async fn capture(
     a: &App,
     pkg: &Package,
@@ -540,6 +599,7 @@ async fn capture(
     let mut feed = a.streams.record(c);
     let mut last = Instant::now();
     let mut pts_video = 0;
+    let mut avc = AvcPicture::default();
     let mut healthy = true;
     let mut writing = false;
     let mut supported = true;
@@ -577,13 +637,12 @@ async fn capture(
                 if last.elapsed()>Duration::from_secs(7) || (matches!(kind,0|3) && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}
                 if kind==1 && !audio{continue;}
                 if matches!(kind,0|3){last=Instant::now();pts_video=pts;}
-                let data=buf.map_readable()?;
-                let mut header=[0u8;13];header[0]=kind;
-                header[1..9].copy_from_slice(&pts.to_be_bytes());
-                header[9..].copy_from_slice(&(data.len() as u32).to_be_bytes());
                 timeout(Duration::from_secs(4),async{
-                    input.write_all(&header).await?;
-                    input.write_all(&data).await
+                    if kind==0 {
+                        avc.push(&mut input,pts,buf).await
+                    } else {
+                        write_unit(&mut input,kind,pts,&buf).await
+                    }
                 }).await??;
             }
         }

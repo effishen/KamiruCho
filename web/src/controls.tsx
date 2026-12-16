@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState, useRef, useCallback, useEffect } from "react";
 import {
   ChevronUp,
@@ -428,91 +429,60 @@ function PresetEditor({
   selected: string;
   saved: (data: State & { selected: string }) => void;
 }) {
-  const [mode, edit] = useState<"" | "save" | "rename" | "remove">(""),
-    [name, change] = useState(""),
-    [busy, wait] = useState(false),
-    [error, warn] = useState("");
-  const current = state.presets.find((p) => p.id === selected);
-  const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
-  async function apply(e: React.FormEvent) {
-    e.preventDefault();
-    if (!mode || busy) return;
+  const { ask } = useNav();
+  const [mode, edit] = useState<"" | "save" | "rename">("");
+  const [removing, wait] = useState(false);
+  const [error, warn] = useState("");
+  async function remove() {
+    if (
+      !current ||
+      removing ||
+      !(await ask(
+        "Delete “" + current.name + "”?",
+        "This removes the preset from KamiruCho. Viewers will lose access to this position. The camera will stay where it is.",
+        "Delete preset",
+      ))
+    )
+      return;
     wait(true);
     warn("");
     try {
-      const result = await api("positions/" + cam.id, {
-        action: mode,
-        name: mode === "remove" ? undefined : name.trim(),
-        id: mode === "save" ? undefined : selected,
-        confirm: mode === "remove" ? true : undefined,
-      });
-      saved(result);
-      edit("");
+      saved(
+        await api("positions/" + cam.id, {
+          action: "remove",
+          id: current.id,
+          confirm: true,
+        }),
+      );
     } catch (e) {
       warn((e as Error).message);
     } finally {
       wait(false);
     }
   }
+  const current = state.presets.find((p) => p.id === selected);
+  const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
   if (mode)
     return (
-      <form className="preset-form" onSubmit={apply}>
-        {mode === "remove" ? (
-          <small>
-            Delete “{current?.name}” from KamiruCho? Viewers will lose access to
-            this position.
-          </small>
-        ) : (
-          <label>
-            Preset name
-            <input
-              autoFocus
-              maxLength={48}
-              type="text"
-              required
-              value={name}
-              onChange={(e) => {
-                change(e.target.value);
-                warn("");
-              }}
-            />
-          </label>
-        )}
-        {mode === "save" && (
-          <small>
-            Save the physical direction in KamiruCho. Digital zoom is excluded.
-          </small>
-        )}
-        {error && <small role="alert">{error}</small>}
-        <div className="row">
-          <button
-            className="primary"
-            type="submit"
-            disabled={busy || (mode !== "remove" && !name.trim())}
-          >
-            {busy ? "Working…" : mode === "remove" ? "Delete" : "Save"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              edit("");
-              warn("");
-            }}
-          >
-            Cancel
-          </button>
-        </div>
-      </form>
+      <PresetForm
+        cam={cam}
+        mode={mode}
+        selected={selected}
+        initialName={mode === "save" ? "" : current?.name}
+        cancel={() => edit("")}
+        saved={(data) => {
+          saved(data);
+          edit("");
+        }}
+      />
     );
   return (
     <>
       {supported ? (
         <button
           className="save-position"
-          disabled={state.presets.length >= 128}
+          disabled={removing || state.presets.length >= 128}
           onClick={() => {
-            change("");
             edit("save");
           }}
         >
@@ -526,21 +496,99 @@ function PresetEditor({
       {current && (
         <div className="row edit-position">
           <button
+            disabled={removing}
             onClick={() => {
-              change(current.name);
               edit("rename");
             }}
           >
             <Pencil size={13} />
             Rename
           </button>
-          <button onClick={() => edit("remove")}>
+          <button disabled={removing} onClick={remove}>
             <Trash2 size={13} />
             Delete
           </button>
         </div>
       )}
+      {error && <small role="alert">{error}</small>}
     </>
+  );
+}
+
+export function PresetForm({
+  mode,
+  cam,
+  initialName = "",
+  selected = "",
+  cancel,
+  saved,
+  disabled = false,
+}: {
+  mode: "save" | "rename";
+  cam: Cam;
+  initialName?: string;
+  selected?: string;
+  cancel: () => void;
+  saved: (data: State & { selected: string }) => void;
+  disabled?: boolean;
+}) {
+  const [name, change] = useState(initialName);
+  const [busy, wait] = useState(false);
+  const [error, warn] = useState("");
+  async function apply(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || disabled) return;
+    wait(true);
+    warn("");
+    try {
+      const result = await api("positions/" + cam.id, {
+        action: mode,
+        name: name.trim(),
+        id: mode === "save" ? undefined : selected,
+      });
+      saved(result);
+    } catch (e) {
+      warn((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <form className="preset-form" onSubmit={apply}>
+      <label>
+        Preset name
+        <input
+          autoFocus
+          readOnly={busy}
+          maxLength={48}
+          type="text"
+          required
+          value={name}
+          onChange={(e) => {
+            change(e.target.value);
+            warn("");
+          }}
+        />
+      </label>
+      {mode === "save" && (
+        <small>
+          KamiruCho saves the camera’s direction. Digital zoom is excluded.
+        </small>
+      )}
+      {error && <small role="alert">{error}</small>}
+      <div className="row">
+        <button
+          className="primary"
+          type="submit"
+          disabled={busy || disabled || !name.trim()}
+        >
+          {busy ? "Working…" : "Save"}
+        </button>
+        <button type="button" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

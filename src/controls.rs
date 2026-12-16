@@ -165,6 +165,8 @@ pub(crate) fn list(c: &Camera, allowed: &[String]) -> Vec<serde_json::Value> {
 #[derive(serde::Deserialize)]
 pub struct PositionQuery {
     compare: Option<String>,
+    #[serde(default)]
+    saved: bool,
 }
 const POSITION_TOLERANCE: f32 = 0.002;
 
@@ -186,7 +188,13 @@ pub async fn positions(
     if query.compare.is_some() && !grant.preset_ids.is_empty() {
         return Err(StatusCode::FORBIDDEN);
     }
-    let feedback = if c.capabilities.feedback
+    // Opening the menu only needs the saved names from the encrypted record.
+    // Fetch position feedback when saving a direction or checking alignment.
+    if query.saved && query.compare.is_some() {
+        return Err(BAD);
+    }
+    let feedback = if !query.saved
+        && c.capabilities.feedback
         && grant.preset_ids.is_empty()
         && onvif::verify(&c).await.is_ok()
     {

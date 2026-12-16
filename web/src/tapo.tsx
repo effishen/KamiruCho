@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useEffect, useState } from "react";
 import { ShieldCheck, KeyRound, Radio } from "lucide-react";
 import type { Cam } from "./live";
@@ -142,7 +143,7 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
     previous: string;
     value: string;
   }>();
-  const [forget, ask] = useState(false);
+  const { ask } = useNav();
   const [busy, work] = useState("");
   const [message, say] = useState("");
   const [error, fail] = useState("");
@@ -162,7 +163,6 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
     work(action);
     say("");
     fail("");
-    ask(false);
     stage(undefined);
     try {
       if (action === "inspect") {
@@ -340,21 +340,22 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
             <>
               <Compatibility profile={profile} run={run} />
               <div className="plugactions">
-                <button onClick={() => ask(true)}>Forget certificate</button>
+                <button
+                  onClick={async () => {
+                    if (
+                      await ask(
+                        "Forget this certificate?",
+                        "Remove trust in this camera certificate. Verify the camera again before the next read.\n\nSHA-256 " +
+                          profile.fingerprint,
+                        "Remove trust",
+                      )
+                    )
+                      run("forget");
+                  }}
+                >
+                  Forget certificate
+                </button>
               </div>
-              {forget && (
-                <div className="tapo-confirm">
-                  <p>
-                    Remove this trusted certificate? Verify the device again
-                    before the next read.
-                  </p>
-                  <code>{profile.fingerprint}</code>
-                  <div className="plugactions">
-                    <button onClick={() => run("forget")}>Remove trust</button>
-                    <button onClick={() => ask(false)}>Cancel</button>
-                  </div>
-                </div>
-              )}
               {!profile.writable && (
                 <p>
                   Read only. To allow edits, open Settings → Drivers, enable

@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { api, type Cam } from "./live";
+import { ModelReview } from "./model-review";
 import { RuleEditor, type RulePlan, type Area } from "./rule";
 import { when, Scene, thumbnail, type Playback } from "./scene";
 import { useNav, type Target } from "./navigation";
@@ -170,6 +171,7 @@ export function Automation({
   alerts: boolean;
   onUnread: (n: number) => void;
 }) {
+  const [reviewing, explain] = useState("");
   const [info, show] = useState<Status>();
   const [edit, setEdit] = useState<Edit>();
   const [result, report] = useState<Test>();
@@ -185,7 +187,6 @@ export function Automation({
   const [from, start] = useState("");
   const [to, end] = useState("");
   const [more, limit] = useState(12);
-  const [remove, confirm] = useState("");
   const count = useRef(0);
   const [limitAt, expire] = useState(0);
   const [now, clock] = useState(Date.now());
@@ -226,7 +227,6 @@ export function Automation({
     if (edit && !window.confirm("Replace the unsaved rule draft?")) return;
     setEdit({ title: "", plan, revision: info.revision });
     report(undefined);
-    confirm("");
     warn("");
     tell(
       target.plan
@@ -250,7 +250,6 @@ export function Automation({
       revision: info.revision,
     });
     report(undefined);
-    confirm("");
     play(undefined);
     tell("");
     warn("");
@@ -282,7 +281,6 @@ export function Automation({
           ...extra,
         });
         update(value);
-        confirm("");
         tell(success);
         if (op === "save") {
           setEdit(undefined);
@@ -397,9 +395,19 @@ export function Automation({
   const titled =
     !!edit?.title.trim() && new TextEncoder().encode(edit.title).length <= 96;
   const expired = result && now >= limitAt;
-  const save = (enabled: boolean) =>
-    edit &&
-    change(
+  const save = async (enabled: boolean) => {
+    if (!edit) return;
+    if (
+      !enabled &&
+      info?.rules.some((r) => r.id === edit.id && r.enabled) &&
+      !(await nav.ask(
+        "Save and pause this rule?",
+        "The changes will be saved. The rule will stop triggering actions until you enable it again.",
+        "Save and pause",
+      ))
+    )
+      return;
+    return change(
       "save",
       {
         plan: edit.plan,
@@ -410,6 +418,7 @@ export function Automation({
       },
       enabled ? "Rule enabled." : "Saved as a paused rule.",
     );
+  };
   return (
     <section
       aria-label={alerts ? "Alert inbox" : "Rules"}
@@ -729,9 +738,16 @@ export function Automation({
                       {rule.enabled && (
                         <button
                           disabled={!!busy || offline}
-                          onClick={() =>
-                            change("pause", { id: rule.id }, "Rule paused.")
-                          }
+                          onClick={async () => {
+                            if (
+                              await nav.ask(
+                                "Pause “" + rule.title + "”?",
+                                "This rule will stop triggering actions until you enable it again.",
+                                "Pause rule",
+                              )
+                            )
+                              change("pause", { id: rule.id }, "Rule paused.");
+                          }}
                         >
                           <Pause />
                           Pause
@@ -744,31 +760,25 @@ export function Automation({
                         <Pencil />
                         Edit
                       </button>
-                      {remove === rule.id ? (
-                        <>
-                          <button
-                            disabled={!!busy || offline}
-                            onClick={() =>
-                              change(
-                                "delete",
-                                { id: rule.id },
-                                "Rule deleted. Action history kept.",
-                              )
-                            }
-                          >
-                            Confirm deletion
-                          </button>
-                          <button onClick={() => confirm("")}>Keep</button>
-                        </>
-                      ) : (
-                        <button
-                          disabled={!!busy || offline}
-                          onClick={() => confirm(rule.id)}
-                        >
-                          <Trash2 />
-                          Delete
-                        </button>
-                      )}
+                      <button
+                        disabled={!!busy || offline}
+                        onClick={async () => {
+                          if (
+                            await nav.ask(
+                              "Delete “" + rule.title + "”?",
+                              "This permanently removes the rule. Its action history and recordings stay in place.",
+                              "Delete rule",
+                            )
+                          )
+                            change(
+                              "delete",
+                              { id: rule.id },
+                              "Rule deleted. Action history kept.",
+                            );
+                        }}
+                      >
+                        <Trash2 /> Delete
+                      </button>
                     </div>
                   </article>
                 );
@@ -824,7 +834,16 @@ export function Automation({
             {info?.entries.some((e) => e.seen) && (
               <button
                 disabled={!!busy || offline}
-                onClick={() => change("clear")}
+                onClick={async () => {
+                  if (
+                    await nav.ask(
+                      "Clear read alerts?",
+                      "Permanently remove read alerts from the shared inbox for all administrators. Recordings stay in place.",
+                      "Clear read alerts",
+                    )
+                  )
+                    change("clear");
+                }}
               >
                 Clear read
               </button>
@@ -865,6 +884,12 @@ export function Automation({
                   >
                     Investigate
                   </button>
+                  <button
+                    aria-expanded={reviewing === e.id}
+                    onClick={() => explain(reviewing === e.id ? "" : e.id)}
+                  >
+                    Explain alert
+                  </button>
                   {!e.seen && (
                     <button
                       disabled={!!busy || offline}
@@ -874,6 +899,35 @@ export function Automation({
                     </button>
                   )}
                 </div>
+                {reviewing === e.id && (
+                  <ModelReview
+                    activity="alerts"
+                    close={() => explain("")}
+                    summary={
+                      "The rule “" +
+                      e.title +
+                      "” triggered at " +
+                      when(e.stamp) +
+                      ". " +
+                      (e.recorded === "none"
+                        ? "This alert has no recording request."
+                        : e.recorded === "triggered"
+                          ? "The rule requested a recording. Check the clip to confirm what happened."
+                          : "The recording request was marked " +
+                            e.recorded +
+                            ". Check recording status.")
+                    }
+                    suggestion={
+                      "Explain the alert and what I should verify. Rule “" +
+                      e.title +
+                      "” triggered at " +
+                      when(e.stamp) +
+                      ". Recording request state is " +
+                      e.recorded +
+                      "."
+                    }
+                  />
+                )}
               </article>
             ))}
             {info && info.entries.length > more && (

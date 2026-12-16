@@ -51,6 +51,61 @@ type Policy = {
   rolling: boolean;
   rules: Record<string, Rule>;
 };
+function policyWarnings(before: Policy, after: Policy, cams: Cam[]) {
+  const messages: string[] = [];
+  if (before.enabled && !after.enabled)
+    messages.push(
+      "All active recording will stop. Saved clips stay in the library.",
+    );
+  const removed = cams.filter(
+    (c) => before.cameras.includes(c.id) && !after.cameras.includes(c.id),
+  );
+  if (removed.length)
+    messages.push(
+      "Recording will be unassigned for " +
+        removed.map((c) => "“" + c.name + "”").join(", ") +
+        ".",
+    );
+  if (before.audio && !after.audio)
+    messages.push("New recordings will be silent.");
+  if (before.archive && !after.archive)
+    messages.push(
+      "Automatic copying to the archive will stop. Existing archive files stay in place.",
+    );
+  if (before.rolling && !after.rolling && !after.archive)
+    messages.push(
+      "Automatic expiry will stop. Recording can pause when storage runs low.",
+    );
+  const restricted = after.cameras.some((id) => {
+    const current = before.rules[id] || defaults;
+    const next = after.rules[id] || defaults;
+    return (
+      (next.hours || after.hours) < (current.hours || before.hours) ||
+      (next.quotaBytes > 0 &&
+        (!current.quotaBytes || next.quotaBytes < current.quotaBytes))
+    );
+  });
+  if (after.rolling && (!before.rolling || restricted))
+    messages.push(
+      "The new limits can permanently delete unprotected local clips, including existing recordings.",
+    );
+  if (after.archive && (!before.archive || restricted))
+    messages.push(
+      "Clips will be copied to the selected archive. Expired local copies may be removed after verification.",
+    );
+  if (
+    before.enabled &&
+    after.enabled &&
+    before.cameras.some(
+      (id) =>
+        after.cameras.includes(id) &&
+        (before.rules[id]?.mode || defaults.mode) === "continuous" &&
+        (after.rules[id]?.mode || defaults.mode) !== "continuous",
+    )
+  )
+    messages.push("Some cameras will stop recording continuously.");
+  return messages;
+}
 type ClipSave = {
   lastSavedSeconds: number | null;
   awaiting: boolean;
@@ -110,7 +165,10 @@ export function Plugins({
   const drivers = mode === "driver",
     library = mode === "recording";
   const [page, go] = useState<Page>(library ? "Recordings" : "Installed");
-  const all = useRegistry(!library);
+  const all = useRegistry(
+    !library,
+    mode === "plugin" ? nav.targets.plugins?.extension : undefined,
+  );
   const registry = {
     ...all,
     items: all.items.filter((item) => item.pack.manifest.packageType === mode),
@@ -208,6 +266,48 @@ export function Plugins({
     tell("");
   }
   async function change(action: Action, extra: object = {}, stay = false) {
+    if (action === "save" && info && "policy" in extra) {
+      const policy = extra.policy as Policy;
+      const effects = policyWarnings(info.policy, policy, cams);
+      const stop = info.policy.enabled && !policy.enabled;
+      if (
+        effects.length &&
+        !(await nav.ask(
+          stop ? "Stop recording?" : "Change recording settings?",
+          effects.join("\n\n"),
+          stop ? "Stop recording" : "Apply changes",
+        ))
+      )
+        return;
+    }
+    if (
+      action === "remove" &&
+      !(await nav.ask(
+        "Remove Recording?",
+        "Recording and playback will be unavailable until you install the plugin again. Your catalogue and media stay in place.",
+        "Remove Recording",
+      ))
+    )
+      return;
+    if (
+      action === "restart" &&
+      !(await nav.ask(
+        "Restart Recording?",
+        "Recording will briefly pause on the assigned cameras. Saved clips stay in place.",
+        "Restart Recording",
+      ))
+    )
+      return;
+    if (
+      action === "upgrade" &&
+      info?.policy.enabled &&
+      !(await nav.ask(
+        "Update Recording?",
+        "Updating restarts active writers and leaves a brief gap. Saved clips and settings stay in place.",
+        "Update Recording",
+      ))
+    )
+      return;
     setBusy(true);
     fail("");
     tell("");
@@ -313,13 +413,6 @@ export function Plugins({
           className="primary"
           disabled={busy || current}
           onClick={() => {
-            if (
-              info?.policy.enabled &&
-              !confirm(
-                "Update Recording and restart the active writers? There will be a brief gap. Saved clips and settings will stay in place.",
-              )
-            )
-              return;
             change(info?.installed ? "upgrade" : "install", {
               digest: pack.digest,
               package: raw,
@@ -726,14 +819,7 @@ export function Plugins({
                   </p>
                   <button
                     disabled={busy || running}
-                    onClick={() => {
-                      if (
-                        confirm(
-                          "Remove Recording and keep its media and catalogue?",
-                        )
-                      )
-                        change("remove");
-                    }}
+                    onClick={() => change("remove")}
                   >
                     <Trash2 />
                     Remove Recording

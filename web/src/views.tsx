@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState, useEffect, useRef } from "react";
 import { X, Trash2, Save, Grid3x3, FolderOpen } from "lucide-react";
 import { type Layout } from "./windows";
@@ -69,9 +70,27 @@ export function Views({
     use(v);
     close();
   };
+  const { ask } = useNav();
   async function save(remove?: string) {
-    if (remove && !confirm("Delete this saved view?")) return;
-    if (!remove && exists && !confirm("Replace this saved view?")) return;
+    if (
+      remove &&
+      !(await ask(
+        "Delete “" + remove + "”?",
+        "Remove this saved layout. Your cameras and recordings will stay in place.",
+        "Delete view",
+      ))
+    )
+      return;
+    if (
+      !remove &&
+      exists &&
+      !(await ask(
+        "Replace “" + key + "”?",
+        "This overwrites the saved layout with the current view.",
+        "Replace view",
+      ))
+    )
+      return;
     work(true);
     fail("");
     try {

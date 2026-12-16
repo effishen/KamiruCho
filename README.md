@@ -18,7 +18,9 @@ sudo apt install acl libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
 ./kamirucho.sh start
 ```
 
-Run as an ordinary user. The first build fetches dependencies. The built application starts locally without downloading web assets or checking for updates.
+Run as an ordinary user. Manual mode is the default. When you start or restart manually in a terminal, the launcher shows how to enable startup at boot and waits three seconds. It continues automatically. Press Ctrl+C during the notice to cancel. After the first manual start, run `./kamirucho.sh --install-service` to [enable the Ubuntu service](#optional-ubuntu-service). Installed services, non-interactive commands and status checks skip the pause.
+
+The first build fetches dependencies. The built application starts locally without downloading web assets or checking for updates.
 
 The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` to a private IPv4 address and port on the VM **before first start**. The launcher saves the address and generates a local certificate. Verify the certificate fingerprint on the host before trusting it. Keep the HTTPS port and WebRTC media private.
 
@@ -33,7 +35,7 @@ Open the URL shown by interactive status. Retrieve the generated administrator p
 
 - **Live** shows your cameras. Right-click a picture or touch and hold it to manage that camera, recall a preset, review recordings, investigate activity or start a rule.
 - **Recordings** has clips, a synchronised timeline, incidents and recording settings. **Investigate** opens the selected camera and time in Intelligence.
-- **Intelligence** brings together search, visual search, rules, alerts and camera coverage. The bell opens Alerts.
+- **Intelligence** brings together search, visual search, rules, alerts, camera coverage and optional AI models. The bell opens Alerts.
 - **Settings** manages cameras, plugins, drivers, users, Kamiru API access and system health. The available pages depend on your role.
 
 Switching pages keeps your layout, filters and draft rule in the same browser tab. Camera references, clip IDs and search text stay out of the page URL.
@@ -48,8 +50,8 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 
 ### Presets and orientation
 
-- Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Go to preset** shows only positions you may use. Select one to move. Tap outside to stop.
-- To save a direction, let the camera stop. As an administrator open **Pan and tilt → Movement options → Save current position**, enter a name and select **Save**. Select a preset and press **Go** to return. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
+- Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Presets** lists the positions you may use directly from KamiruCho. Opening the list requires no camera position query. Select a position to move. Tap outside to stop.
+- To save a direction, let the camera stop. As an administrator, right-click the picture and select **Presets → Save current as preset**. Enter a name and select **Save**. KamiruCho saves the physical direction locally. Digital zoom is excluded. Open **Presets** again and select the name to return. **Pan and tilt → Movement options** also lets you save, rename or delete positions. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
 - Keep movement options open after a preset move to see how the reported position compares with the saved direction. This requires unrestricted movement access and position feedback. Core never sends an automatic correction.
 - Under **Manage camera**, select **Check local connection** to verify the registered device and sample live video and audio. The result includes clock offset and position feedback when available. Use **Refresh capabilities** after a firmware change. Check internet restrictions separately at your router.
@@ -93,7 +95,7 @@ Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assi
 
 ## System health
 
-Open **Health** as administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. **Input gaps** counts breaks in each incoming stream's packet sequence. **Preview drops** counts data lost while producing or sending browser video. An A/V offset compares the latest audio and video timestamps. It can change as packets arrive. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
+Open **Settings → System health** as an administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. **Input gaps** counts breaks in each incoming stream's packet sequence. **Preview drops** counts data lost while producing or sending browser video. If video timestamps advance by more than 500 ms between pictures, the panel shows the count and longest interval at the input and after parsing. A long interval can occur with consecutive packet numbers. A very low frame rate can also produce long intervals. An A/V offset compares the latest audio and video timestamps. It can change as packets arrive. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
 
 ## Optional Ubuntu service
 
@@ -111,6 +113,7 @@ The launcher builds an optimised release and enables a non-root systemd service.
 |---|---|
 | `config/`, `certificates/`, `secrets/` | Local settings, public certificate, keys and administrator credentials |
 | `data/` | SQLite database with encrypted camera credentials and saved views |
+| `data/ai/` | Optional CLI programs in `bin/` and separate private sign-in directories in `claude/` and `codex/` |
 | `releases/`, `runtime/`, `logs/` | Application builds, launcher state and manual logs |
 | `tools/`, `build/`, `cache/` | Build tools, output and caches |
 
@@ -222,9 +225,39 @@ Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.
 4. Open **Search** to ask about events in English. Try “When was a dog last seen?” Use **Visual search** to draw a region, compare appearances or reanalyse clips in more detail. Select a match to open the recording at that moment. Sampling can miss short events. Check the original footage.
 5. Under **Rules**, create a schedule, camera outage, movement or object rule. Test it on history before activation. Recording actions need Event mode on that camera. **Alerts** shows the shared administrator inbox.
 
+Use **Intelligence → Coverage → Manage plugin** or **Settings → Plugins → Intelligence** for plugin controls. To turn Intelligence off across restarts, select **Disable**, then confirm **Disable Intelligence**. Detection, indexing, search and rule processing stop. Settings, existing results and recordings stay in place. **Stop** is temporary until you restart the plugin or Core. **Remove extension** is separate. Check what will be kept or deleted in the confirmation dialog. Choose **Cancel** or press Escape to leave the current state unchanged.
+
 Search and history windows default to 7 days, with choices of 1, 3, 7 or 14 days. Date filters can reach older indexed recordings. Live observation history expires independently of the clips. Turning archive indexing off removes archive-only matches from search and leaves archive files intact. The recording policy controls which clips are stored and for how long.
 
-Model connections are off by default. A configured model server receives only the text or individual still you choose to send to it. Check its handling of private information. See the [Intelligence guide](https://github.com/effishen/KamiruCho-Plugin-Intelligence#readme) for setup and limits.
+### AI Models
+
+As an administrator, enable Intelligence in **Intelligence → Coverage**, then open the last tab, **AI Models**. The built-in engine is selected for every activity on a new installation. Detection, indexing, search and rule checks run locally. Extra models are optional. Choosing one never starts a background upload.
+
+| Activity | Built-in engine | Optional model |
+|---|---|---|
+| Search results | Summarises matches and coverage | Explains the text you review under **Explain result** |
+| Alert explanations | Shows the trigger and evidence | Interprets the text you review under **Explain alert** |
+| Camera stills | Shows the latest local sample and detections | Answers a question about a single previewed image on a trusted local server |
+
+1. Select **Add model** and choose a source. For **Local server**, use the private IPv4 address and port or the API base URL of an OpenAI-compatible server such as oMLX. Include `/v1` if you like. Enter an API key only if required. KamiruCho requests the list of model names automatically. If listing is unavailable, enter the model ID manually.
+2. Choose the model, optionally change its display name and press **Save model**. For an image-capable local model, also check **Allow selected still images**. Add a separate entry for each model you want to use. You can keep four entries.
+3. Set **Model by activity**. Each choice is saved separately. Use **Send test greeting** for a short test without camera data. Removing a model returns affected activities to the built-in engine.
+4. In Search or Alerts, open an explanation, check the destination and edit the details before selecting **Send text only**. For a still, use **Review a still → Preview still**. Check the picture and destination before selecting **Send this still**. Previews expire within 45 seconds. No clips or audio are submitted through AI Models.
+
+A bare address uses HTTPS. The default HTTPS port is 443. Other ports must be 1024–65535. Use TLS 1.3 and a trusted certificate, or verify the optional public key pin independently. For plain HTTP specify the scheme and a high port. A private LAN connection requires explicit approval before any lookup or request. Anyone able to observe or alter the traffic could read or change your key, questions, stills and replies. Changing the address clears approval. Loopback HTTP is available on high ports.
+
+**Kamiru API** app permissions are separate. Only a local model approved for stills is eligible for a cropped question from an app. A permitted app can submit that crop without a dashboard preview. Review each grant and the destination's retention policy.
+
+#### Optional account sign-in
+
+Use `./kamirucho.sh --prepare ai` to install both official CLIs. Use `--prepare claude` or `--prepare codex` to install only one. The launcher downloads the vendor executables separately for x86-64 or ARM64 Linux and checks the SHA-256 digests pinned in this release. Use a version of bubblewrap with `--bind-fd`, `--ro-bind-fd` and `--as-pid-1`. Rerun the prepare command to verify or replace a mismatched version.
+
+- Select **Claude Code** and **Sign in with Claude**. Open the official page in a new tab. Return its authorization code to the same KamiruCho sign-in panel. Choose the account default or a Claude model family. See the [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference).
+- Select **ChatGPT via Codex** and **Sign in with ChatGPT**. Enter the displayed device code only on the official OpenAI page. Some accounts require [enabling device code sign-in](https://developers.openai.com/codex/auth/). The choices come from the installed Codex catalog. Availability depends on your account.
+
+The official programs manage their own sign-ins. No API key is needed for either account. Usage limits and charges depend on the provider and plan. These accounts are available to administrators of this installation for reviewed text requests. Do not share the account directories. Provider software and terms apply separately to these optional downloads.
+
+Use **AI Models → Cloud sign-ins** to check an account or sign out. Signing out removes its saved models. Removing a single model or removing Intelligence keeps the CLI sign-in. Sign out before removing the plugin if you also want to disconnect the account.
 
 ## Kamiru API for external apps
 

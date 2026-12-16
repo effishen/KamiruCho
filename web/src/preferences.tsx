@@ -50,7 +50,8 @@ export function CameraSettings({
     [failure, fail] = useState(false);
   const [tapo, assign] = useState(false);
   const [driverRevision, reload] = useState(0);
-  const target = useNav().targets.cameras;
+  const { ask, targets } = useNav();
+  const target = targets.cameras;
   const driver = useRef<HTMLDetailsElement>(null);
   const reveal =
     target?.camera === camera.id && target?.driver === "effishen.tapo";
@@ -116,12 +117,19 @@ export function CameraSettings({
   }, [path, revision, busy]);
   async function edit(field?: string) {
     const message = field
-      ? "Stop restoring this setting? The camera will keep its current value."
+      ? "The camera will keep its current value. KamiruCho will forget the saved preference."
       : "Compare the saved values with this camera and restore any differences?" +
         (fields["tapo.tracking"]?.desired === "on"
           ? " Restoring tracking can move the camera."
           : "");
-    if (!confirm(message)) return;
+    if (
+      !(await ask(
+        field ? "Stop restoring this setting?" : "Restore camera settings?",
+        message,
+        field ? "Forget preference" : "Restore settings",
+      ))
+    )
+      return;
     wait(true);
     fail(false);
     try {

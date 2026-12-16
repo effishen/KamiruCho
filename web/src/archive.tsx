@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState } from "react";
 import {
   Check,
@@ -35,6 +36,7 @@ export function ArchiveEditor({
   copying: boolean;
   onChange: (removed: boolean) => Promise<void>;
 }) {
+  const { ask } = useNav();
   const [open, show] = useState(false);
   const [kind, setKind] = useState<Kind>("local");
   const [path, setPath] = useState("");
@@ -61,6 +63,15 @@ export function ArchiveEditor({
       !value.includes("://") &&
       !value.includes("@"));
   async function run(op: "probe" | "locate" | "forget") {
+    if (
+      op === "forget" &&
+      !(await ask(
+        "Remove archive location?",
+        "Disconnect this folder from KamiruCho. Existing files stay in place. To copy new recordings, select a location again.",
+        "Remove location",
+      ))
+    )
+      return;
     work(true);
     reset();
     try {

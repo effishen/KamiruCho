@@ -222,8 +222,17 @@ export function Vision({
       doing("");
     }
   }
-  function region(remove = false) {
+  async function region(remove = false) {
     if (!area || !name.trim()) return;
+    if (
+      remove &&
+      !(await nav.ask(
+        "Remove “" + name.trim() + "”?",
+        "This deletes the saved search area from KamiruCho. Existing recordings stay in place.",
+        "Remove area",
+      ))
+    )
+      return;
     run(
       "Saving area…",
       async () => {

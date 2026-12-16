@@ -13,6 +13,10 @@ type Sample = {
   retries: number;
   dropped: number;
   inputGaps: number;
+  inputIntervals: number;
+  videoIntervals: number;
+  inputIntervalMaxMs: number;
+  videoIntervalMaxMs: number;
   packets: number;
   bitrateKbps: number;
   avDeltaMs: number | null;
@@ -194,6 +198,17 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                             s.sourceClockSeconds +
                             " s"}
                       </small>
+                      {(s.inputIntervals > 0 || s.videoIntervals > 0) && (
+                        <small>
+                          Video intervals over 500 ms · {s.inputIntervals} at
+                          input
+                          {s.inputIntervals > 0 &&
+                            " (longest " + s.inputIntervalMaxMs + " ms)"}{" "}
+                          · {s.videoIntervals} after parsing
+                          {s.videoIntervals > 0 &&
+                            " (longest " + s.videoIntervalMaxMs + " ms)"}
+                        </small>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useConfirmation } from "./confirmation";
 import type { Clip } from "./review";
 import type { RulePlan } from "./rule";
 
@@ -22,6 +23,7 @@ const paths = {
   rules: "intelligence/rules",
   alerts: "intelligence/alerts",
   coverage: "intelligence/coverage",
+  models: "intelligence/models",
   cameras: "settings/cameras",
   add: "settings/cameras/add",
   plugins: "settings/plugins",
@@ -36,6 +38,7 @@ type Area = "live" | "recordings" | "intelligence" | "settings";
 export type Target = {
   camera?: string;
   driver?: string;
+  extension?: string;
   stamp?: number;
   clip?: Clip;
   plan?: RulePlan;
@@ -64,6 +67,8 @@ export function useRoutes(admin: boolean, history: string[]) {
   const allowed = admin || history.length > 0;
   const initial = destination(admin, allowed);
   const [page, setPage] = useState<Page>(initial);
+  const confirmation = useConfirmation(page);
+  const [intelligenceRevision, refreshIntelligence] = useState(0);
   const [seen, visit] = useState(() => new Set<Page>(["live", initial]));
   const [targets, setTargets] = useState<Partial<Record<Page, Target>>>({});
   const memory = useRef<Record<Area, Page>>({
@@ -88,7 +93,7 @@ export function useRoutes(admin: boolean, history: string[]) {
       if (!back && hash !== location.hash)
         window.history.pushState(null, "", hash);
       if (key !== "add") memory.current[group(key)] = key;
-      if (target || key === "cameras") {
+      if (target || key === "cameras" || key === "plugins") {
         const value = { ...target, token: ++sequence.current };
         setTargets((old) => ({ ...old, [key]: value }));
       }
@@ -117,6 +122,19 @@ export function useRoutes(admin: boolean, history: string[]) {
     go,
     seen,
     enter: (next: Area) => go(memory.current[next]),
+    ...confirmation,
+    intelligenceRevision,
+    resetIntelligence: () => {
+      memory.current.intelligence = "search";
+      setTargets((old) =>
+        Object.fromEntries(
+          Object.entries(old).filter(
+            ([p]) => group(p as Page) !== "intelligence",
+          ),
+        ),
+      );
+      refreshIntelligence((n) => n + 1);
+    },
     library: (id: string) => admin || history.includes(id),
   };
 }

@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { Period, validWindow, dayLabel } from "./period";
 import { useState } from "react";
 import { CalendarClock, Play, RefreshCw, HardDrive } from "lucide-react";
@@ -262,7 +263,17 @@ export function StorageTools({
     (sum, c) => sum + Math.max(0, c.localBytes - c.protectedBytes),
     0,
   );
+  const { ask } = useNav();
   async function job(rebuild: boolean, remote = false) {
+    if (
+      !rebuild &&
+      !(await ask(
+        "Apply retention now?",
+        "The saved storage policy can remove expired local copies. Protected recordings stay protected.",
+        "Apply retention",
+      ))
+    )
+      return;
     work(true);
     set("Checking storage…");
     let checked = 0,

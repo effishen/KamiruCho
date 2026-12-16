@@ -26,6 +26,27 @@ unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
 runtime="$workspace/runtime"
 settings="$workspace/config"
 certs="$workspace/certificates"
+source "$PWD/packaging/service.sh"
+
+# Explain the default before doing any setup. Only a person at a terminal waits.
+manual_start_notice(){
+    local launcher=$0
+    if [[ "$launcher" != */* ]];then launcher="./$launcher";fi
+    printf '%s\n' 'KamiruCho runs manually by default. It will not start at boot.' >&2
+    printf 'After the first manual start, run %q --install-service to install the systemd service and start automatically at boot.\n' "$launcher" >&2
+    if [[ "${1:-}" == --foreground ]];then
+        printf '%s\n' 'Stop the foreground process before installing the service.' >&2
+    fi
+    if [[ -t 0 && -t 2 ]];then
+        printf '%s\n' 'Continuing automatically in 3 seconds. Press Ctrl+C to cancel.' >&2
+        sleep 3
+    fi
+}
+case "$*" in
+    ""|start|--no-update|--foreground|restart|--force-restart)
+        if ! managed;then manual_start_notice "${1:-}";fi;;
+esac
+
 mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
 mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES" "$KAMIRU_ARCHIVE_ROOT"
 [[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] || exit 1
@@ -51,7 +72,6 @@ running(){
     actual=$(readlink "/proc/$pid/exe") || return 1
     [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" == "$workspace"/releases/*/kamirucho ]]
 }
-source "$PWD/packaging/service.sh"
 source "$PWD/packaging/dependencies.sh"
 export KAMIRU_TMP="$runtime"
 if ! managed && [[ -s "$runtime/manual-release" ]];then
@@ -218,6 +238,11 @@ case "$*" in
     stop) stop;;
     restart|--force-restart) restart_core;;
     --install-service) prerequisites build fix;service_install;;
+    "--prepare ai"|"--prepare codex"|"--prepare claude")
+        prerequisites ai fix
+        ownership=manual
+        if managed;then ownership=managed;fi
+        /usr/bin/python3 -IB packaging/ai.py "$2" "$ownership";;
     "--prepare vision") prerequisites vision fix;vision_model;;
     "--prepare motion") prerequisites motion fix;;
     "--prepare extensions") prerequisites extensions fix;;
@@ -240,5 +265,5 @@ case "$*" in
         if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState, useEffect } from "react";
 import { X, UserPlus, Trash2, Check } from "lucide-react";
 import { api, type Cam } from "./live";
@@ -26,6 +27,7 @@ const actions = [
   "delete",
 ] as const;
 export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
+  const { ask } = useNav();
   const [users, list] = useState<Viewer[]>([]);
   const [user, edit] = useState<Viewer>();
   const [error, fail] = useState("");
@@ -222,8 +224,14 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                 <button
                   disabled={busy}
                   type="button"
-                  onClick={() => {
-                    if (confirm("Remove this viewer and their saved layout?"))
+                  onClick={async () => {
+                    if (
+                      await ask(
+                        "Remove “" + user.name + "”?",
+                        "This signs the viewer out, removes their camera access and deletes their saved layouts.",
+                        "Remove viewer",
+                      )
+                    )
                       submit({ name: user.name, remove: true });
                   }}
                 >

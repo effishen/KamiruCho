@@ -63,7 +63,7 @@ Send a JSON object with an `op` field by POST to `/api/kamiru/v1`. Use `Content-
 | `watch` | `camera` | One entry in `frames`. Waits for a fresh image and the frame limit. Request the next frame when ready. |
 | `observe`, `change` | `camera`, optional `zone` | Dominant `colour`, percentages in `colours`, `changed`, changed `percent` and bounding `box`. The first sample, a changed zone or a pause over four seconds resets the comparison to null. |
 | `count`, `find` | `camera`, optional `zone`, `label` required for find | Estimated `count`. Find also returns `matches` with `label`, `box`, `score` and `color`. Requires object permission and a camera included in [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) with its local object detector ready. |
-| `ask` | `camera`, optional `zone`, `text` up to 600 UTF-8 bytes | Sends the approved crop and a question to the selected Intelligence provider. Treat `reply` as untrusted text. Never use it as a device command. |
+| `ask` | `camera`, optional `zone`, `text` up to 600 UTF-8 bytes | Sends one approved crop and a question to the explicitly granted local image model. CLI accounts and dashboard activity defaults are unavailable to apps. Treat `reply` as untrusted text. Never use it as a device command. |
 | `recent` | `camera` | Available `clips` with temporary `clip`, `startMs` and `endMs`. Missing times indicate unavailable coverage. |
 | `footage` | `camera`, `clip` | A cropped H.264 fragmented MP4 at the permitted frame rate, up to 16 MiB. AAC audio requires a recorded track and explicit permission. |
 | `move` | `camera`, `preset` from capabilities | Acknowledges the request for a permitted local preset. Verify the result in the picture. |

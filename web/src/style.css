@@ -173,14 +173,14 @@ header {
 .hidden {
   display: none;
 }
-article,
+article:where([data-state], .empty, .review-slot),
 .picture,
 .feed-notice,
 video {
   height: 100%;
   width: 100%;
 }
-article {
+article:where([data-state], .empty, .review-slot) {
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -190,7 +190,7 @@ article {
   color: #f5f8ff;
   --hover: #3b444d;
 }
-article:focus-within {
+article:where([data-state], .empty, .review-slot):focus-within {
   outline: 1px solid #59c8af;
   outline-offset: 1px;
 }
@@ -277,7 +277,7 @@ video {
   gap: 2px;
   backdrop-filter: blur(8px);
 }
-article button {
+article:where([data-state], .empty, .review-slot) button {
   width: 32px;
   height: 32px;
   padding: 0;
@@ -1599,6 +1599,39 @@ footer .account-link {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.camera-menu .preset-divider {
+  margin: 5px 7px;
+  border-top: 1px solid var(--line);
+}
+.camera-menu .preset-form {
+  display: grid;
+  padding: 8px 9px;
+  gap: 9px;
+  font-size: 13px;
+  min-width: 0;
+}
+.camera-menu .preset-form input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 5px 8px;
+  margin-top: 6px;
+  font: inherit;
+}
+.camera-menu .preset-form small {
+  padding: 0;
+  line-height: 1.4;
+}
+.camera-menu .preset-form button {
+  width: auto;
+  justify-content: center;
+}
+.camera-menu .preset-form [role="alert"] {
+  color: var(--danger, #d96851);
+}
+.camera-menu .preset-saved {
+  color: var(--accent);
+}
 .camera-menu .trailing {
   margin-left: auto;
 }
@@ -1655,4 +1688,76 @@ footer .account-link {
   .mirror-field > div:first-child {
     flex-basis: 100%;
   }
+}
+
+/* One confirmation surface for changes that interrupt access or remove data. */
+dialog.confirmation {
+  position: fixed;
+  inset: 0;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  margin: auto;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 20px 70px #0006;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+dialog.confirmation::backdrop {
+  background: #020609a8;
+}
+.confirmation section {
+  padding: clamp(16px, 5vw, 24px);
+}
+.confirmation h2 {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 18px;
+  margin: 0;
+  line-height: 1.3;
+}
+.confirmation h2 svg {
+  margin-top: 1px;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: #ffb37c;
+}
+.light .confirmation h2 svg {
+  color: #9b4809;
+}
+.confirmation p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 14px 0 22px;
+  white-space: pre-line;
+}
+.confirmation section > div {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.confirmation button {
+  min-height: 40px;
+  height: auto;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+}
+.confirmation button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.confirmation .confirm-action {
+  color: white;
+  background: #ba3947;
+  border-color: transparent;
+}
+.confirmation .confirm-action:hover {
+  background: #a82d3a;
 }

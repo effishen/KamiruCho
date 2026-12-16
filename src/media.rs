@@ -84,6 +84,28 @@ pub struct Feed {
     _keep_alive: broadcast::Receiver<Packet>,
     pub frames: broadcast::Receiver<Frame>,
 }
+#[derive(Default)]
+struct Intervals {
+    count: AtomicU64,
+    longest: AtomicU64,
+}
+
+impl Intervals {
+    fn observe(&self, ms: u64, id: &str, profile: u8, stage: &str) {
+        if ms <= 500 {
+            return;
+        }
+        let n = 1 + self.count.fetch_add(1, Ordering::Relaxed);
+        let previous = self.longest.fetch_max(ms, Ordering::Relaxed);
+        if n <= 4 || n.is_multiple_of(128) || ms > previous + 500 {
+            log(
+                "stream.video_interval",
+                &format!("{id} profile={profile} stage={stage} duration_ms={ms} count={n}"),
+            );
+        }
+    }
+}
+
 struct StreamStats {
     recorder: broadcast::Sender<Frame>,
     bus: Weak<Bus>,
@@ -94,6 +116,8 @@ struct StreamStats {
     retries: AtomicU64,
     dropped: AtomicU64,
     input_gaps: AtomicU64,
+    input_intervals: Intervals,
+    video_intervals: Intervals,
     packets: AtomicU64,
     bytes: AtomicU64,
     opened: Instant,
@@ -218,6 +242,10 @@ impl Streams {
                     streams.push(serde_json::json!({"camera":index,"profile":profile,"viewers":subscribers,
                         "codec":stats.codec.load(Ordering::Relaxed),"browserViewers":stats.viewers.load(Ordering::Relaxed),"ageMs":age,"retries":stats.retries.load(Ordering::Relaxed),
                         "dropped":stats.dropped.load(Ordering::Relaxed),"inputGaps":stats.input_gaps.load(Ordering::Relaxed),"packets":stats.packets.load(Ordering::Relaxed),
+                        "inputIntervals":stats.input_intervals.count.load(Ordering::Relaxed),
+                        "inputIntervalMaxMs":stats.input_intervals.longest.load(Ordering::Relaxed),
+                        "videoIntervals":stats.video_intervals.count.load(Ordering::Relaxed),
+                        "videoIntervalMaxMs":stats.video_intervals.longest.load(Ordering::Relaxed),
                         "bitrateKbps":stats.bytes.load(Ordering::Relaxed)*8/(stats.opened.elapsed().as_millis() as u64).max(1),
                         "avDeltaMs":(stats.audio_pts.load(Ordering::Relaxed)>0).then(||stats.drift_ms.load(Ordering::Relaxed)),
                         "sourceClockSeconds":camera.capabilities.clock_delta, "fault":u8::from(!stats.fault.lock().unwrap().is_empty())}));
@@ -251,6 +279,8 @@ impl Streams {
             retries: Default::default(),
             dropped: Default::default(),
             input_gaps: Default::default(),
+            input_intervals: Default::default(),
+            video_intervals: Default::default(),
             packets: Default::default(),
             bytes: Default::default(),
             opened: Instant::now(),
@@ -334,20 +364,31 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
             .by_name(track)
             .and_then(|q| q.static_pad("src"))
             .ok_or("input")?;
-        let sequence = Mutex::new(crate::rtp::Sequence::default());
+        let progress = Mutex::new((
+            crate::rtp::Sequence::default(),
+            crate::rtp::VideoTime::default(),
+        ));
         let stats = stats.clone();
         let id = c.id.clone();
         input.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
             if let Some(b) = info.buffer()
                 && let Ok(map) = b.map_readable()
-                && sequence.lock().unwrap().gap(map.as_slice())
             {
-                let n = 1 + stats.input_gaps.fetch_add(1, Ordering::Relaxed);
-                if n == 1 || n.is_multiple_of(128) {
-                    log(
-                        "stream.input_gap",
-                        &format!("{id} profile={profile} track={track} count={n}"),
-                    );
+                let mut sample = progress.lock().unwrap();
+                let packet = map.as_slice();
+                if track != "audio-in" {
+                    stats
+                        .input_intervals
+                        .observe(sample.1.input(packet), &id, profile, "input");
+                }
+                if sample.0.gap(packet) {
+                    let n = 1 + stats.input_gaps.fetch_add(1, Ordering::Relaxed);
+                    if n == 1 || n.is_multiple_of(128) {
+                        log(
+                            "stream.input_gap",
+                            &format!("{id} profile={profile} track={track} count={n}"),
+                        );
+                    }
                 }
             }
             gst::PadProbeReturn::Ok
@@ -418,6 +459,8 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
         let tx = tx.clone();
         let fresh = fresh.clone();
         let stats = stats.clone();
+        let mut timing = crate::rtp::VideoTime::default();
+        let id = c.id.clone();
         sink.set_callbacks(
             AppSinkCallbacks::builder()
                 .new_sample(move |sink| {
@@ -440,6 +483,12 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
                     stats.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
                     if let Some(pts) = sample.buffer().and_then(|b| b.pts()).map(|v| v.mseconds()) {
                         if name != "audio" {
+                            stats.video_intervals.observe(
+                                timing.parsed(pts),
+                                &id,
+                                profile,
+                                "parsed",
+                            );
                             stats.video_pts.store(pts, Ordering::Relaxed);
                         } else {
                             stats.audio_pts.store(pts, Ordering::Relaxed);

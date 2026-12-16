@@ -7,6 +7,7 @@ prerequisites(){
         motion|vision) packages+=(bubblewrap libseccomp2 python3-pil python3-numpy ffmpeg)
             if [[ "$profile" == vision ]];then packages+=(python3-onnxruntime); fi;;
         extensions) packages+=(bubblewrap libseccomp2);;
+        ai) packages+=(acl bubblewrap libseccomp2);;
         recording) packages+=(bubblewrap ffmpeg python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0);;
         runtime) ;;
         *) return 2;;

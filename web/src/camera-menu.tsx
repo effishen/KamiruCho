@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Bookmark,
+  BookmarkPlus,
   Camera,
   Film,
   ScanSearch,
@@ -23,9 +24,9 @@ import {
   Settings2,
 } from "lucide-react";
 import { api, type Cam } from "./live";
-import type { Position } from "./controls";
+import { PresetForm, type Position } from "./controls";
 
-type Anchor = { x: number; y: number };
+type Anchor = { x: number; y: number; trigger: HTMLElement | null };
 export function useCameraMenu(
   tile: RefObject<HTMLElement | null>,
   enabled: boolean,
@@ -39,7 +40,7 @@ export function useCameraMenu(
     if (!enabled) return;
     clear.current();
     stop();
-    anchor({ x, y });
+    anchor({ x, y, trigger: tile.current });
   }
   function press(e: Pointer) {
     clear.current();
@@ -118,6 +119,26 @@ export function CameraMenu({
   const [list, show] = useState(false);
   const [positions, set] = useState<Position[]>();
   const [failed, fail] = useState(false);
+  const [editing, edit] = useState(false);
+  const [saved, note] = useState("");
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const revision = useRef(0);
+  const canEdit = nav.admin && !cam.presetOnly;
+  const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
+  const full = (positions?.length ?? cam.capabilities?.presets ?? 0) >= 128;
+  function finish() {
+    edit(false);
+    window.requestAnimationFrame(() =>
+      saveButton.current?.focus({ preventScroll: true }),
+    );
+  }
+  function back() {
+    returning.current = true;
+    note("");
+    edit(false);
+    show(false);
+  }
   useEffect(() => {
     function outside(e: Event) {
       if (!(e.target instanceof Node) || !ref.current?.contains(e.target))
@@ -127,15 +148,19 @@ export function CameraMenu({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        if (list) show(false);
-        else close();
+        if (editing) finish();
+        else if (list) back();
+        else {
+          close();
+          at.trigger?.focus({ preventScroll: true });
+        }
       }
     }
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", key, true);
     document.addEventListener("focusin", outside, true);
     window.addEventListener("blur", close);
-    window.addEventListener("resize", close);
+    if (!editing) window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", key, true);
@@ -143,44 +168,60 @@ export function CameraMenu({
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
     };
-  }, [close, list]);
+  }, [at, close, list, editing]);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const bound = () => {
       const gap = 8;
+      const viewport = window.visualViewport;
+      const height = viewport?.height ?? window.innerHeight;
+      const top = viewport?.offsetTop ?? 0;
+      menu.style.maxHeight =
+        Math.max(1, Math.min(420, height - gap * 2)) + "px";
       menu.style.left =
         Math.max(
           gap,
           Math.min(at.x, window.innerWidth - menu.offsetWidth - gap),
         ) + "px";
       menu.style.top =
-        Math.max(
-          gap,
-          Math.min(at.y, window.innerHeight - menu.offsetHeight - gap),
-        ) + "px";
+        Math.max(gap, Math.min(at.y - top, height - menu.offsetHeight - gap)) +
+        top +
+        "px";
     };
     bound();
     const resize = new ResizeObserver(bound);
     resize.observe(menu);
-    menu
-      .querySelector<HTMLButtonElement>("button:enabled")
-      ?.focus({ preventScroll: true });
-    return () => resize.disconnect();
+    window.visualViewport?.addEventListener("resize", bound);
+    window.visualViewport?.addEventListener("scroll", bound);
+    const previous =
+      returning.current &&
+      menu.querySelector<HTMLButtonElement>(
+        'button[aria-haspopup="menu"]:enabled',
+      );
+    returning.current = false;
+    (
+      previous || menu.querySelector<HTMLButtonElement>("button:enabled")
+    )?.focus({ preventScroll: true });
+    return () => {
+      resize.disconnect();
+      window.visualViewport?.removeEventListener("resize", bound);
+      window.visualViewport?.removeEventListener("scroll", bound);
+    };
   }, [at, list]);
   useEffect(() => {
     if (!list || !cam.ptz) return;
-    let active = true;
+    const current = ++revision.current;
     set(undefined);
     fail(false);
-    api("positions/" + cam.id)
+    api("positions/" + cam.id + "?saved=true")
       .then((r) => {
-        if (active) set(r.presets);
+        if (current === revision.current) set(r.presets);
       })
       .catch(() => {
-        if (active) fail(true);
+        if (current === revision.current) fail(true);
       });
     return () => {
-      active = false;
+      revision.current++;
     };
   }, [list, cam.id, cam.ptz, cam.capabilities?.presets]);
   function run(action: () => void) {
@@ -199,8 +240,9 @@ export function CameraMenu({
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (editing) return;
         if (e.key === "ArrowLeft" && list) {
-          show(false);
+          back();
           return;
         }
         if (!["ArrowDown", "ArrowUp", "End", "Home"].includes(e.key)) return;
@@ -221,10 +263,62 @@ export function CameraMenu({
       <strong>{cam.name}</strong>
       {list && cam.ptz ? (
         <>
-          <button role="menuitem" onClick={() => show(false)}>
+          <button role="menuitem" onClick={back}>
             <ArrowLeft />
             Back
           </button>
+          {canEdit &&
+            (editing ? (
+              <PresetForm
+                cam={cam}
+                mode="save"
+                disabled={!live || !supported || full}
+                saved={(data) => {
+                  revision.current++;
+                  set(data.presets);
+                  fail(false);
+                  note(
+                    data.presets.find((p) => p.id === data.selected)?.name ||
+                      "",
+                  );
+                  finish();
+                }}
+                cancel={finish}
+              />
+            ) : (
+              <>
+                <button
+                  ref={saveButton}
+                  role="menuitem"
+                  disabled={!live || !supported || full}
+                  onClick={() => {
+                    note("");
+                    edit(true);
+                  }}
+                >
+                  <BookmarkPlus />
+                  <span>Save current as preset</span>
+                </button>
+                {!supported ? (
+                  <small>
+                    This camera needs absolute movement and position feedback to
+                    save presets.
+                  </small>
+                ) : full ? (
+                  <small>
+                    All 128 slots are in use. Remove a position in Movement
+                    options first.
+                  </small>
+                ) : (
+                  saved && (
+                    <small className="preset-saved" role="status">
+                      Saved “{saved}” in KamiruCho.
+                    </small>
+                  )
+                )}
+              </>
+            ))}
+          <div role="separator" className="preset-divider" />
           {failed ? (
             <small>Presets unavailable</small>
           ) : !positions ? (
@@ -234,7 +328,7 @@ export function CameraMenu({
               <button
                 key={p.id}
                 role="menuitem"
-                disabled={!live}
+                disabled={!live || editing}
                 onClick={() => run(() => go(p))}
               >
                 <Bookmark />
@@ -247,7 +341,7 @@ export function CameraMenu({
           {!cam.presetOnly && (
             <button
               role="menuitem"
-              disabled={!live}
+              disabled={!live || editing}
               onClick={() => run(controls)}
             >
               <Move />
@@ -274,7 +368,7 @@ export function CameraMenu({
               }}
             >
               <Bookmark />
-              Go to preset
+              Presets
               <ChevronRight className="trailing" />
             </button>
           )}

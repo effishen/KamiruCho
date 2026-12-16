@@ -1,4 +1,5 @@
 //! Admin-only conversational queries. Restrict every source again in Core.
+mod cli;
 mod provider;
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -17,12 +18,14 @@ struct Preview {
 #[derive(Default)]
 pub struct Engine {
     stills: Mutex<HashMap<String, Preview>>,
+    logins: Mutex<HashMap<cli::Source, cli::LoginFlow>>,
     epoch: AtomicU64,
 }
 impl Engine {
     pub(super) fn clear(&self) {
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.stills.lock().unwrap().clear();
+        self.logins.lock().unwrap().clear();
     }
 }
 pub(super) fn forget(db: &store::Store) -> Result<()> {
@@ -55,7 +58,11 @@ pub struct Request {
     jpeg: Option<String>,
     propose: Option<bool>,
     query: Option<Value>,
+    source: Option<cli::Source>,
+    ticket: Option<String>,
     profile: Option<provider::Profile>,
+    activity: Option<provider::Activity>,
+    model_revision: Option<String>,
     provider: Option<String>,
     revision: Option<String>,
     still: Option<String>,
@@ -276,7 +283,10 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
     let cap = match op {
         "ask" | "options" | "earlier" | "reference" => "observations.read",
         "preview" | "discard" => "frames.still",
-        "save" | "forget" | "test" | "explain" => "model.prompt",
+        "account" | "signIn" | "submitLogin" | "cancelLogin" | "loginState" | "signOut" => {
+            "model.prompt"
+        }
+        "models" | "choose" | "discover" | "save" | "forget" | "test" | "explain" => "model.prompt",
         _ => return Err(BAD),
     };
     let g = a.host.grant(ID, Some(cap), req.camera.as_deref())?;
@@ -285,6 +295,12 @@ pub async fn handle(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Reque
         .grant(intelligence::ID, Some("observations.write"), None)
         .ok();
     let result = match op {
+        "account" | "signIn" | "submitLogin" | "cancelLogin" | "loginState" | "signOut" => {
+            cli::handle(&a, &user, &g, req).await?
+        }
+        "models" => provider::catalogue(&a)?,
+        "discover" => provider::discover(&a, &user, &g, req).await?,
+        "choose" => provider::choose(&a, &g, req)?,
         "save" | "forget" => provider::change(&a, &g, req)?,
         "test" | "explain" => provider::ask(&a, &user, &g, req).await?,
         "discard" => {
@@ -327,7 +343,7 @@ pub(super) fn app_models(a: &App) -> Http<Value> {
             .ok_or(ERROR)?
             .iter()
             .filter(|m| m["allowFrame"] == true)
-            .map(|m| json!({"id":m["id"],"revision":m["revision"],"name":m["name"]}))
+            .map(|m| json!({"id":m["id"],"revision":m["revision"],"name":m["name"],"allowHttp":m["allowHttp"]}))
             .collect(),
     ))
 }

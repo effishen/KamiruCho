@@ -1,0 +1,22 @@
+{
+  "codex": {
+    "version": "0.178.0",
+    "x86_64": {
+      "archive": "0509630fd2a65c6dd96b3bb6fdd7e3922c78899b324be86748f6fc3535b8705f",
+      "sha256": "fd1a66f8a2b9da897fab5da8918ed8fa34c821e16ab15c1ecf3dc82dce89d3f4"
+    },
+    "aarch64": {
+      "archive": "bb12c2b70cfbdddf9a3026799980a02657e91bf295a94a1490b54f760b869dea",
+      "sha256": "fc56ff3620a5b77ec2514f989311e9fcfd5ecef297d2bd8586fa88fa39ee3511"
+    }
+  },
+  "claude": {
+    "version": "2.1.345",
+    "x86_64": {
+      "sha256": "ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6"
+    },
+    "aarch64": {
+      "sha256": "15c947b38f057fae24a172a02f236e5d08dab8377f2c7b152c41905f59975ac1"
+    }
+  }
+}

@@ -78,7 +78,11 @@ Messages for `frame` or `replay` include a logical camera ID, a UTC timestamp in
 
 The question worker requests `observations.read`, `rules.propose`, `model.prompt` and `frames.still`. Core restricts searches to the current selection of cameras and archive access. It validates the search fields and handles playback separately. The worker interprets questions and returns proposed fields. It cannot create active rules.
 
-Core encrypts saved model profiles in the vault. It accepts an explicit per-request destination and checks its revision. A still is bound to one session, camera and worker generation. It expires after 45 seconds, on discard or upon use. Core sends only administrator-approved content to the selected model with no HTTP redirects. The worker receives no provider keys. LAN connections require TLS 1.3 and offer X25519MLKEM768 with classical fallback for compatible endpoints.
+Core encrypts saved model profiles and activity preferences in the vault. Dashboard requests carry the profile and preference revisions. A still is bound to one session, camera and worker generation. It expires after 45 seconds, on discard or upon use. Core sends only approved content to the selected model. Workers receive no provider keys. A paired app requires separate permission for a specific image model revision and camera crop.
+
+Core lists available models with a bounded GET to the configured private or loopback address. It follows no redirects. HTTPS uses TLS 1.3 and offers X25519MLKEM768 with classical fallback for compatible endpoints. Plain HTTP on a private LAN needs explicit approval for that address. Only a local profile can allow a still.
+
+Claude Code and Codex are optional external programs. Core verifies the executable before use and runs it with a separate account directory, cleared environment and temporary work area. Status and model choices are checked without network access. Only an administrator can request account sign-in, sign-out or a text request. The CLI controls its own account and transport. No plugin or app receives an account session. An activity choice cannot grant an app access.
 
 ## Local rules
 

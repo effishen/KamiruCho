@@ -125,22 +125,8 @@
   max-width: 90%;
   text-align: center;
 }
-.intelligence .question-answer .prompts,
-.model-settings .vision-tools {
+.intelligence .question-answer .prompts {
   margin-top: 12px;
-}
-.model-settings .model-image {
-  margin-top: 12px;
-  max-width: 480px;
-  aspect-ratio: 16/9;
-  overflow: hidden;
-  border-radius: 10px;
-}
-.model-image img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
 }
 .rule-fields {
   display: grid;
@@ -169,9 +155,6 @@
 .plugins .rule-days .plugline {
   border: 0;
   min-height: 30px;
-}
-.plugins .intelligence .model-settings select {
-  max-width: 100%;
 }
 @media (max-width: 740px) {
   .intelligence .question-answer {

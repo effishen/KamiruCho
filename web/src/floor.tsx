@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState, useEffect, useRef, type PointerEvent } from "react";
 import { api, type Cam } from "./live";
 import { when, type Observation, type Region } from "./scene";
@@ -277,7 +278,17 @@ export function Floor({
       box.current.scrollIntoView({ block: "nearest" });
     }
   }, [choices]);
+  const { ask } = useNav();
   async function send(pair?: Pair) {
+    if (
+      pair?.decision === "remove" &&
+      !(await ask(
+        "Remove this review?",
+        "Delete the comparison decision and note. The original recordings stay in place.",
+        "Remove review",
+      ))
+    )
+      return;
     setBusy(true);
     tell("");
     fail(false);

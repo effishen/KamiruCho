@@ -201,6 +201,7 @@ service_install(){
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
     setfacl -m u:kamirucho:rwx "$workspace/cache/service"
+    /usr/bin/python3 -IB packaging/ai.py permissions managed
     setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT"
     setfacl -m "u:kamirucho:rx,d:u:kamirucho:rx,d:g::---,d:o::---" "$KAMIRU_UPDATES"
     for file in "$KAMIRU_ARCHIVE_ROOT"/* "$KAMIRU_ARCHIVE_ROOT"/.[!.]* "$KAMIRU_RECORDINGS"/* "$KAMIRU_RECORDINGS"/.[!.]*;do

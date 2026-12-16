@@ -11,11 +11,11 @@ import {
 import { useNav, type Target } from "./navigation";
 import { Period } from "./period";
 import { locate, inputDate } from "./vision";
-import { Models, type Provider } from "./model";
+import { ModelReview } from "./model-review";
 import { RuleEditor, type RulePlan, type Area } from "./rule";
 import "./intelligence.css";
 
-type Options = { indexed: string[]; providers: Provider[]; zones: Area[] };
+type Options = { indexed: string[]; zones: Area[] };
 type Anchor = {
   camera: string;
   stamp: number;
@@ -65,7 +65,6 @@ export function Intelligence({
 }) {
   const [options, settings] = useState<Options>({
     indexed: [],
-    providers: [],
     zones: [],
   });
   const [text, write] = useState("");
@@ -96,7 +95,7 @@ export function Intelligence({
   const [playback, show] = useState<Playback>();
   const [missing, gap] = useState("");
   const [refresh, update] = useState(0);
-  const [count, reset] = useState(0);
+  const [review, explain] = useState<"search" | "still">();
   const media = useRef<HTMLVideoElement | HTMLImageElement | null>(null);
   const job = useRef(0);
   const field = useRef<HTMLInputElement>(null);
@@ -107,7 +106,10 @@ export function Intelligence({
   const last = history.at(-1);
   const query = reply?.query;
   const samples = reply?.samples;
-  const result = samples?.results[0];
+  const result =
+    samples?.results.find(
+      (r) => r.camera === anchor?.camera && r.stamp === anchor.stamp,
+    ) || samples?.results[0];
   const suggestion = last
     ? [
         last.question,
@@ -146,7 +148,7 @@ export function Intelligence({
   );
   function clear() {
     job.current++;
-    reset((n) => n + 1);
+    explain(undefined);
     write("");
     add([]);
     answer(undefined);
@@ -221,6 +223,7 @@ export function Intelligence({
   }
   async function send(propose = false, more = false) {
     if (busy || (!more && !text.trim())) return;
+    explain(undefined);
     wait(more ? "Searching earlier samples…" : "Checking local observations…");
     fail(false);
     tell("");
@@ -281,15 +284,30 @@ export function Intelligence({
         <small>
           {index.length} of {cams.length} cameras included
         </small>
+        <button
+          disabled={!!busy || !cams.length}
+          aria-expanded={review === "still"}
+          onClick={() => explain(review === "still" ? undefined : "still")}
+        >
+          Review a still
+        </button>
         <button disabled={!!busy} onClick={clear}>
           Clear conversation
         </button>
       </div>
       <p>
-        Ask a question or draft a rule using local observations. Times use your
-        browser clock. Questions stay in this tab until you clear them or
-        reload.
+        The built-in engine searches local observations and drafts rules. Times
+        use your browser clock. Review a result before sharing any text with an
+        extra model.
       </p>
+      {review === "still" && (
+        <ModelReview
+          activity="still"
+          cams={cams}
+          initialCamera={camera || undefined}
+          close={() => explain(undefined)}
+        />
+      )}
       {index.length < cams.length && (
         <p>Check Coverage to include the cameras you want to search.</p>
       )}
@@ -494,7 +512,39 @@ export function Intelligence({
                 .join(" · ")}
             </small>
           )}
+          <div className="model-controls">
+            <small>Built-in engine</small>
+            <button
+              onClick={() =>
+                explain(review === "search" ? undefined : "search")
+              }
+              aria-expanded={review === "search"}
+            >
+              Explain result
+            </button>
+          </div>
         </div>
+      )}
+      {last && review === "search" && (
+        <ModelReview
+          key={suggestion}
+          activity="search"
+          close={() => explain(undefined)}
+          summary={
+            samples
+              ? "The built-in engine found " +
+                samples.results.length +
+                " matching samples on this page. " +
+                (result
+                  ? "The selected match is from " + when(result.stamp) + ". "
+                  : "") +
+                "A sample is a moment in time. Several samples can show the same event. Review the recording to confirm."
+              : last.answer
+          }
+          suggestion={
+            "Explain this local result and flag any uncertainty. " + suggestion
+          }
+        />
       )}
       {plan && (
         <fieldset disabled={!!busy}>
@@ -677,13 +727,6 @@ export function Intelligence({
           )}
         </div>
       )}
-      <Models
-        key={count}
-        cams={cams}
-        providers={options.providers}
-        update={(p) => settings({ ...options, providers: p })}
-        suggestion={suggestion}
-      />
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useState, useEffect, useRef } from "react";
 import {
   Check,
@@ -333,12 +334,15 @@ export function Incidents({
     append(false);
     fail("");
   }
+  const { ask } = useNav();
   async function save(remove = false) {
     if (
       remove &&
-      !confirm(
-        "Release the incident? Its clips will return to the normal retention policy. Other holds and pins remain.",
-      )
+      !(await ask(
+        "Release this incident?",
+        "Its clips will return to the normal retention policy. Other holds and pins remain.",
+        "Release incident",
+      ))
     )
       return;
     work(true);

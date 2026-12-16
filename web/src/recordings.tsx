@@ -353,7 +353,14 @@ function Clips({
     }
   }
   async function remove() {
-    if (!confirm("Permanently delete this unprotected local clip?")) return;
+    if (
+      !(await nav.ask(
+        "Delete local clip?",
+        "Permanently delete this unprotected video from local storage. This cannot be undone.",
+        "Delete clip",
+      ))
+    )
+      return;
     try {
       await api("recordings", { op: "delete", id: pick, confirm: true });
       if (marked) toggle(clip);
@@ -407,6 +414,15 @@ function Clips({
     };
   }, [pick, refresh]);
   async function pin() {
+    if (
+      clip.pinned &&
+      !(await nav.ask(
+        "Unprotect this clip?",
+        "The normal retention policy will apply again. An expired clip can be deleted automatically unless another hold protects it.",
+        "Unprotect",
+      ))
+    )
+      return;
     try {
       await api("recordings", { op: "pin", id: clip.id, value: !clip.pinned });
       if (pinned) update();

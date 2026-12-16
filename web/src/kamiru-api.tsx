@@ -1,3 +1,4 @@
+import { useNav } from "./navigation";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
   Clipboard,
@@ -16,7 +17,7 @@ import type { Orientation } from "./orientation";
 import "./kamiru-api.css";
 
 type Rect = [number, number, number, number];
-type Model = { id: string; revision: string; name: string };
+type Model = { id: string; revision: string; name: string; allowHttp: boolean };
 type Spec = {
   camera: string;
   alias: string;
@@ -29,7 +30,7 @@ type Spec = {
   audio: boolean;
   archive: boolean;
   presets: string[];
-  provider?: Omit<Model, "name">;
+  provider?: Pick<Model, "id" | "revision">;
 };
 type Options = {
   id: string;
@@ -413,6 +414,7 @@ function Settings({
               {models.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
+                  {p.allowHttp ? " · Unencrypted HTTP" : ""}
                 </option>
               ))}
             </select>
@@ -427,6 +429,13 @@ function Settings({
             A question sends one cropped picture to the selected model.
           </small>
         )}
+        {v.provider &&
+          models.some((m) => m.id === v.provider?.id && m.allowHttp) && (
+            <p role="alert">
+              This model uses unencrypted HTTP. People on the LAN could see the
+              app’s questions, images and model key. Use HTTPS when possible.
+            </p>
+          )}
         <h4>Move to a saved position</h4>
         {!wide(v.crop) ? (
           <small>Movement is unavailable with a crop.</small>
@@ -648,6 +657,7 @@ function PairForm({
 }
 
 export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
+  const { ask } = useNav();
   const [state, store] = useState<Status>();
   const [error, warn] = useState("");
   const [failed, status] = useState("");
@@ -695,6 +705,37 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
       | { op: "configure"; enabled: boolean }
       | { op: "revoke"; id: string; camera?: string },
   ) {
+    if (
+      data.op === "configure" &&
+      !data.enabled &&
+      !(await ask(
+        "Disable Kamiru API?",
+        "Close all app views, revoke every app and cancel every unused pairing code. Apps will need new codes even if you enable the API again.",
+        state?.apps.length ? "Disable and revoke all" : "Disable API",
+      ))
+    )
+      return;
+    if (data.op === "revoke") {
+      const app = state?.apps.find((a) => a.id === data.id);
+      const camera = cams.find((c) => c.id === data.camera);
+      if (
+        !app ||
+        !(await ask(
+          data.camera
+            ? "Revoke camera access?"
+            : "Revoke access for “" + app.name + "”?",
+          data.camera
+            ? "“" +
+                app.name +
+                "” will lose access to “" +
+                (camera?.name || "this camera") +
+                "”. Its other camera permissions stay in place."
+            : "Close this app’s views and invalidate its pairing. Reconnecting requires a new code.",
+          "Revoke access",
+        ))
+      )
+        return;
+    }
     working(true);
     warn("");
     try {

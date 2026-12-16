@@ -574,9 +574,15 @@ function Dashboard({ site }: { site: Site }) {
             seen.has("visual") ||
             seen.has("rules") ||
             seen.has("alerts") ||
-            seen.has("coverage")) && (
+            seen.has("coverage") ||
+            seen.has("models")) && (
             <Preserve mode={area === "intelligence" ? "visible" : "hidden"}>
-              <Workbench cams={cams} onUnread={setUnread} unread={unread} />
+              <Workbench
+                key={nav.intelligenceRevision}
+                cams={cams}
+                onUnread={setUnread}
+                unread={unread}
+              />
             </Preserve>
           )}
         {area === "settings" && (
@@ -652,6 +658,7 @@ function Dashboard({ site }: { site: Site }) {
             )}
           </Workspace>
         )}
+        {nav.confirmation}
         {notice && (
           <div className="toast" role="status">
             <Check />
