@@ -52,6 +52,14 @@ export function Account({ close, name }: { close: () => void; name: string }) {
       fail("The new entries do not match.");
       return;
     }
+    if (
+      !(await ask(
+        "Change your passphrase?",
+        "This signs you out on every device, including this one. Use your new passphrase to sign back in.",
+        "Change and sign out",
+      ))
+    )
+      return;
     fail("");
     work(true);
     try {

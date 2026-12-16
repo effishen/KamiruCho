@@ -105,7 +105,7 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
           </>
         ) : (
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const data = Object.fromEntries(new FormData(e.currentTarget));
               if (
@@ -115,7 +115,21 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                 fail("This name is already taken.");
                 return;
               }
-              submit({ ...data, grants: user.grants, create: !user.name });
+              if (
+                user.name &&
+                !(await ask(
+                  "Change access for “" + user.name + "”?",
+                  "This signs the viewer out on all devices. When they sign back in, only the selected camera permissions will apply." +
+                    (data.secret ? " They will need the new passphrase." : ""),
+                  "Change access",
+                ))
+              )
+                return;
+              await submit({
+                ...data,
+                grants: user.grants,
+                create: !user.name,
+              });
             }}
           >
             <p>Changes sign this viewer out of active sessions.</p>
