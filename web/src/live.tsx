@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useRef, useState, useEffect } from "react";
 import { Pad, usePTZ, type Position } from "./controls";
 import { CameraMenu, useCameraMenu } from "./camera-menu";
@@ -563,16 +564,20 @@ export function Tile({
       <div className="bar">
         <div className="row">
           {preview ? (
-            <b>{cam.name}</b>
+            <b>
+              <KamiruIcon /> {cam.name}
+            </b>
           ) : (
             <>
               <span
                 draggable={!floating}
+                title={floating ? undefined : "Drag to swap cameras"}
                 onDragStart={(e) =>
                   e.dataTransfer.setData("application/x-tile", String(index))
                 }
               >
                 <GripVertical />
+                <KamiruIcon />
               </span>
               {select}
             </>

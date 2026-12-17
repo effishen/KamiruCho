@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600"
+     role="img" aria-labelledby="kamirucho-standard-title">
+  <title id="kamirucho-standard-title">KamiruCho Standard</title>
+  <circle id="kamirucho-standard-ball" cx="300" cy="300" r="255" fill="#175DA1"/>
+  <g id="kamirucho-standard-trace" fill="none" stroke="#FFFFFF" stroke-width="26.85"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path id="kamirucho-standard-neck" d="
+      M164.22 433.44
+      C125.36 384.21 132.92 315.32 180.42 259.17"/>
+    <path id="kamirucho-standard-forehead" stroke-width="25.48" d="
+      M269.06 186.27
+      H342.13
+      C384 186.27 414.03 214.94 414.76 257.71"/>
+    <path id="kamirucho-standard-ear" stroke-width="25.03" d="
+      M164.5 243.97
+      Q150.85 232.5 150.85 218.58
+      C150.85 202.93 162.22 190 181.06 176.9
+      C199.35 164.07 226.38 147.78 244.67 147.78
+      C265.87 147.78 279.8 169.53 267.24 188.46
+      L214.18 270.09
+      Q208.81 278.46 201.26 272.27 Z"/>
+    <path id="kamirucho-standard-snout" stroke-width="22.57" d="
+      M362.16 262.17
+      L451.07 261.62
+      Q466.54 261.62 466.54 277.64
+      V300.76
+      Q466.54 307.31 462.53 315.04"/>
+    <path id="kamirucho-standard-jowl" d="
+      M236.3 431.53
+      H279.89
+      C325.39 431.53 329.49 387.85 346.78 348.9
+      C359.7 319.87 384.72 303.12 420.85 303.12
+      C457.71 303.12 482.55 328.51 482.55 367.28
+      C482.55 407.23 459.16 431.53 422.67 431.53
+      H378.35"/>
+    <circle id="kamirucho-standard-eye" cx="340.04" cy="263.81" r="20.34" stroke-width="19.57"/>
+  </g>
+</svg>

@@ -486,6 +486,10 @@ async fn asset(
         "text/javascript"
     } else if name.ends_with(".css") {
         "text/css"
+    } else if name.ends_with(".svg")
+        && (name.starts_with("Kamiru-Standard-") || name.starts_with("KamiruCho-Standard-"))
+    {
+        "image/svg+xml"
     } else {
         return Err(BAD);
     };

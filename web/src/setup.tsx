@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useState } from "react";
 import { CameraSettings } from "./preferences";
@@ -10,7 +11,6 @@ import {
   Cable,
   RefreshCw,
   Trash2,
-  Video,
   X,
 } from "lucide-react";
 import { api, Tile, type Cam } from "./live";
@@ -385,7 +385,9 @@ export function Setup({
               <ChevronLeft />
             </button>
           )}
-          <h2>{title}</h2>
+          <h2>
+            {pane !== "list" && <KamiruIcon />} {title}
+          </h2>
           <button title="Close" disabled={busy} onClick={close}>
             <X />
           </button>
@@ -394,7 +396,7 @@ export function Setup({
           <>
             {cams.map((c) => (
               <div key={c.id} className="device">
-                <Video />
+                <KamiruIcon />
                 <div>
                   <b>{c.name}</b>
                   <p>

@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import {
   Activity as Preserve,
   useState,
@@ -852,7 +853,9 @@ function Clips({
               )}
             </div>
             <div className="clipmeta">
-              <b>{name(clip)}</b>
+              <b>
+                <KamiruIcon /> {name(clip)}
+              </b>
               <small>
                 {date(clip.start)} · {clock(clip.start)} – {clock(clip.end)} ·{" "}
                 {(clip.bytes / 1e6).toFixed(1)} MB
@@ -973,7 +976,9 @@ function Clips({
                   onClick={() => skip(c)}
                 >
                   <div>
-                    <b>{name(c)}</b>
+                    <b>
+                      <KamiruIcon /> {name(c)}
+                    </b>
                     <small>
                       {date(c.start)} · {clock(c.start)}
                     </small>

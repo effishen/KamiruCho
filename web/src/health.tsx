@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useEffect, useState } from "react";
 import { X, Download, Activity } from "lucide-react";
 import { Audit } from "./account";
@@ -162,7 +163,9 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
               );
               return (
                 <div className="stream" key={cam.id}>
-                  <b>{cam.name}</b>
+                  <b>
+                    <KamiruIcon /> {cam.name}
+                  </b>
                   {!streams.length && <small>Idle</small>}
                   {streams.map((s) => (
                     <div key={s.profile}>

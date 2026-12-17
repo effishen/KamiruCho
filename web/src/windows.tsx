@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import {
   useEffect,
   useRef,
@@ -432,6 +433,7 @@ export function useWindows(
                 }}
               >
                 {boxes[i].minimised && <PanelTopOpen aria-hidden />}
+                {id && <KamiruIcon />}
                 <span>
                   {cams.find((c) => c.id === id)?.name || "Empty " + (i + 1)}
                 </span>

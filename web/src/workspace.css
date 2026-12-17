@@ -411,9 +411,8 @@
   .shell strong {
     font-size: 17px;
   }
-  .shell strong svg {
-    width: 22px;
-    height: 22px;
+  .shell .brand img {
+    width: 32px;
   }
   .workspace-title {
     flex-wrap: wrap;
@@ -568,6 +567,9 @@
     font-size: 13px;
     padding: 4px 8px;
   }
+  .workspace .setup .device > .kamiru-icon {
+    width: 32px;
+  }
   .workspace .settings-pane .device > svg {
     display: none;
   }
@@ -583,9 +585,8 @@
   .shell strong {
     font-size: 15px;
   }
-  .shell strong svg {
-    display: block;
-    width: 18px;
+  .shell .brand img {
+    width: 26px;
   }
   .shell .row button {
     width: 33px;
@@ -605,9 +606,8 @@
     font-size: 0;
     gap: 0;
   }
-  .shell strong svg {
-    height: 20px;
-    width: 20px;
+  .shell .brand img {
+    width: 30px;
   }
   .shell nav button {
     font-size: 13px;

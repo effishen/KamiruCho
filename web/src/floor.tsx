@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useState, useEffect, useRef, type PointerEvent } from "react";
 import { api, type Cam } from "./live";
@@ -225,6 +226,7 @@ function MapEditor({
                   mode(false);
                 }}
               >
+                <KamiruIcon />
                 {i + 1} · {c.name}
               </button>
             ),

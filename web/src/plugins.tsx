@@ -1,7 +1,7 @@
+import { KamiruIcon } from "./brand";
 import { useEffect, useState, useRef } from "react";
 import {
   Archive,
-  Camera,
   Check,
   CircleStop,
   FileVideo,
@@ -899,7 +899,7 @@ export function Plugins({
                         })
                       }
                     />
-                    <Camera />
+                    <KamiruIcon />
                     {c.name}
                     <small
                       className={

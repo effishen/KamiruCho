@@ -1,7 +1,7 @@
+import { KamiruIcon } from "./brand";
 import { Activity as Preserve, useState, useEffect, useRef } from "react";
 import {
   Archive,
-  Camera,
   ChevronRight,
   CircleCheck,
   Film,
@@ -254,7 +254,7 @@ function Sources({ item, registry, cams }: { cams: Cam[] } & Inputs) {
     <section className="sources">
       <div className="spread">
         <h3>
-          <Camera />
+          <KamiruIcon />
           Cameras · {ids.length} of {cams.length}
         </h3>
         {ids.length < cams.length && (
@@ -288,6 +288,7 @@ function Sources({ item, registry, cams }: { cams: Cam[] } & Inputs) {
                 )
               }
             />
+            <KamiruIcon />
             {c.name}
           </label>
         ))}

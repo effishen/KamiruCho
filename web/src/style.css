@@ -93,6 +93,36 @@ strong svg {
   height: 28px;
   color: #45cba7;
 }
+.brand img,
+.kamiru-icon {
+  flex: none;
+  aspect-ratio: 1;
+  height: auto;
+  vertical-align: middle;
+  pointer-events: none;
+  user-select: none;
+}
+.brand img,
+.setup .device > .kamiru-icon {
+  width: 40px;
+}
+.signin .brand img {
+  width: 52px;
+}
+.kamiru-icon {
+  width: 22px;
+}
+.bar .kamiru-icon {
+  width: 26px;
+}
+@container (max-width: 420px) {
+  .bar span[draggable] > svg {
+    display: none;
+  }
+  .bar .kamiru-icon {
+    width: 22px;
+  }
+}
 h1,
 h2,
 p {
@@ -260,6 +290,16 @@ video {
 .bottom > * {
   pointer-events: auto;
 }
+.bar > .row,
+.bar select {
+  min-width: 0;
+}
+.bar > button {
+  flex: none;
+}
+.bar select {
+  text-overflow: ellipsis;
+}
 .bar {
   top: 0;
   background: linear-gradient(#0009, transparent);
@@ -295,9 +335,10 @@ option {
   background: #1b2129;
   color: #fff;
 }
-.bar [draggable] {
+.bar span[draggable] {
   cursor: grab;
   display: flex;
+  align-items: center;
   margin-left: 4px;
   color: #a7b0ba;
 }
@@ -574,7 +615,7 @@ input {
   outline-offset: -1px;
 }
 .desktop .picture:not(.zoomed),
-.desktop .bar [draggable],
+.desktop .bar span[draggable],
 .window-grip,
 .desktop .empty {
   cursor: grab;
@@ -783,8 +824,7 @@ input {
   }
 }
 @container (max-width:245px) {
-  .desktop .bottom select,
-  .desktop .bar [draggable] {
+  .desktop .bottom select {
     display: none;
   }
   .desktop .bar select {
@@ -1091,7 +1131,7 @@ input {
     font-size: 11px;
   }
   .grid .bar button,
-  .grid .bar [draggable] {
+  .grid .bar span[draggable] {
     width: 25px;
     height: 25px;
   }
@@ -1479,11 +1519,7 @@ footer .account-link {
   right: 112px;
 }
 .desktop .bar > .row {
-  min-width: 0;
   overflow: hidden;
-}
-.desktop .bar select {
-  min-width: 0;
 }
 .desktop .empty {
   padding-top: 32px;
