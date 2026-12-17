@@ -93,7 +93,9 @@ fn field(schema: &Value, value: &Value) -> bool {
 fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
-        "tapo.read" | "tapo.control" => m.id == super::tapo::ID && m.package_type == "driver",
+        "tapo.read" | "tapo.control" | "tapo.releases" => {
+            m.id == super::tapo::ID && m.package_type == "driver"
+        }
         "rules.run" | "events.notify" | "recordings.trigger" | "observations.read"
         | "rules.propose" | "model.prompt" | "frames.still" | "frames.sample"
         | "recordings.analyze" | "observations.write" | "models.local" => {

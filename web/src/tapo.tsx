@@ -1,3 +1,9 @@
+import {
+  AllChecks,
+  FirmwareCheck,
+  useFirmwareChecks,
+  type Release,
+} from "./firmware";
 import { useNav } from "./navigation";
 import { useEffect, useState } from "react";
 import { ShieldCheck, KeyRound, Radio, SlidersHorizontal } from "lucide-react";
@@ -26,6 +32,8 @@ const accessNotes = {
 };
 type Profile = {
   supported: boolean;
+  releases?: boolean;
+  lastRelease?: Release;
   variant?: string;
   quality?: string;
   advice?: string;
@@ -47,7 +55,7 @@ type Profile = {
     fresh?: boolean;
   }[];
 };
-export function TapoGuide() {
+export function TapoGuide({ releases }: { releases: boolean }) {
   return (
     <section aria-label="What Tapo adds" className="tapo-guide">
       <div>
@@ -71,6 +79,19 @@ export function TapoGuide() {
           infrared mode and automatic tracking. Privacy mode is read-only.
         </p>
       </div>
+      {releases && (
+        <div>
+          <h3>
+            <ShieldCheck aria-hidden="true" />
+            Firmware checks
+          </h3>
+          <p>
+            Compare C210, C225, C260 and TC70 cameras with TP-Link’s public
+            releases. Only KamiruCho needs internet access. Download a newer ZIP
+            when TP-Link provides a matching file.
+          </p>
+        </div>
+      )}
       <p>
         KamiruCho already handles live video, pan and tilt, presets and
         rotation. This driver cannot update firmware or send audio to the
@@ -93,7 +114,10 @@ const accessSummary: Record<Profile["access"], string> = {
 };
 
 function accessLabel(profile: Profile) {
-  if (!profile.supported) return "Model unsupported by this driver";
+  if (!profile.supported)
+    return profile.releases
+      ? "Firmware checks only"
+      : "Model unsupported by this driver";
   if (!profile.fingerprint)
     return "Stream checks available · Certificate approval needed for settings";
   return (
@@ -104,7 +128,10 @@ function accessLabel(profile: Profile) {
 
 export function TapoCameras({ cams }: { cams: Cam[] }) {
   const nav = useNav();
-  const [results, set] = useState<Record<string, string>>({});
+  const [results, set] = useState<Record<string, Profile | null>>({});
+  const checks = useFirmwareChecks();
+  const eligible = cams.filter((cam) => results[cam.id]?.releases);
+  const loading = cams.some((cam) => !(cam.id in results));
   const ids = cams.map((cam) => cam.id).join(",");
   useEffect(() => {
     // Read local profiles in sequence, once per assignment list. Only the
@@ -113,13 +140,13 @@ export function TapoCameras({ cams }: { cams: Cam[] }) {
     async function status() {
       for (const id of ids.split(",")) {
         if (!active || !id) break;
-        let message;
+        let profile: Profile | null;
         try {
-          message = accessLabel(await api("tapo/" + id, { action: "status" }));
+          profile = await api("tapo/" + id, { action: "status" });
         } catch {
-          message = "Driver status unavailable. Open the camera to try again.";
+          profile = null;
         }
-        if (active) set((prior) => ({ ...prior, [id]: message }));
+        if (active) set((prior) => ({ ...prior, [id]: profile }));
       }
     }
     void status();
@@ -128,24 +155,44 @@ export function TapoCameras({ cams }: { cams: Cam[] }) {
     };
   }, [ids]);
   return (
-    <ul className="tapo-assigned" aria-label="Assigned Tapo cameras">
-      {cams.map((cam) => (
-        <li key={cam.id}>
-          <div>
-            <b>{cam.name}</b>
-            <small>{results[cam.id] || "Checking saved driver status…"}</small>
-          </div>
-          <button
-            aria-label={"Manage " + cam.name}
-            onClick={() =>
-              nav.go("cameras", { camera: cam.id, driver: "effishen.tapo" })
-            }
-          >
-            Manage
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {!!eligible.length && (
+        <AllChecks cameras={eligible} checks={checks} loading={loading} />
+      )}
+      <ul className="tapo-assigned" aria-label="Assigned Tapo cameras">
+        {cams.map((cam) => (
+          <li key={cam.id}>
+            <div>
+              <b>{cam.name}</b>{" "}
+              <small className="model-name">{cam.model}</small>
+              <small>
+                {results[cam.id]
+                  ? accessLabel(results[cam.id]!)
+                  : results[cam.id] === null
+                    ? "Driver status unavailable. Open the camera to try again."
+                    : "Checking saved driver status…"}
+              </small>
+            </div>
+            <button
+              aria-label={"Manage " + cam.name}
+              onClick={() =>
+                nav.go("cameras", { camera: cam.id, driver: "effishen.tapo" })
+              }
+            >
+              Manage
+            </button>
+            {results[cam.id]?.releases && (
+              <FirmwareCheck
+                compact
+                cam={cam}
+                checks={checks}
+                saved={results[cam.id]?.lastRelease}
+              />
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
@@ -238,6 +285,7 @@ function Compatibility({
 
 export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
   const [profile, update] = useState<Profile>();
+  const checks = useFirmwareChecks();
   const [cert, show] = useState<{ fingerprint: string; protocol: string }>();
   const [reading, display] = useState<Reading>();
   const [proposal, stage] = useState<{
@@ -321,10 +369,13 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
       <div className="tapo-spec">
         <div>
           <strong>{cam.model}</strong>
-          <small>Firmware {cam.firmware || "Unknown"}</small>
+          <small>Registered firmware · {cam.firmware || "Unknown"}</small>
         </div>
         {profile?.supported && (
-          <button disabled={!!busy} onClick={() => run("probe")}>
+          <button
+            disabled={!!busy || !!checks.active}
+            onClick={() => run("probe")}
+          >
             <Radio />
             Check streams
           </button>
@@ -393,16 +444,27 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
           Recording keeps the source resolution.
         </p>
       )}
+      {profile?.releases && (
+        <FirmwareCheck
+          cam={cam}
+          checks={checks}
+          saved={profile.lastRelease}
+          busy={!!busy}
+        />
+      )}
       <p>
-        Use the picture menu for local presets and orientation. The driver can
-        show installed firmware. It cannot install updates or send your voice to
-        the speaker.
+        Use the picture menu for local presets and orientation. This driver
+        cannot install firmware or send your voice to the speaker.
       </p>
       {profile && !profile.supported && (
-        <p>This model is outside the supported Tapo family.</p>
+        <p>
+          {profile.releases
+            ? "This model supports firmware checks only."
+            : "This model is outside the supported Tapo family."}
+        </p>
       )}
       {profile?.supported && (
-        <fieldset disabled={!!busy}>
+        <fieldset disabled={!!busy || !!checks.active}>
           <legend>Tapo device controls</legend>
           <p>
             Compatible cameras can report the status light, infrared mode,

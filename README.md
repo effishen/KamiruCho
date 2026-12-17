@@ -161,6 +161,10 @@ See [Extension API 1](EXTENSIONS.md) for worker development, package limits and 
 
 ### Optional Tapo driver
 
+With Core 0.1.0-dev.29 and Tapo driver 0.1.0-dev.3, administrators can check camera firmware under **Settings → Drivers → Tapo**. Select **Check firmware** for one assigned camera or **Check all firmware**. Expand a result to see the running build, date and TP-Link release notes. The driver supports firmware checks on C210, C225, C260 and TC70. The TC70 supports this feature only.
+
+Cameras need local ONVIF access. Only the server needs internet access. It looks up public pages by model and hardware revision. Opening the list reads the last comparison from KamiruCho. A published release may belong to another region or still be rolling out. If TP-Link links a matching newer ZIP for a confirmed region, the administrator can download it. The server never installs camera firmware. See the [driver guide](https://github.com/effishen/KamiruCho-Driver-Tapo#check-camera-firmware).
+
 Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**. Choose **Assign cameras**, select the cameras, then **Back to Installed → Enable**. Each assigned camera shows its stream check availability and the last known settings access. Viewing this list makes no camera sign-in attempt.
 
 Choose **Manage** next to a camera, then **Check streams** for video format, bitrate, PCMA audio, viewing recommendations and storage estimates. The driver samples existing profiles without recording. Live video, pan and tilt, presets and rotation work independently of this driver.

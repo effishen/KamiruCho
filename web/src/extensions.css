@@ -116,6 +116,153 @@
   color: var(--accent);
   border: 1px solid var(--line);
 }
+.tapo-assigned .model-name {
+  display: inline;
+  color: var(--muted);
+}
+.camera-firmware {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 14px;
+  margin: 12px 0;
+  border-radius: 10px;
+}
+.camera-firmware.compact {
+  flex: 1 1 100%;
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.camera-firmware h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.firmware-all,
+.firmware-check,
+.firmware-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.firmware-all .firmware-notice {
+  flex: 1 1 360px;
+}
+.extension .firmware-notice,
+.tapo .firmware-notice {
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: 14px;
+  margin: 6px 0 10px;
+}
+.camera-firmware button,
+.firmware-all button,
+.firmware-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  min-height: 38px;
+  white-space: normal;
+}
+.camera-firmware svg,
+.firmware-all svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.firmware-all small[role="status"] {
+  flex: 1 1 100%;
+}
+.camera-firmware small[role="alert"] {
+  color: #ff9689;
+  flex: 1 1 100%;
+}
+.light .camera-firmware small[role="alert"] {
+  color: #a4231a;
+}
+.firmware-all button,
+.camera-firmware button {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent);
+  border-radius: 8px;
+}
+.firmware-all button:hover,
+.camera-firmware button:hover {
+  background: var(--hover);
+}
+.camera-firmware .firmware-result summary small {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.tapo-assigned .camera-firmware .firmware-result {
+  border: 0;
+  margin-top: 0;
+}
+@media (max-width: 650px) {
+  .tapo-assigned li > div {
+    flex: 1 1 118px;
+  }
+  .camera-firmware.compact {
+    gap: 4px;
+  }
+  .camera-firmware .firmware-result dl {
+    font-size: 13px;
+  }
+  .tapo-assigned li {
+    padding-block: 14px;
+  }
+}
+.camera-firmware .firmware-result {
+  flex: 1 1 280px;
+  margin-top: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.camera-firmware .firmware-result summary {
+  display: list-item;
+  font-size: 14px;
+  cursor: pointer;
+  padding-block: 5px;
+  font-weight: 600;
+}
+.camera-firmware .firmware-result summary span {
+  font-weight: 400;
+}
+.firmware-result[data-result="newer"] summary,
+.firmware-result a {
+  color: var(--accent);
+}
+.camera-firmware .firmware-result dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0;
+}
+.firmware-result dd {
+  margin: 0;
+}
+.firmware-result dt {
+  color: var(--muted);
+}
+.firmware-result p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.firmware-result small {
+  display: block;
+}
 .extension {
   overflow-wrap: anywhere;
 }

@@ -83,7 +83,12 @@ function PackageIcon({ pack }: { pack: Pack }) {
 }
 
 function Overview({ pack }: { pack: Pack }) {
-  if (isTapo(pack)) return <TapoGuide />;
+  if (isTapo(pack))
+    return (
+      <TapoGuide
+        releases={pack.manifest.capabilities.includes("tapo.releases")}
+      />
+    );
   if (isIntelligence(pack))
     return (
       <p className="package-summary">
@@ -322,6 +327,12 @@ export function Details({ pack, older }: { pack: Pack; older?: Pack }) {
         MiB of address space.
       </p>
       <p>Permissions · {m.capabilities.join(", ") || "None"}</p>
+      {isTapo(pack) && m.capabilities.includes("tapo.releases") && (
+        <p>
+          Firmware checks use a local read and public TP-Link release pages on
+          request. No camera sign-in details or recordings are sent to TP-Link.
+        </p>
+      )}
       {older && added.length > 0 && (
         <strong>Additional access · {added.join(", ")}</strong>
       )}
@@ -639,8 +650,8 @@ export function Extension({
                 ? "Camera controls will return when the driver is running."
                 : "Select Start to use Tapo again."
               : !assigned.length
-                ? "Select Assign cameras, then return here to enable Tapo. Choose Manage beside a camera to check its streams."
-                : "Enable Tapo, then choose Manage beside a camera to check its streams."}
+                ? "Select Assign cameras, then return here to enable Tapo."
+                : "Enable Tapo to use the driver for the assigned cameras."}
         </p>
       )}
       <div className="plugactions">
@@ -710,11 +721,8 @@ export function Extension({
         (assigned.length ? (
           <section className="driver-controls">
             <h3>Assigned cameras</h3>
-            <p>
-              Choose Manage, then Check streams. Device settings need a separate
-              compatibility check. This list shows saved results only.
-            </p>
-            <TapoCameras cams={assigned} />
+            <p>Choose Manage for stream checks and camera controls.</p>
+            <TapoCameras key={item.revision} cams={assigned} />
           </section>
         ) : (
           <p className="driver-next">

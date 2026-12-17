@@ -115,11 +115,17 @@ The signed Recording worker can add `stream.h265` to its ordered permissions aft
 
 ## Tapo device settings
 
-The official `effishen.tapo` driver uses `camera.status`, `tapo.read` and `tapo.control`. Core supplies the model, firmware and selected stream counters. Device read access requires an assigned camera, an authenticated administrator and a trusted local certificate. A write also requires enabled changes, explicit confirmation, an unchanged supported value and an idle head. Core validates the worker's proposal against a fixed set of allowed operations.
+The official `effishen.tapo` driver uses `camera.status`, `tapo.read` and `tapo.control`. Core supplies the model, firmware and selected stream counters. Reading proprietary device settings requires an assigned camera, an authenticated administrator and a trusted local certificate. A write also requires enabled changes, explicit confirmation, an unchanged supported value and an idle head. Core validates the worker's proposal against a fixed set of allowed operations.
 
 Core connects directly to the registered camera on HTTPS port 443 with certificate pinning. The type 3 device protocol requires a SHA-256 challenge, a tagged encrypted request and TLS. Core offers hybrid key exchange where supported. A camera may negotiate conventional TLS and its own device protocol. The driver receives no session tokens or raw replies. Removing an assignment clears its saved trust.
 
 From Core 0.1.0-dev.19, `compatibility` asks the pinned endpoint for its settings protocol on explicit request. It sends no Tapo user name or proof. Only an explicit type 3 offer permits a first read. A successful read and a current privacy-off value are required before writing. Core seals the result with the device trust record and checks the firmware before each exchange. Compatibility checks and refused sign-ins each have a 15-minute pause. Status requests use cached settings access information only.
+
+### Public firmware checks
+
+Core 0.1.0-dev.29 recognises `tapo.releases` on the signed Tapo driver. A firmware check requires an assigned camera, the running worker, an administrator session and an explicit request. Core makes one local ONVIF identity read. It constructs the TP-Link release page from a restricted model set and numeric hardware revision. No website request is made with an opaque hardware identifier. The worker processes the public table without network access. Identical pages may be reused for a minute. Comparisons are sealed with the camera identity, registered version and driver digest.
+
+A newer release can offer a download only with a matching regional marker and an official firmware ZIP link for that model, hardware and build. Core binds a one-hour download reference to the saved result. A separate administrator confirmation is required. Core checks authorisation and the reference before and after transfer. It rejects redirects, local destinations, unrecognised paths, files over 64 MiB and archives outside the supported single-binary format. No archive is unpacked or run. The browser checks the transfer digest. This cannot prove authenticity of the camera image. Removing an assignment clears the result.
 
 ## External app access
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.29 · Development preview
+
+- Pair this release with Tapo driver 0.1.0-dev.3 for **Check firmware** and **Check all firmware** under **Settings → Drivers**. Cameras can stay blocked from the internet.
+- See the installed version, hardware revision, published version, listing region, date and source. Save each comparison in KamiruCho and clear it when unassigned.
+- Retrieve a matching ZIP when TP-Link explicitly links one for a newer build and the camera reports a matching region. A separate confirmation saves the file to the browser. This feature cannot install firmware.
+
 ## 0.1.0-dev.28 · Development preview
 
 - See Recording, Intelligence and other installed plugins together in Settings. Each entry shows its status and assigned camera count. A delay loading one package no longer hides the other entries.

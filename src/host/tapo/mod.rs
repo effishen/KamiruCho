@@ -1,7 +1,9 @@
 //! Assigned, administrator-only Tapo controls. Keep network credentials,
 //! approved certificates and wire protocol state out of the worker.
+mod firmware;
 mod transport;
 use super::*;
+pub use firmware::download;
 use tokio::time::timeout;
 use transport::{Channel, Fault};
 
@@ -13,6 +15,7 @@ static REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 #[derive(Default)]
 pub struct Engine {
+    pages: firmware::Pages,
     devices: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Instant>>>>>,
     blocked: Mutex<HashMap<String, Automatic>>,
 }
@@ -189,12 +192,12 @@ fn record_access(
 pub(super) fn prune(db: &store::Store, keep: &[String]) -> Result<()> {
     let mut query = db
         .db
-        .prepare("SELECT k FROM vault WHERE k GLOB 'tapo.identity.*'")?;
+        .prepare("SELECT k FROM vault WHERE k GLOB 'tapo.identity.*' OR k GLOB 'tapo.release.*'")?;
     let keys = query
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for k in keys {
-        if !keep.iter().any(|id| key(id) == k) {
+        if !keep.iter().any(|id| key(id) == k || firmware::key(id) == k) {
             db.db.execute("DELETE FROM vault WHERE k=?1", [k])?;
         }
     }
@@ -205,6 +208,9 @@ pub(super) fn prune(db: &store::Store, keep: &[String]) -> Result<()> {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
     Status,
+    Firmware {
+        confirm: bool,
+    },
     Probe,
     Inspect,
     Compatibility,
@@ -291,6 +297,12 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
         }
     }
     let profile = g.call(a, payload(c, "profile")).await?;
+    if let Operation::Firmware { confirm } = op {
+        if !confirm || !firmware::available(&g, c, &profile) {
+            return Err(FORBIDDEN);
+        }
+        return firmware::compare(a, s, &g, c).await;
+    }
     if matches!(op, Operation::Status | Operation::Probe) {
         let probe = matches!(op, Operation::Probe);
         let _permit = if probe {
@@ -365,8 +377,15 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
         if probe {
             log("tapo.profiles.checked", id);
         }
+        let releases = firmware::available(&g, c, &profile);
+        let last = if releases {
+            firmware::last(a, &g, c)?
+        } else {
+            Value::Null
+        };
+        check(a, s, &g, c)?;
         return Ok(Json(
-            json!({"advice":assessment["advice"],"dailyGB":assessment["dailyGB"],"probed":probe,"supported":profile["supported"]==true,"variant":profile["variant"],
+            json!({"releases":releases, "lastRelease":last, "advice":assessment["advice"],"dailyGB":assessment["dailyGB"],"probed":probe,"supported":profile["supported"]==true,"variant":profile["variant"],
             "quality":profile["quality"],"version":profile["version"],"fingerprint":pin,"weeklyGB":assessment["weeklyGB"],
             "access":mode, "checkedAt":checked, "nextCheck":remaining,
             "writable":writable,"sources":sources,"automatic":automatic(a,id)}),
@@ -618,6 +637,7 @@ pub async fn handle(
     let label = match op {
         Operation::Status => "profile",
         Operation::Probe => "probe",
+        Operation::Firmware { .. } => "firmware",
         Operation::Inspect => "inspect",
         Operation::Compatibility => "compatibility",
         Operation::Trust { .. } => "trust",
@@ -631,7 +651,12 @@ pub async fn handle(
     );
     // Finish verification even if the browser closes after confirmation.
     tokio::spawn(async move {
-        let result = timeout(Duration::from_secs(12), run(&a, &s, &c, op, None))
+        let limit = if matches!(op, Operation::Firmware { .. }) {
+            22
+        } else {
+            12
+        };
+        let result = timeout(Duration::from_secs(limit), run(&a, &s, &c, op, None))
             .await
             .unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT));
         if let Err(code) = &result {

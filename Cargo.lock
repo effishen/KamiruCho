@@ -1361,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "kamirucho"
-version = "0.1.0-dev.28"
+version = "0.1.0-dev.29"
 dependencies = [
  "argon2",
  "axum",

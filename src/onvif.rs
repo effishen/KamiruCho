@@ -174,6 +174,16 @@ pub async fn verify(c: &Camera) -> std::result::Result<(), Verification> {
 /// Verify the physical identity and report whether its firmware still
 /// matches the last capability check. Standard streaming accepts a change.
 pub async fn verify_firmware(c: &Camera) -> std::result::Result<bool, Verification> {
+    Ok(verified_version(c).await?.firmware == c.firmware)
+}
+
+pub(crate) struct VersionInfo {
+    pub firmware: String,
+    // HardwareId is an opaque ONVIF field. Never persist or forward it as-is.
+    pub hardware: String,
+}
+
+pub(crate) async fn verified_version(c: &Camera) -> std::result::Result<VersionInfo, Verification> {
     let info = call(&c.login, "device", "GetDeviceInformation", "")
         .await
         .map_err(|e| {
@@ -192,7 +202,16 @@ pub async fn verify_firmware(c: &Camera) -> std::result::Result<bool, Verificati
         return Err(Verification::Identity);
     }
     let d = Document::parse(&info).map_err(|_| Verification::Unavailable)?;
-    Ok(field(d.root(), "FirmwareVersion") == c.firmware)
+    let mut hardware = d.descendants().filter(|n| n.has_tag_name("HardwareId"));
+    let revision = hardware.next().and_then(|n| n.text()).unwrap_or_default();
+    Ok(VersionInfo {
+        firmware: field(d.root(), "FirmwareVersion"),
+        hardware: if hardware.next().is_none() && revision.len() <= 80 {
+            revision.trim().to_owned()
+        } else {
+            String::new()
+        },
+    })
 }
 pub(super) async fn clock(login: &Login) -> Option<i64> {
     let reply = call(login, "device", "GetSystemDateAndTime", "")

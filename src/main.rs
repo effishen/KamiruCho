@@ -642,6 +642,7 @@ async fn run() -> Result<()> {
         .route("/api/device/{id}/preferences",post(preferences::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/device/{id}/local",post(cameras::local))
         .route("/api/tapo/{id}",post(host::tapo::handle).layer(DefaultBodyLimit::max(2048)))
+        .route("/api/tapo/{id}/firmware",post(host::tapo::download).layer(DefaultBodyLimit::max(512)))
         .route("/api/imaging/{id}",post(onvif::imaging::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/source/{id}/{profile}",get(cameras::source))
         .route("/api/layout",post(layout::save))
