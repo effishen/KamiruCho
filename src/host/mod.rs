@@ -811,6 +811,9 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         let tx =
             rusqlite::Transaction::new_unchecked(&db.db, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|_| ERROR)?;
+        if id == tapo::ID && preflight && item.previous.is_some() {
+            tapo::retire_downloads(&db, &item.selection.cameras).map_err(|_| ERROR)?;
+        }
         if id == tapo::ID && revoke {
             tapo::prune(&db, &item.selection.cameras).map_err(|_| ERROR)?;
             host.tapo

@@ -26,6 +26,7 @@ export type Release = {
   source?: string;
   ticket?: string;
   expired?: boolean;
+  previousDriver?: boolean;
 };
 
 const problems: Record<number, string> = {
@@ -316,7 +317,9 @@ export function FirmwareCheck({
           data-result={report.result}
         >
           <summary>
-            {attempt?.error && "Previous check · "}
+            {report.previousDriver
+              ? "Previous driver · "
+              : attempt?.error && "Previous check · "}
             {verdicts[report.result]}
             {report.latest && <span> · {report.latest}</span>}
             <small>
@@ -371,7 +374,7 @@ export function FirmwareCheck({
                 rolls updates out in stages. A listing cannot confirm
                 availability for this camera.
               </p>
-              {!report.ticket && (
+              {!report.ticket && !report.previousDriver && (
                 <small>
                   {report.expired
                     ? "The download link expired. Check firmware again."
@@ -382,15 +385,24 @@ export function FirmwareCheck({
               )}
             </>
           )}
+          {report.previousDriver && (
+            <small>
+              This check used the previous driver. Check firmware again to
+              refresh the comparison and see available downloads.
+            </small>
+          )}
           <div className="firmware-actions">
             {report.source && (
               <a href={report.source} target="_blank" rel="noopener noreferrer">
                 TP-Link release notes <ExternalLink aria-hidden="true" />
               </a>
             )}
-            {report.ticket && !pending && !attempt?.error && (
-              <Archive key={report.ticket} cam={cam} report={report} />
-            )}
+            {report.ticket &&
+              !report.previousDriver &&
+              !pending &&
+              !attempt?.error && (
+                <Archive key={report.ticket} cam={cam} report={report} />
+              )}
           </div>
         </details>
       )}

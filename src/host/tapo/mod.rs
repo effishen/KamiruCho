@@ -4,6 +4,7 @@ mod firmware;
 mod transport;
 use super::*;
 pub use firmware::download;
+pub(super) use firmware::retire_downloads;
 use tokio::time::timeout;
 use transport::{Channel, Fault};
 

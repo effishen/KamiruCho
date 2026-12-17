@@ -228,6 +228,32 @@ struct Receipt {
     archive: Option<String>,
 }
 
+impl Receipt {
+    fn expire_download(&mut self) -> bool {
+        if self.archive.take().is_none() {
+            return false;
+        }
+        self.report["ticket"] = Value::Null;
+        self.report["expired"] = json!(true);
+        true
+    }
+}
+
+// Run in the package transaction so rolling the driver back cannot revive
+// a link issued before the upgrade. Leave comparisons without links intact.
+pub(in crate::host) fn retire_downloads(db: &store::Store, cameras: &[String]) -> Result<()> {
+    for id in cameras {
+        let name = key(id);
+        if let Some(raw) = db.unseal(&name)? {
+            let mut receipt: Receipt = serde_json::from_slice(&raw)?;
+            if receipt.expire_download() {
+                db.seal(&name, &serde_json::to_vec(&receipt)?)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn now() -> i64 {
     frames::now_ms() / 1000
 }
@@ -242,16 +268,15 @@ fn read(a: &App, g: &Grant, c: &Camera) -> Http<Option<Receipt>> {
         return Ok(None);
     };
     let mut receipt: Receipt = serde_json::from_slice(&bytes).map_err(|_| ERROR)?;
-    if receipt.identity != c.identity
-        || receipt.registered != c.firmware
-        || receipt.driver != g.pkg.digest
-    {
+    if receipt.identity != c.identity || receipt.registered != c.firmware {
         return Ok(None);
     }
     let age = now().saturating_sub(receipt.report["checkedAt"].as_i64().unwrap_or_default());
-    if !(0..3600).contains(&age) && receipt.archive.take().is_some() {
-        receipt.report["ticket"] = Value::Null;
-        receipt.report["expired"] = json!(true);
+    if receipt.driver != g.pkg.digest {
+        receipt.expire_download();
+        receipt.report["previousDriver"] = json!(true);
+    } else if !(0..3600).contains(&age) {
+        receipt.expire_download();
     }
     Ok(Some(receipt))
 }
@@ -436,7 +461,7 @@ pub struct Download {
 fn approved_file(a: &App, user: &Session, g: &Grant, c: &Camera, ticket: &str) -> Http<String> {
     check(a, user, g, c)?;
     let receipt = read(a, g, c)?.ok_or(STALE)?;
-    if receipt.report["ticket"].as_str() != Some(ticket) {
+    if receipt.driver != g.pkg.digest || receipt.report["ticket"].as_str() != Some(ticket) {
         return Err(STALE);
     }
     file_for(receipt.archive.as_deref().ok_or(STALE)?, c, &receipt.report).ok_or(STALE)

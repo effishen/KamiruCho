@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.31 · Development preview
+
+- Preserve saved firmware comparisons when installing the new Tapo package. The **Previous driver** label identifies historical results. Changing drivers cancels old firmware download links, even after a rollback. Opening the page makes no new camera or manufacturer requests.
+- For a launcher from dev.29 or earlier, follow the [one-time upgrade steps](https://github.com/effishen/KamiruCho/blob/v0.1.0-dev.31/README.md#operation). Releases continue to use source and checksum checks without signing keys.
+
 ## 0.1.0-dev.30 · Development preview
 
 - Build and publish Core, plugins and drivers without signing keys. The launcher compares each source release with its complete Git tree. See the [one-time upgrade steps](https://github.com/effishen/KamiruCho/blob/v0.1.0-dev.30/README.md#operation) if you have an older launcher.
