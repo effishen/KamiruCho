@@ -149,6 +149,8 @@ Rebuild after changing source. Restart to load the new binary and web bundle. A 
 
 ## Plugins and drivers
 
+**Settings → Plugins → Installed** lists Recording and Intelligence together when both are installed. Each entry shows its status, version and camera count. Select **Recording settings** for recording schedules and storage, or **Camera coverage and settings** for Intelligence. **Settings → Drivers** lists camera drivers separately.
+
 When updating from the standalone search plugin (Intelligence 0.1.0-dev.1), remove that version in the old interface before updating Core. Recreate any optional model connections after installing the consolidated package. The standalone analysis and rule workers are retired in this release. Review the camera selection and archive choice before enabling the new package.
 
 Choose **Settings → Plugins → Discover** or **Settings → Drivers → Discover** to list verified local packages or run a GitHub topic search. **Add** accepts a signed file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup. Review both signatures, the publisher, permissions, resource limits and dependencies before installation. Verify a new publisher's key fingerprint through a separate trusted channel.
@@ -159,7 +161,9 @@ See [Extension API 1](EXTENSIONS.md) for worker development, package limits and 
 
 ### Optional Tapo driver
 
-Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**, assign cameras and enable it. Open the camera’s **Tapo driver** section in **Manage camera**. Choose **Check streams** for the detected codec, PCMA audio and an approximate daily storage figure. The driver samples existing profiles without recording.
+Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**. Choose **Assign cameras**, select the cameras, then **Back to Installed → Enable**. Each assigned camera shows its stream check availability and the last known settings access. Viewing this list makes no camera sign-in attempt.
+
+Choose **Manage** next to a camera, then **Check streams** for video format, bitrate, PCMA audio, viewing recommendations and storage estimates. The driver samples existing profiles without recording. Live video, pan and tilt, presets and rotation work independently of this driver.
 
 Local device settings are optional. Review the certificate on a trusted network and choose **Check compatibility**. This requests the settings protocol without a Tapo sign-in. Use **Read camera settings** if offered. Some local Camera Accounts support standard streaming only. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
 

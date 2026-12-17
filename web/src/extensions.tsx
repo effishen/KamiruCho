@@ -6,6 +6,8 @@ import {
   ShieldCheck,
   Square,
   Blocks,
+  BrainCircuit,
+  Cctv,
   Trash2,
   SlidersHorizontal,
   ChevronDown,
@@ -14,6 +16,7 @@ import {
 import { api, type Cam } from "./live";
 import "./extensions.css";
 import { Period } from "./period";
+import { TapoGuide, TapoCameras } from "./tapo";
 import { useNav } from "./navigation";
 
 type Field = {
@@ -61,6 +64,36 @@ export type Item = {
 export type Remote = { pack: Pack; raw?: string };
 export const label = (p: Pack) =>
   p.manifest.gui.find((i) => i.view === "page")?.label || p.manifest.id;
+const isTapo = (pack: Pack) =>
+  pack.official && pack.manifest.id === "effishen.tapo";
+const isIntelligence = (pack: Pack) =>
+  pack.official && pack.manifest.id === "effishen.intelligence";
+
+function PackageIcon({ pack }: { pack: Pack }) {
+  const Icon = isTapo(pack)
+    ? Cctv
+    : isIntelligence(pack)
+      ? BrainCircuit
+      : Blocks;
+  return (
+    <div className="plugicon">
+      <Icon aria-hidden="true" />
+    </div>
+  );
+}
+
+function Overview({ pack }: { pack: Pack }) {
+  if (isTapo(pack)) return <TapoGuide />;
+  if (isIntelligence(pack))
+    return (
+      <p className="package-summary">
+        Analyse live video, search recordings and set rules and alerts with the
+        built-in engine. Extra AI models are optional.
+      </p>
+    );
+  return null;
+}
+
 type Edit = (
   action: string,
   item: Item | undefined,
@@ -72,12 +105,14 @@ export function useRegistry(active: boolean, initial = "") {
   const [items, set] = useState<Item[]>([]);
   const [loaded, mark] = useState(false);
   const [available, local] = useState<Pack[]>([]);
+  const [discovering, scanning] = useState(false);
   const [remote, select] = useState<Remote>();
   const [busy, working] = useState(false);
   const [fault, warn] = useState("");
+  const [unavailable, offline] = useState(false);
   const [quarantined, block] = useState(0);
   const [notice, say] = useState("");
-  const [selected, focus] = useState(initial);
+  const [target, focus] = useState(initial);
   const n = useRef(0);
   useEffect(() => {
     if (!notice) return;
@@ -93,10 +128,11 @@ export function useRegistry(active: boolean, initial = "") {
         if (n.current === id) {
           set(data.installed);
           mark(true);
+          offline(false);
           block(data.quarantined || 0);
         }
       } catch {
-        if (n.current === id) warn("Could not read extension status.");
+        if (n.current === id) offline(true);
       }
     };
     refresh();
@@ -109,10 +145,13 @@ export function useRegistry(active: boolean, initial = "") {
     };
   }, [active, busy]);
   const discover = async () => {
+    scanning(true);
     try {
       local((await api("extensions", { action: "discover" })).available);
     } catch {
       warn("Could not read the updates folder.");
+    } finally {
+      scanning(false);
     }
   };
   const edit: Edit = async (action, item, extra = {}) => {
@@ -211,7 +250,10 @@ export function useRegistry(active: boolean, initial = "") {
               archives: "Archive preference saved",
               save: "Changes saved",
               install: "Package installed",
-              remove: "Extension removed",
+              remove:
+                item?.pack.manifest.packageType === "driver"
+                  ? "Driver removed"
+                  : "Plugin removed",
               rollback: "Previous version restored",
             } as Record<string, string>
           )[action] ||
@@ -236,16 +278,20 @@ export function useRegistry(active: boolean, initial = "") {
     items,
     loaded,
     available,
+    discovering,
     remote,
     select,
     busy,
     fault:
       fault ||
+      (unavailable
+        ? "Could not refresh the installed plugins and drivers. KamiruCho will try again."
+        : "") ||
       (quarantined
         ? "A saved extension failed verification. Install a trusted copy to restore it."
         : ""),
     notice,
-    selected,
+    target,
     focus,
     edit,
     discover,
@@ -345,9 +391,7 @@ export function Candidate({
       aria-label={label(pack) + " package"}
     >
       <div className="plugtitle">
-        <div className="plugicon">
-          <Blocks />
-        </div>
+        <PackageIcon pack={pack} />
         <div>
           <h2>{label(pack)}</h2>
           <small>
@@ -362,6 +406,7 @@ export function Candidate({
           </button>
         )}
       </div>
+      <Overview pack={pack} />
       {preview && !same && (
         <>
           <Details pack={pack} older={current?.pack} />
@@ -505,6 +550,13 @@ export function SettingsForm({
       <fieldset disabled={registry.busy}>
         <legend>Settings in KamiruCho</legend>
         {fields(m, config, set)}
+        {isTapo(item.pack) && (
+          <p>
+            This permission is stored in KamiruCho. Each manual change needs
+            confirmation. KamiruCho saves the choice and applies it on the
+            camera, where it can remain after you disable Tapo.
+          </p>
+        )}
         <button
           className="primary"
           disabled={JSON.stringify(config) === JSON.stringify(selection.config)}
@@ -531,7 +583,8 @@ export function Extension({
   const { pack, worker, enabled, selection } = item;
   const m = pack.manifest;
   const nav = useNav();
-  const smart = m.id === "effishen.intelligence";
+  const smart = isIntelligence(pack);
+  const tapo = isTapo(pack);
   const { edit, busy } = registry;
   const [keep, preserve] = useState(true);
   const running = !!worker?.online;
@@ -546,23 +599,60 @@ export function Extension({
         ? "Running"
         : "Retrying";
   return (
-    <div className="extension" data-extension={m.id}>
+    <article
+      className="extension"
+      data-extension={m.id}
+      aria-label={label(pack) + " " + m.packageType}
+      tabIndex={-1}
+    >
       <div className="plugtitle">
-        <div className="plugicon">
-          <Blocks />
-        </div>
+        <PackageIcon pack={pack} />
         <div>
           <h2>{label(pack)}</h2>
           <small>
-            {m.version} · {m.publisher}
+            {m.version} · {pack.official ? "Signed by " : ""}
+            {m.publisher}
           </small>
         </div>
         <span className={"badge " + (running ? "on" : "")}>{state}</span>
       </div>
+      <Overview pack={pack} />
+      <small className="assignment-count">
+        {assigned.length} of {cams.length} cameras assigned
+      </small>
+      {smart && enabled && (
+        <div className="plugactions">
+          <button className="primary" onClick={() => nav.go("coverage")}>
+            Camera coverage and settings
+          </button>
+          {running && (
+            <button onClick={() => nav.go("search")}>Open Intelligence</button>
+          )}
+        </div>
+      )}
+      {tapo && !running && (
+        <p className="driver-next">
+          {!cams.length
+            ? "Add a camera in Settings → Cameras to get started."
+            : enabled
+              ? worker
+                ? "Camera controls will return when the driver is running."
+                : "Select Start to use Tapo again."
+              : !assigned.length
+                ? "Select Assign cameras, then return here to enable Tapo. Choose Manage beside a camera to check its streams."
+                : "Enable Tapo, then choose Manage beside a camera to check its streams."}
+        </p>
+      )}
       <div className="plugactions">
+        {tapo && (
+          <button className={assigned.length ? "" : "primary"} onClick={assign}>
+            <SlidersHorizontal />
+            {assigned.length ? "Edit assignments" : "Assign cameras"}
+          </button>
+        )}
         <button
           disabled={busy}
-          className={enabled ? "" : "primary"}
+          className={enabled || (tapo && !assigned.length) ? "" : "primary"}
           onClick={() =>
             smart && !enabled
               ? nav.go("coverage")
@@ -607,45 +697,32 @@ export function Extension({
           The worker is unavailable. Core will retry automatically.
         </p>
       )}
-      <button
-        className="extassign"
-        onClick={smart ? () => nav.go("coverage") : assign}
-      >
-        <SlidersHorizontal />
-        {smart
-          ? "Camera coverage and settings"
-          : assigned.length
+      {!smart && !tapo && (
+        <button className="extassign" onClick={assign}>
+          <SlidersHorizontal />
+          {assigned.length
             ? assigned.map((c) => c.name).join(", ")
             : "Assign cameras"}
-      </button>
-      {m.id === "effishen.tapo" && (
-        <section className="driver-controls">
-          <h3>Camera controls</h3>
-          <p>
-            KamiruCho stores driver permissions and camera assignments here.
-            Open a camera to check its connection, manage its certificate or
-            change device settings.
-          </p>
-          {running && assigned.length > 0 ? (
-            <div className="plugactions">
-              {assigned.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() =>
-                    nav.go("cameras", { camera: c.id, driver: m.id })
-                  }
-                >
-                  Manage {c.name}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <small>
-              Enable the driver and assign a camera to use its controls.
-            </small>
-          )}
-        </section>
+        </button>
       )}
+      {tapo &&
+        running &&
+        (assigned.length ? (
+          <section className="driver-controls">
+            <h3>Assigned cameras</h3>
+            <p>
+              Choose Manage, then Check streams. Device settings need a separate
+              compatibility check. This list shows saved results only.
+            </p>
+            <TapoCameras cams={assigned} />
+          </section>
+        ) : (
+          <p className="driver-next">
+            {cams.length
+              ? "Tapo is running. Choose Assign cameras to make its controls available."
+              : "Add a camera in Settings → Cameras to get started."}
+          </p>
+        ))}
       {!smart && Object.keys(m.configuration).length > 0 && (
         <SettingsForm item={item} registry={registry} />
       )}
@@ -707,7 +784,7 @@ export function Extension({
         <Details pack={pack} />
       </details>
       <details>
-        <summary>Remove extension</summary>
+        <summary>Remove {m.packageType}</summary>
         <label className="plugline">
           <input
             type="checkbox"
@@ -722,7 +799,7 @@ export function Extension({
           Remove {label(pack)}
         </button>
       </details>
-    </div>
+    </article>
   );
 }
 

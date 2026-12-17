@@ -5,16 +5,116 @@
 .plugins nav button {
   flex: none;
 }
-.plugins .app-picker {
+.package-heading {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 18px;
+  align-items: baseline;
+  gap: 10px;
 }
-.app-picker button.active {
-  background: var(--hover);
+.package-heading span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.plugins .installed-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 382px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.installed-list > .extension {
+  min-width: 0;
+  padding: clamp(14px, 1.5vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--base);
+}
+.installed-list > .extension:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.installed-list .plugtitle {
+  flex-wrap: wrap;
+}
+.installed-list .badge {
+  flex: none;
+}
+.installed-list .badge.on {
   color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.installed-list .plugactions button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 36px;
+}
+.extension .package-summary {
+  margin: 14px 0 8px;
+  line-height: 1.5;
+}
+.installed-list .plugline:has(input[type="checkbox"]) {
+  flex-wrap: nowrap;
+}
+.extension .assignment-count {
+  display: block;
+  color: inherit;
+  font-size: 13px;
+}
+.extension .driver-next {
+  margin: 6px 0;
+}
+.tapo-guide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
+  gap: 12px 24px;
+  margin: 18px 0 16px;
+}
+.tapo-guide h3,
+.driver-controls h3 {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 15px;
+}
+.tapo-guide svg {
+  color: var(--accent);
+}
+.tapo-guide div p {
+  margin: 5px 0 0;
+  line-height: 1.5;
+}
+.tapo-guide > p {
+  grid-column: 1 / -1;
+  padding: 12px 0;
+  margin: 0;
+  border-block: 1px solid var(--line);
+  font-size: 13px;
+}
+.tapo-assigned {
+  list-style: none;
+  padding: 0;
+}
+.tapo-assigned li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.tapo-assigned li > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.tapo-assigned small {
+  display: block;
+  margin-top: 3px;
+}
+.tapo-assigned button {
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--line);
 }
 .extension {
   overflow-wrap: anywhere;
@@ -135,6 +235,26 @@
   }
   .extension .plugtitle {
     gap: 8px;
+  }
+  .installed-list .extension .plugtitle {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+  .installed-list .plugtitle > div:nth-child(2) {
+    display: contents;
+  }
+  .installed-list .plugicon {
+    grid-row: 1 / 3;
+  }
+  .installed-list .plugtitle small {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
+  .installed-list .badge {
+    grid-column: 3;
+    grid-row: 1;
+    padding-inline: 7px;
   }
   .extension .plugtitle h2 {
     font-size: 18px;

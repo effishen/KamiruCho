@@ -219,8 +219,9 @@ export function CameraSettings({
           ) : (
             <>
               <p>
-                Enable the driver and assign this camera to check streams and
-                compatible device settings.
+                Enable Tapo and assign this camera for stream checks and storage
+                estimates. A compatible local login can also unlock the status
+                light, infrared mode and automatic tracking.
               </p>
               {drivers && <button onClick={drivers}>Manage drivers</button>}
             </>

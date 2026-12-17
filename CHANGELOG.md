@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.28 · Development preview
+
+- See Recording, Intelligence and other installed plugins together in Settings. Each entry shows its status and assigned camera count. A delay loading one package no longer hides the other entries.
+- Review Tapo stream checks, optional camera controls and limitations before enabling the driver. See the last known settings access beside each assigned camera and choose Manage to open its controls.
+- Return directly to a plugin or driver after assigning cameras. Opening the driver list does not start a camera sign-in or stream check.
+
 ## 0.1.0-dev.27 · Development preview
 
 - Keep playback visible across clip transitions and improve support for larger videos in WebKit browsers.

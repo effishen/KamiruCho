@@ -1,7 +1,7 @@
 import { useNav } from "./navigation";
 import { useEffect, useState } from "react";
-import { ShieldCheck, KeyRound, Radio } from "lucide-react";
-import type { Cam } from "./live";
+import { ShieldCheck, KeyRound, Radio, SlidersHorizontal } from "lucide-react";
+import { api, type Cam } from "./live";
 
 type Field = "indicator" | "night" | "tracking" | "privacy";
 type Values = Partial<Record<Field, string>>;
@@ -47,6 +47,108 @@ type Profile = {
     fresh?: boolean;
   }[];
 };
+export function TapoGuide() {
+  return (
+    <section aria-label="What Tapo adds" className="tapo-guide">
+      <div>
+        <h3>
+          <Radio aria-hidden="true" />
+          Stream checks
+        </h3>
+        <p>
+          Compare video format, bitrate and audio on Tapo C-series cameras. Get
+          a viewing recommendation and daily and weekly storage estimates. No
+          separate settings login is needed.
+        </p>
+      </div>
+      <div>
+        <h3>
+          <SlidersHorizontal aria-hidden="true" />
+          Camera settings
+        </h3>
+        <p>
+          With a compatible local camera login, change the status light,
+          infrared mode and automatic tracking. Privacy mode is read-only.
+        </p>
+      </div>
+      <p>
+        KamiruCho already handles live video, pan and tilt, presets and
+        rotation. This driver cannot update firmware or send audio to the
+        camera.
+      </p>
+    </section>
+  );
+}
+
+const accessSummary: Record<Profile["access"], string> = {
+  unchecked: "Settings compatibility unchecked",
+  type3: "Compatible protocol · Settings sign-in pending",
+  verified: "Last settings sign-in succeeded",
+  unknown: "No compatible settings protocol detected",
+  tpap: "Camera settings unavailable with TPAP",
+  unsupported: "Settings protocol unsupported",
+  paused: "Settings sign-in paused",
+  challenge: "Settings sign-in could not be verified",
+  denied: "Settings sign-in refused",
+};
+
+function accessLabel(profile: Profile) {
+  if (!profile.supported) return "Model unsupported by this driver";
+  if (!profile.fingerprint)
+    return "Stream checks available · Certificate approval needed for settings";
+  return (
+    "Stream checks available · " +
+    (accessSummary[profile.access] || "Settings status unavailable")
+  );
+}
+
+export function TapoCameras({ cams }: { cams: Cam[] }) {
+  const nav = useNav();
+  const [results, set] = useState<Record<string, string>>({});
+  const ids = cams.map((cam) => cam.id).join(",");
+  useEffect(() => {
+    // Read local profiles in sequence, once per assignment list. Only the
+    // camera page can initiate a stream probe or a settings handshake.
+    let active = true;
+    async function status() {
+      for (const id of ids.split(",")) {
+        if (!active || !id) break;
+        let message;
+        try {
+          message = accessLabel(await api("tapo/" + id, { action: "status" }));
+        } catch {
+          message = "Driver status unavailable. Open the camera to try again.";
+        }
+        if (active) set((prior) => ({ ...prior, [id]: message }));
+      }
+    }
+    void status();
+    return () => {
+      active = false;
+    };
+  }, [ids]);
+  return (
+    <ul className="tapo-assigned" aria-label="Assigned Tapo cameras">
+      {cams.map((cam) => (
+        <li key={cam.id}>
+          <div>
+            <b>{cam.name}</b>
+            <small>{results[cam.id] || "Checking saved driver status…"}</small>
+          </div>
+          <button
+            aria-label={"Manage " + cam.name}
+            onClick={() =>
+              nav.go("cameras", { camera: cam.id, driver: "effishen.tapo" })
+            }
+          >
+            Manage
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 const labels = {
   indicator: "Status light",
   night: "Infrared mode",
@@ -256,8 +358,9 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
       })}
       {profile?.supported && (
         <small>
-          Check streams samples the camera for up to eight seconds. This check
-          creates no recordings.
+          Check streams samples up to eight seconds to compare video, audio and
+          bitrate and estimate storage. It creates no recordings and needs no
+          separate settings sign-in.
         </small>
       )}
       {profile?.probed && (
@@ -302,9 +405,10 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
         <fieldset disabled={!!busy}>
           <legend>Tapo device controls</legend>
           <p>
-            KamiruCho saves each confirmed choice and checks the camera’s
-            response. Read-only values such as privacy mode come from the
-            camera.
+            Compatible cameras can report the status light, infrared mode,
+            automatic tracking and privacy mode. Privacy is read-only. KamiruCho
+            saves your confirmed choices, applies them on the camera and
+            verifies the result.
           </p>
           {!profile.fingerprint ? (
             <>
@@ -358,8 +462,9 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
               </div>
               {!profile.writable && (
                 <p>
-                  Read only. To allow edits, open Settings → Drivers, enable
-                  confirmed changes and save.
+                  Read only. To allow edits on compatible cameras, open Settings
+                  → Drivers → Tapo, select “Allow confirmed camera setting
+                  changes” and save.
                 </p>
               )}
               {profile.automatic && (

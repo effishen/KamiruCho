@@ -190,6 +190,8 @@ export function Plugins({
   const [info, setInfo] = useState<Info>();
   const [draft, setDraft] = useState<Policy>();
   const [storage, setStorage] = useState<Storage>();
+  const [recordingError, recordingFailed] = useState(false);
+  const entries = useRef<HTMLDivElement>(null);
   const [repos, setRepos] = useState<string[]>();
   const [url, setUrl] = useState("");
   const [checking, look] = useState(false);
@@ -242,17 +244,17 @@ export function Plugins({
       const v: Info = await api("plugins");
       if (sequence.current !== n) return;
       received(v);
-      if (v.installed && !drivers) {
+      recordingFailed(false);
+      if (v.installed && library) {
         const s = await api("recordings", { op: "status" });
         if (sequence.current === n) setStorage(s);
       }
     } catch {
-      if (sequence.current === n)
-        fail("Could not read plugin status. Check the service and storage.");
+      if (sequence.current === n) recordingFailed(true);
     }
   }
   useEffect(() => {
-    if (busy) return;
+    if (busy || drivers) return;
     refresh();
     const timer = window.setInterval(() => {
       if (!document.hidden) refresh();
@@ -261,7 +263,7 @@ export function Plugins({
       sequence.current++;
       window.clearInterval(timer);
     };
-  }, [busy]);
+  }, [busy, drivers]);
   function tab(next: Page) {
     registry.clear();
     setPreview(undefined);
@@ -320,10 +322,13 @@ export function Plugins({
     try {
       const v = await api("plugins", { action, ...extra });
       received(v, true);
+      recordingFailed(false);
       if (!v.installed) setStorage(undefined);
       setPreview(undefined);
-      if (!stay && !library) go("Installed");
-      registry.focus("");
+      if (!stay && !library) {
+        go("Installed");
+        registry.focus(v.installed ? "effishen.recording" : "");
+      }
       tell(
         {
           save: "Settings saved",
@@ -417,7 +422,7 @@ export function Plugins({
         )}
         <button
           className="primary"
-          disabled={busy || current}
+          disabled={busy || !info || current}
           onClick={() => {
             change(info?.installed ? "upgrade" : "install", {
               digest: pack.digest,
@@ -441,9 +446,23 @@ export function Plugins({
   const update = (fields: Partial<Policy>) =>
     setDraft((d) => d && { ...d, ...fields });
   const installed = drivers ? undefined : info?.installed;
-  const selected =
-    registry.items.find((v) => v.pack.manifest.id === registry.selected) ||
-    (!installed ? registry.items[0] : undefined);
+  const loadingRecording = !drivers && !info && !recordingError;
+  const installedCount =
+    registry.loaded && !registry.fault && !recordingError && (drivers || info)
+      ? registry.items.length + Number(!!installed)
+      : undefined;
+  useEffect(() => {
+    // Open a specific entry once when returning from Coverage or an install.
+    // A periodic status refresh must never move the operator's focus.
+    if (page !== "Installed" || !registry.target || !entries.current) return;
+    const el = Array.from(
+      entries.current.querySelectorAll<HTMLElement>("[data-extension]"),
+    ).find((row) => row.dataset.extension === registry.target);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: "nearest" });
+    registry.focus("");
+  }, [page, registry.target, registry.focus, registry.items, installed]);
   const done = () => go("Installed");
   const count = Object.values(storage?.counts || {}).reduce(
     (sum, n) => sum + n,
@@ -456,16 +475,22 @@ export function Plugins({
     >
       {!library && (
         <>
-          <h2>{title}</h2>
+          <div className="package-heading">
+            <h2>{title}</h2>
+            {installedCount !== undefined && (
+              <span>{installedCount} installed</span>
+            )}
+          </div>
           <p>
             {drivers
-              ? "Drivers add hardware features to compatible cameras. Assign cameras here, then open the camera settings to use the controls."
-              : "Install, update or disable a plugin here. Open Recordings or Intelligence for everyday use."}
+              ? "Assign a driver to the cameras that need its extra features."
+              : "Manage installed plugins here. Use Recordings and Intelligence for everyday tasks."}
           </p>
           <nav aria-label={title}>
             {tabs.map((t) => (
               <button
                 key={t}
+                aria-current={page === t ? "page" : undefined}
                 className={page === t ? "active" : ""}
                 onClick={() => tab(t)}
               >
@@ -492,306 +517,61 @@ export function Plugins({
         )}
         {busy && <p role="status">Applying changes…</p>}
         {!drivers && info?.fault && <p role="alert">{info.fault}</p>}
-        {!info && !error && <p>Reading package status…</p>}
-        {info && draft && (
+        {recordingError && (
+          <p role="alert">
+            Could not refresh Recording status. KamiruCho will try again.
+          </p>
+        )}
+        {loadingRecording && <p role="status">Checking Recording…</p>}
+        {!library && !registry.loaded && !registry.fault && (
+          <p role="status">
+            {drivers ? "Checking drivers…" : "Checking other plugins…"}
+          </p>
+        )}
+        {page === "Assignments" && (
           <>
-            {page === "Assignments" && (
-              <Assignments
-                cams={cams}
-                registry={registry}
-                busy={busy}
-                recording={installed ? info.policy.cameras : undefined}
-                setRecording={(cameras) =>
-                  change(
-                    "save",
-                    {
-                      policy: {
-                        ...info.policy,
-                        cameras,
-                        enabled: info.policy.enabled && cameras.length > 0,
-                      },
+            <Assignments
+              cams={cams}
+              registry={registry}
+              busy={busy}
+              recording={installed ? info?.policy.cameras : undefined}
+              setRecording={(cameras) =>
+                info &&
+                change(
+                  "save",
+                  {
+                    policy: {
+                      ...info.policy,
+                      cameras,
+                      enabled: info.policy.enabled && cameras.length > 0,
                     },
-                    true,
-                  )
-                }
-              />
-            )}
-            {page === "Installed" &&
-              registry.items.length > 0 &&
-              (installed || registry.items.length > 1) && (
-                <div className="app-picker">
-                  {installed && (
-                    <button
-                      className={!selected ? "active" : ""}
-                      onClick={() => {
-                        registry.clear();
-                        registry.focus("");
-                        tell("");
-                        fail("");
-                      }}
-                    >
-                      Recording
-                    </button>
-                  )}
-                  {registry.items.map((v) => (
-                    <button
-                      key={v.pack.manifest.id}
-                      title={v.pack.manifest.id}
-                      className={selected === v ? "active" : ""}
-                      onClick={() => {
-                        registry.clear();
-                        registry.focus(v.pack.manifest.id);
-                        tell("");
-                        fail("");
-                      }}
-                    >
-                      {label(v.pack)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            {page === "Installed" && selected && (
-              <Extension
-                key={selected.revision}
-                item={selected}
-                cams={cams}
-                registry={registry}
-                assign={() => tab("Assignments")}
-              />
-            )}
-            {((page === "Installed" && !selected) || page === "Recordings") &&
-              !installed && (
-                <div className="blank">
-                  <Puzzle />
-                  <h2>
-                    {library
-                      ? "Recording is not installed"
-                      : "No " + title.toLowerCase() + " installed"}
-                  </h2>
-                  <p>
-                    {library
-                      ? "Install Recording from Settings to save and review clips."
-                      : "Choose a signed package from this server or add one from your computer."}
-                  </p>
-                  <button
-                    className="primary"
-                    onClick={() =>
-                      library ? nav.go("plugins") : tab("Discover")
-                    }
-                  >
-                    {library
-                      ? "Open Plugins"
-                      : "Discover " + title.toLowerCase()}
-                  </button>
-                </div>
-              )}
-            {page === "Discover" && (
-              <>
-                <h2>Available on this server</h2>
-                <p>
-                  Packages from the local updates folder are verified before
-                  they appear here.
-                </p>
-                {(drivers || !info.available.length) &&
-                  !registry.available.length && (
-                    <p>
-                      No compatible packages found. Use Add to select a signed
-                      package.
-                    </p>
-                  )}
-                {!drivers && info.available.map((p) => candidate(p))}
-                {registry.available.map((pack) => (
-                  <Candidate
-                    key={pack.digest}
-                    registry={registry}
-                    remote={{ pack }}
-                    done={done}
-                  />
-                ))}
-                <button disabled={checking} onClick={() => github("discover")}>
-                  Search GitHub by topic
-                </button>
-                {repos?.length === 0 && (
-                  <p>No public {title.toLowerCase()} found.</p>
-                )}
-                {repos?.map((r) => (
-                  <div key={r} className="plugline">
-                    <small>{r}</small>
-                    <button
-                      disabled={checking}
-                      onClick={() => github("https://github.com/" + r)}
-                    >
-                      Check package
-                    </button>
-                  </div>
-                ))}
-              </>
-            )}
-            {page === "Add" && (
-              <>
-                <h2>Add a signed package</h2>
-                <p>
-                  Select a .kcp file. The server checks both signatures, the API
-                  and permissions before installation.
-                </p>
-                <input
-                  type="file"
-                  accept=".kcp"
-                  aria-label={drivers ? "Driver package" : "Plugin package"}
-                  onChange={(e) => upload(e.target.files?.[0])}
-                />
-                {preview && candidate(preview.pack, preview.raw)}
-                <p>Or check a GitHub repository for signed releases.</p>
-                <input
-                  type="url"
-                  aria-label="GitHub repository"
-                  value={url}
-                  placeholder={
-                    drivers ? "https://github.com/owner/driver" : official
-                  }
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-                <details className="source-auth">
-                  <summary>Private repository</summary>
-                  <label>
-                    Read-only GitHub token
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={credential}
-                      onChange={(e) => authorize(e.target.value)}
-                    />
-                  </label>
-                  <p>
-                    Limit access to this repository. Core uses the token for
-                    this check only.
-                  </p>
-                </details>
-                <button
-                  disabled={
-                    checking ||
-                    !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(
-                      url.trim(),
-                    )
-                  }
-                  onClick={() =>
-                    github(url.trim().replace(/\/$/, ""), credential)
-                  }
-                >
-                  Check GitHub package
-                </button>
-              </>
-            )}
-            {page === "Updates" && (
-              <>
-                {registry.items.map((v) => (
-                  <section
-                    className="plugbox extension"
-                    key={v.pack.manifest.id}
-                  >
-                    <h2>{label(v.pack)}</h2>
-                    <p>
-                      Installed {v.pack.manifest.version} · Review changes
-                      before applying an update.
-                    </p>
-                    <button
-                      disabled={checking}
-                      onClick={() => github(v.pack.manifest.updateSource)}
-                    >
-                      Check {label(v.pack)} for updates
-                    </button>
-                    {v.previous && (
-                      <details>
-                        <summary>Restore {v.previous.manifest.version}</summary>
-                        <Details pack={v.previous} older={v.pack} />
-                        <p>
-                          Restoring restarts this worker if active. Review its
-                          permissions first.
-                        </p>
-                        <button
-                          disabled={registry.busy}
-                          onClick={() =>
-                            registry.edit("rollback", v, {
-                              digest: v.previous?.digest,
-                            })
-                          }
-                        >
-                          Approve and restore
-                        </button>
-                      </details>
-                    )}
-                    {registry.available
-                      .filter(
-                        (pack) =>
-                          pack.manifest.id === v.pack.manifest.id &&
-                          pack.digest !== v.pack.digest,
-                      )
-                      .map((pack) => (
-                        <Candidate
-                          key={pack.digest}
-                          registry={registry}
-                          remote={{ pack }}
-                          done={done}
-                        />
-                      ))}
-                  </section>
-                ))}
-                {!drivers && (
-                  <>
-                    <h2>Recording updates</h2>
-                    {!installed ? (
-                      <p>Install Recording first.</p>
-                    ) : (
-                      <>
-                        <p>
-                          Updating restarts active recordings with a brief gap.
-                          Existing clips stay on disk.
-                        </p>
-                        {info.available
-                          .filter((p) => p.digest !== installed.digest)
-                          .map((p) => candidate(p))}
-                        {!info.available.some(
-                          (p) => p.digest !== installed.digest,
-                        ) && <p>No different version in the updates folder.</p>}
-                        <button
-                          disabled={checking}
-                          onClick={() => github(official)}
-                        >
-                          Check GitHub for updates
-                        </button>
-                        {info.previous && (
-                          <button
-                            disabled={busy || running}
-                            onClick={() => change("rollback")}
-                          >
-                            <RotateCcw /> Restore {info.previous.version}
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
-              </>
-            )}
-            {checking && <p>Checking GitHub for signed packages…</p>}
-            {["Discover", "Add", "Updates"].includes(page) &&
-              registry.remote && (
-                <Candidate
-                  key={registry.remote.pack.digest}
-                  registry={registry}
-                  remote={registry.remote}
-                  done={done}
-                />
-              )}
-            {["Discover", "Add", "Updates"].includes(page) &&
-              remote &&
-              (remote.pack.digest === installed?.digest ? (
-                <p>The verified package matches the installed version.</p>
-              ) : (
-                candidate(remote.pack, remote.raw)
-              ))}
-            {page === "Installed" && installed && !selected && (
-              <div className="extension" data-extension="effishen.recording">
+                  },
+                  true,
+                )
+              }
+            />
+            <button
+              disabled={busy || registry.busy}
+              onClick={() => tab("Installed")}
+            >
+              Back to Installed
+            </button>
+          </>
+        )}
+        {page === "Installed" && (installed || registry.items.length > 0) && (
+          <div
+            className="installed-list"
+            role="region"
+            aria-label={drivers ? "Installed drivers" : "Installed plugins"}
+            ref={entries}
+          >
+            {installed && info && (
+              <article
+                className="extension"
+                data-extension="effishen.recording"
+                aria-label="Recording plugin"
+                tabIndex={-1}
+              >
                 <div className="plugtitle">
                   <div className="plugicon">
                     <FileVideo />
@@ -804,9 +584,13 @@ export function Plugins({
                     {running ? "Enabled" : "Disabled"}
                   </span>
                 </div>
-                <p>
-                  Manage schedules, storage and archive locations in Recordings.
+                <p className="package-summary">
+                  Save video and optional audio, review clips on the timeline
+                  and archive recordings.
                 </p>
+                <small className="assignment-count">
+                  {info.policy.cameras.length} of {cams.length} cameras assigned
+                </small>
                 <div className="plugactions">
                   <button
                     className="primary"
@@ -831,228 +615,461 @@ export function Plugins({
                     Remove Recording
                   </button>
                 </details>
-              </div>
+              </article>
             )}
-            {page === "Recordings" && installed && (
-              <>
-                <div className="plugtitle">
-                  <div className="plugicon">
-                    <FileVideo />
-                  </div>
-                  <div>
-                    <h2>Recording</h2>
-                    <small>{installed.version} · Signed by effishen</small>
-                  </div>
-                  <span className={"badge " + (running ? "on" : "")}>
-                    {running ? "Enabled" : "Disabled"}
-                  </span>
-                </div>
-                <div className="space">
-                  <HardDrive />
-                  {storage
-                    ? (storage.freeBytes / 1e9).toFixed(1) +
-                      " GB free · " +
-                      count +
-                      " saved clips"
-                    : "Checking local disk…"}
-                </div>
-                {storage?.faults ? (
-                  <p role="alert">
-                    {storage.faults} clips need archive attention.
-                  </p>
-                ) : null}
-                <fieldset disabled={busy}>
-                  <legend>Camera recording</legend>
-                  {cams.length === 0 && <p>Add a camera to live view first.</p>}
-                  {cams.map((c) => (
-                    <div key={c.id} className="cam-config">
-                      <label className="plugline">
-                        <input
-                          type="checkbox"
-                          checked={draft.cameras.includes(c.id)}
-                          onChange={(e) =>
-                            update({
-                              cameras: e.target.checked
-                                ? [...draft.cameras, c.id]
-                                : draft.cameras.filter((id) => id !== c.id),
-                            })
-                          }
-                        />
-                        <Camera />
-                        {c.name}
-                        <small
-                          className={
-                            info.streams[c.id] === "Recording"
-                              ? "recactive"
-                              : ""
-                          }
-                        >
-                          {info.streams[c.id] || "Off"}
-                        </small>
-                      </label>
-                      <ClipProgress save={info.saves?.[c.id]} />
-                      {installed.library && draft.cameras.includes(c.id) && (
-                        <CameraRule
-                          cam={c}
-                          rule={draft.rules[c.id] || defaults}
-                          serverClock={info.serverClock}
-                          update={(rule) =>
-                            update({ rules: { ...draft.rules, [c.id]: rule } })
-                          }
-                          canTrigger={
-                            info.policy.enabled &&
-                            info.policy.cameras.includes(c.id) &&
-                            info.policy.rules[c.id]?.mode === "event"
-                          }
-                          refresh={refresh}
-                        />
-                      )}
-                    </div>
-                  ))}
-                  <label className="plugline">
-                    <input
-                      type="checkbox"
-                      checked={draft.audio}
-                      onChange={(e) => update({ audio: e.target.checked })}
-                    />
-                    Include audio from assigned cameras
-                  </label>
-                </fieldset>
-                <fieldset disabled={busy}>
-                  <legend>Storage</legend>
-                  <label className="plugline">
-                    <Archive />
-                    After recording
-                    <select
-                      aria-label="Storage policy"
-                      value={
-                        draft.archive
-                          ? "archive"
-                          : draft.rolling
-                            ? "rolling"
-                            : "hold"
-                      }
-                      onChange={(e) =>
-                        update({
-                          archive: e.target.value === "archive",
-                          rolling: e.target.value === "rolling",
+
+            {registry.items.map((item) => (
+              <Extension
+                key={item.pack.manifest.id + ":" + item.revision}
+                item={item}
+                cams={cams}
+                registry={registry}
+                assign={() => {
+                  registry.focus(item.pack.manifest.id);
+                  tab("Assignments");
+                }}
+              />
+            ))}
+          </div>
+        )}
+        {((page === "Installed" && installedCount === 0) ||
+          (page === "Recordings" && info && !installed)) && (
+          <div className="blank">
+            <Puzzle />
+            <h2>
+              {library
+                ? "Recording is not installed"
+                : "No " + title.toLowerCase() + " installed"}
+            </h2>
+            <p>
+              {library
+                ? "Install Recording from Settings to save and review clips."
+                : "Choose a signed package from this server or add one from your computer."}
+            </p>
+            <button
+              className="primary"
+              onClick={() => (library ? nav.go("plugins") : tab("Discover"))}
+            >
+              {library ? "Open Plugins" : "Discover " + title.toLowerCase()}
+            </button>
+          </div>
+        )}
+        {page === "Discover" && (
+          <>
+            <h2>Available on this server</h2>
+            <p>
+              Packages from the local updates folder are verified before they
+              appear here.
+            </p>
+            {registry.discovering && (
+              <p role="status">Checking local packages…</p>
+            )}
+            {!registry.discovering &&
+              !registry.fault &&
+              (drivers || (info && !info.available.length)) &&
+              !registry.available.length && (
+                <p>
+                  No compatible packages found. Use Add to select a signed
+                  package.
+                </p>
+              )}
+            {!drivers && info?.available.map((p) => candidate(p))}
+            {registry.available.map((pack) => (
+              <Candidate
+                key={pack.digest}
+                registry={registry}
+                remote={{ pack }}
+                done={done}
+              />
+            ))}
+            <button disabled={checking} onClick={() => github("discover")}>
+              Search GitHub by topic
+            </button>
+            {repos?.length === 0 && (
+              <p>No public {title.toLowerCase()} found.</p>
+            )}
+            {repos?.map((r) => (
+              <div key={r} className="plugline">
+                <small>{r}</small>
+                <button
+                  disabled={checking}
+                  onClick={() => github("https://github.com/" + r)}
+                >
+                  Check package
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+        {page === "Add" && (
+          <>
+            <h2>Add a signed package</h2>
+            <p>
+              Select a .kcp file. The server checks both signatures, the API and
+              permissions before installation.
+            </p>
+            <input
+              type="file"
+              accept=".kcp"
+              aria-label={drivers ? "Driver package" : "Plugin package"}
+              onChange={(e) => upload(e.target.files?.[0])}
+            />
+            {preview && candidate(preview.pack, preview.raw)}
+            <p>Or check a GitHub repository for signed releases.</p>
+            <input
+              type="url"
+              aria-label="GitHub repository"
+              value={url}
+              placeholder={
+                drivers ? "https://github.com/owner/driver" : official
+              }
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <details className="source-auth">
+              <summary>Private repository</summary>
+              <label>
+                Read-only GitHub token
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={credential}
+                  onChange={(e) => authorize(e.target.value)}
+                />
+              </label>
+              <p>
+                Limit access to this repository. Core uses the token for this
+                check only.
+              </p>
+            </details>
+            <button
+              disabled={
+                checking ||
+                !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(url.trim())
+              }
+              onClick={() => github(url.trim().replace(/\/$/, ""), credential)}
+            >
+              Check GitHub package
+            </button>
+          </>
+        )}
+        {page === "Updates" && (
+          <>
+            {registry.items.map((v) => (
+              <section className="plugbox extension" key={v.pack.manifest.id}>
+                <h2>{label(v.pack)}</h2>
+                <p>
+                  Installed {v.pack.manifest.version} · Review changes before
+                  applying an update.
+                </p>
+                <button
+                  disabled={checking}
+                  onClick={() => github(v.pack.manifest.updateSource)}
+                >
+                  Check {label(v.pack)} for updates
+                </button>
+                {v.previous && (
+                  <details>
+                    <summary>Restore {v.previous.manifest.version}</summary>
+                    <Details pack={v.previous} older={v.pack} />
+                    <p>
+                      Restoring restarts this worker if active. Review its
+                      permissions first.
+                    </p>
+                    <button
+                      disabled={registry.busy}
+                      onClick={() =>
+                        registry.edit("rollback", v, {
+                          digest: v.previous?.digest,
                         })
                       }
                     >
-                      <option value="hold">Keep locally</option>
-                      <option value="rolling" disabled={storage?.paired}>
-                        Expire locally
-                      </option>
-                      <option value="archive" disabled={!info.destination}>
-                        Copy to archive
-                      </option>
-                    </select>
-                  </label>
-                  <label className="plugline">
-                    <HardDrive />
-                    Local retention
-                    <Period
-                      label="Local retention"
-                      unit={24}
-                      value={draft.hours}
-                      disabled={!draft.archive && !draft.rolling}
-                      change={(hours) => update({ hours })}
+                      Approve and restore
+                    </button>
+                  </details>
+                )}
+                {registry.available
+                  .filter(
+                    (pack) =>
+                      pack.manifest.id === v.pack.manifest.id &&
+                      pack.digest !== v.pack.digest,
+                  )
+                  .map((pack) => (
+                    <Candidate
+                      key={pack.digest}
+                      registry={registry}
+                      remote={{ pack }}
+                      done={done}
                     />
-                  </label>
-                  <p className="retention-hint">
-                    {draft.archive
-                      ? "Copy to the selected archive. Local expiry waits for verification."
-                      : draft.rolling
-                        ? "KamiruCho permanently deletes unprotected clips when they reach the time or quota limit."
-                        : "Keep locally turns off automatic deletion. The retention period and quotas do not apply. Recording pauses when space runs low."}
-                  </p>
-                  {installed.library && storage && (
-                    <StorageTools
-                      cams={cams}
-                      selected={draft.cameras}
-                      hours={draft.rolling || draft.archive ? draft.hours : 0}
-                      rules={draft.rules}
-                      storage={storage}
-                      refresh={refresh}
-                      enabled={info.policy.enabled}
-                      archive={info.policy.archive}
-                    />
-                  )}
-                  {installed.library ? (
-                    <ArchiveEditor
-                      info={info.archive}
-                      paired={!!storage?.paired}
-                      copying={info.policy.enabled && info.policy.archive}
-                      onChange={async (removed) => {
-                        if (removed && draft.archive)
-                          update({ archive: false, rolling: false });
-                        await refresh();
-                      }}
-                    />
-                  ) : (
-                    <small>
-                      Update Recording to manage archive locations here.
-                    </small>
-                  )}
-                </fieldset>
-                <div className="plugactions">
-                  <button
-                    className="primary"
-                    disabled={
-                      busy ||
-                      Object.values(draft.rules).some((r) => !validRule(r)) ||
-                      !validWindow(draft.hours) ||
-                      (!running && !draft.cameras.length)
-                    }
-                    onClick={() =>
-                      change("save", { policy: { ...draft, enabled: true } })
-                    }
-                  >
-                    {running ? <Check /> : <Play />}
-                    {running ? "Apply changes" : "Start recording"}
-                  </button>
-                  {running ? (
-                    <>
+                  ))}
+              </section>
+            ))}
+            {!drivers && info && (
+              <>
+                <h2>Recording updates</h2>
+                {!installed ? (
+                  <p>Install Recording first.</p>
+                ) : (
+                  <>
+                    <p>
+                      Updating restarts active recordings with a brief gap.
+                      Existing clips stay on disk.
+                    </p>
+                    {info.available
+                      .filter((p) => p.digest !== installed.digest)
+                      .map((p) => candidate(p))}
+                    {!info.available.some(
+                      (p) => p.digest !== installed.digest,
+                    ) && <p>No different version in the updates folder.</p>}
+                    <button
+                      disabled={checking}
+                      onClick={() => github(official)}
+                    >
+                      Check GitHub for updates
+                    </button>
+                    {info.previous && (
                       <button
-                        disabled={busy}
-                        onClick={() =>
-                          change("save", {
-                            policy: { ...info.policy, enabled: false },
-                          })
-                        }
+                        disabled={busy || running}
+                        onClick={() => change("rollback")}
                       >
-                        <CircleStop />
-                        Stop recording
+                        <RotateCcw /> Restore {info.previous.version}
                       </button>
-                      <button
-                        title="Restart Recording"
-                        disabled={busy}
-                        onClick={() => change("restart")}
-                      >
-                        <RefreshCw />
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        disabled={
-                          busy ||
-                          !validWindow(draft.hours) ||
-                          Object.values(draft.rules).some((r) => !validRule(r))
-                        }
-                        onClick={() =>
-                          change("save", {
-                            policy: { ...draft, enabled: false },
-                          })
-                        }
-                      >
-                        Save settings
-                      </button>
-                    </>
-                  )}
-                </div>
+                    )}
+                  </>
+                )}
               </>
             )}
+          </>
+        )}
+        {checking && <p>Checking GitHub for signed packages…</p>}
+        {["Discover", "Add", "Updates"].includes(page) && registry.remote && (
+          <Candidate
+            key={registry.remote.pack.digest}
+            registry={registry}
+            remote={registry.remote}
+            done={done}
+          />
+        )}
+        {["Discover", "Add", "Updates"].includes(page) &&
+          remote &&
+          (remote.pack.digest === installed?.digest ? (
+            <p>The verified package matches the installed version.</p>
+          ) : (
+            candidate(remote.pack, remote.raw)
+          ))}
+        {page === "Recordings" && info && draft && installed && (
+          <>
+            <div className="plugtitle">
+              <div className="plugicon">
+                <FileVideo />
+              </div>
+              <div>
+                <h2>Recording</h2>
+                <small>{installed.version} · Signed by effishen</small>
+              </div>
+              <span className={"badge " + (running ? "on" : "")}>
+                {running ? "Enabled" : "Disabled"}
+              </span>
+            </div>
+            <div className="space">
+              <HardDrive />
+              {storage
+                ? (storage.freeBytes / 1e9).toFixed(1) +
+                  " GB free · " +
+                  count +
+                  " saved clips"
+                : "Checking local disk…"}
+            </div>
+            {storage?.faults ? (
+              <p role="alert">{storage.faults} clips need archive attention.</p>
+            ) : null}
+            <fieldset disabled={busy}>
+              <legend>Camera recording</legend>
+              {cams.length === 0 && <p>Add a camera to live view first.</p>}
+              {cams.map((c) => (
+                <div key={c.id} className="cam-config">
+                  <label className="plugline">
+                    <input
+                      type="checkbox"
+                      checked={draft.cameras.includes(c.id)}
+                      onChange={(e) =>
+                        update({
+                          cameras: e.target.checked
+                            ? [...draft.cameras, c.id]
+                            : draft.cameras.filter((id) => id !== c.id),
+                        })
+                      }
+                    />
+                    <Camera />
+                    {c.name}
+                    <small
+                      className={
+                        info.streams[c.id] === "Recording" ? "recactive" : ""
+                      }
+                    >
+                      {info.streams[c.id] || "Off"}
+                    </small>
+                  </label>
+                  <ClipProgress save={info.saves?.[c.id]} />
+                  {installed.library && draft.cameras.includes(c.id) && (
+                    <CameraRule
+                      cam={c}
+                      rule={draft.rules[c.id] || defaults}
+                      serverClock={info.serverClock}
+                      update={(rule) =>
+                        update({ rules: { ...draft.rules, [c.id]: rule } })
+                      }
+                      canTrigger={
+                        info.policy.enabled &&
+                        info.policy.cameras.includes(c.id) &&
+                        info.policy.rules[c.id]?.mode === "event"
+                      }
+                      refresh={refresh}
+                    />
+                  )}
+                </div>
+              ))}
+              <label className="plugline">
+                <input
+                  type="checkbox"
+                  checked={draft.audio}
+                  onChange={(e) => update({ audio: e.target.checked })}
+                />
+                Include audio from assigned cameras
+              </label>
+            </fieldset>
+            <fieldset disabled={busy}>
+              <legend>Storage</legend>
+              <label className="plugline">
+                <Archive />
+                After recording
+                <select
+                  aria-label="Storage policy"
+                  value={
+                    draft.archive
+                      ? "archive"
+                      : draft.rolling
+                        ? "rolling"
+                        : "hold"
+                  }
+                  onChange={(e) =>
+                    update({
+                      archive: e.target.value === "archive",
+                      rolling: e.target.value === "rolling",
+                    })
+                  }
+                >
+                  <option value="hold">Keep locally</option>
+                  <option value="rolling" disabled={storage?.paired}>
+                    Expire locally
+                  </option>
+                  <option value="archive" disabled={!info.destination}>
+                    Copy to archive
+                  </option>
+                </select>
+              </label>
+              <label className="plugline">
+                <HardDrive />
+                Local retention
+                <Period
+                  label="Local retention"
+                  unit={24}
+                  value={draft.hours}
+                  disabled={!draft.archive && !draft.rolling}
+                  change={(hours) => update({ hours })}
+                />
+              </label>
+              <p className="retention-hint">
+                {draft.archive
+                  ? "Copy to the selected archive. Local expiry waits for verification."
+                  : draft.rolling
+                    ? "KamiruCho permanently deletes unprotected clips when they reach the time or quota limit."
+                    : "Keep locally turns off automatic deletion. The retention period and quotas do not apply. Recording pauses when space runs low."}
+              </p>
+              {installed.library && storage && (
+                <StorageTools
+                  cams={cams}
+                  selected={draft.cameras}
+                  hours={draft.rolling || draft.archive ? draft.hours : 0}
+                  rules={draft.rules}
+                  storage={storage}
+                  refresh={refresh}
+                  enabled={info.policy.enabled}
+                  archive={info.policy.archive}
+                />
+              )}
+              {installed.library ? (
+                <ArchiveEditor
+                  info={info.archive}
+                  paired={!!storage?.paired}
+                  copying={info.policy.enabled && info.policy.archive}
+                  onChange={async (removed) => {
+                    if (removed && draft.archive)
+                      update({ archive: false, rolling: false });
+                    await refresh();
+                  }}
+                />
+              ) : (
+                <small>
+                  Update Recording to manage archive locations here.
+                </small>
+              )}
+            </fieldset>
+            <div className="plugactions">
+              <button
+                className="primary"
+                disabled={
+                  busy ||
+                  Object.values(draft.rules).some((r) => !validRule(r)) ||
+                  !validWindow(draft.hours) ||
+                  (!running && !draft.cameras.length)
+                }
+                onClick={() =>
+                  change("save", { policy: { ...draft, enabled: true } })
+                }
+              >
+                {running ? <Check /> : <Play />}
+                {running ? "Apply changes" : "Start recording"}
+              </button>
+              {running ? (
+                <>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      change("save", {
+                        policy: { ...info.policy, enabled: false },
+                      })
+                    }
+                  >
+                    <CircleStop />
+                    Stop recording
+                  </button>
+                  <button
+                    title="Restart Recording"
+                    disabled={busy}
+                    onClick={() => change("restart")}
+                  >
+                    <RefreshCw />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    disabled={
+                      busy ||
+                      !validWindow(draft.hours) ||
+                      Object.values(draft.rules).some((r) => !validRule(r))
+                    }
+                    onClick={() =>
+                      change("save", {
+                        policy: { ...draft, enabled: false },
+                      })
+                    }
+                  >
+                    Save settings
+                  </button>
+                </>
+              )}
+            </div>
           </>
         )}
       </div>
