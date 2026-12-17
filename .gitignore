@@ -30,3 +30,5 @@ node_modules/
 *.mp4
 *.partial
 *.repair
+
+/KamiruCho-*.tar.gz

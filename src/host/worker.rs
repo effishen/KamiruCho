@@ -60,10 +60,7 @@ impl Process {
             "OMP_NUM_THREADS",
             "1",
         ]);
-        if pkg.official
-            && m.id == super::intelligence::ID
-            && m.capabilities.iter().any(|v| v == "models.local")
-        {
+        if m.id == super::intelligence::ID && m.capabilities.iter().any(|v| v == "models.local") {
             let triplet = format!("{}-linux-gnu", std::env::consts::ARCH);
             let libs = format!("/usr/lib/{triplet}/blas:/usr/lib/{triplet}/lapack");
             cmd.args(["--setenv", "LD_LIBRARY_PATH", &libs]);
@@ -263,7 +260,7 @@ async fn supervise(
     }
 }
 
-// One signed Intelligence installation controls independent sandboxes. The
+// One Intelligence installation controls independent sandboxes. The
 // visual runtimes do not share a queue, so a backlog cannot block live frames.
 struct Role {
     name: &'static str,
@@ -372,8 +369,6 @@ impl Role {
         let group = Bundle {
             manifest: m,
             digest: pkg.digest.clone(),
-            official: pkg.official,
-            fingerprint: pkg.fingerprint.clone(),
             sources,
             raw: String::new(),
         };

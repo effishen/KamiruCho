@@ -2,7 +2,7 @@
 
 KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. Core serves a local web interface, shares H.264 and H.265 (HEVC) streams between viewers and controls supported heads over ONVIF. Live view runs without plugins, a cloud account or Frigate.
 
-**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous, scheduled and event recording are available through an optional signed plugin.
+**Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous, scheduled and event recording are available through an optional plugin.
 
 ## Build on Ubuntu
 
@@ -137,11 +137,29 @@ When Core is already running, start `./kamirucho.sh` in an interactive terminal 
 Restarting briefly interrupts viewing and recording. After Core is ready, the launcher waits up to one minute for a new completed clip from each camera set to continuous recording. Scheduled and event recordings can be idle. If this check fails, the launcher returns exit code 2 and leaves Core running. Inspect **Recordings → Settings** before restarting again.
 
 - In `./kamirucho.sh status`, **continuous** counts continuous assignments. **confirmed** counts those whose current writer has saved a clip within the last minute. **overdue** counts all active recording jobs without a completed clip for at least a minute.
-- `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. On the official remote, the matching source release must have valid Ed25519 and ML-DSA-65 signatures and match the fetched commit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
+- `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. For the project repository, the launcher checks that the release archive matches the fetched Git commit, including every tracked file and executable bit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
 - `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
 
-To verify a downloaded archive, put both detached signatures beside the file and use `./kamirucho.sh --verify PATH_TO_ARCHIVE` from a trusted checkout.
+To check a downloaded archive, run `./kamirucho.sh --verify PATH_TO_ARCHIVE` in a trusted checkout that contains the release commit in its current history. It prints the matched revision and archive SHA-256. Core releases use no signing keys. The checks catch file damage or a mismatch between the release and Git. Anyone able to replace both on GitHub could supply a matching pair. Review the source before you approve an update.
+
+**Switching from a launcher up to dev.29** requires one manual fast-forward because those launchers expect signature files. From a clean Core checkout on `main`, fetch `v0.1.0-dev.30` and inspect the changes before merging.
+
+```sh
+git fetch origin tag v0.1.0-dev.30
+git diff HEAD v0.1.0-dev.30
+```
+
+After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh build` and `./kamirucho.sh --force-restart`. Confirm fresh saves before updating extensions. Later releases use the standard launcher update. Install Recording dev.11, Intelligence dev.6 and Tapo dev.4 or newer with Core dev.30 or later.
+
+**Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
+
+```sh
+version=0.1.0-dev.30
+git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
+```
+
+Attach that file to the GitHub release tagged `v$version` at the same commit. Upload only this archive. [Extension packaging](EXTENSIONS.md#build-and-release) works separately.
 
 These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Incompatible state, including account changes that a previous build cannot enforce, prevents activation. Back up data before migrations. Core updates from source require a trusted checkout.
 
@@ -153,7 +171,9 @@ Rebuild after changing source. Restart to load the new binary and web bundle. A 
 
 When updating from the standalone search plugin (Intelligence 0.1.0-dev.1), remove that version in the old interface before updating Core. Recreate any optional model connections after installing the consolidated package. The standalone analysis and rule workers are retired in this release. Review the camera selection and archive choice before enabling the new package.
 
-Choose **Settings → Plugins → Discover** or **Settings → Drivers → Discover** to list verified local packages or run a GitHub topic search. **Add** accepts a signed file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup. Review both signatures, the publisher, permissions, resource limits and dependencies before installation. Verify a new publisher's key fingerprint through a separate trusted channel.
+Choose **Settings → Plugins → Discover** or **Settings → Drivers → Discover** to list local packages or search GitHub by topic. **Add** accepts a .kcp file or a GitHub repository URL. For a private repository, supply a read-only token for that repository. Core uses it for one lookup.
+
+Review the package source, dependencies, resource limits and permissions. The file SHA-256 can be compared with a checksum obtained separately. Core also checks the embedded payload checksum and compares GitHub downloads with the release asset digest. The manifest declares the publisher and update repository. Those labels and checksums cannot prove who made a package. Install only from sources you trust, especially when granting access to cameras or stored video.
 
 Run `./kamirucho.sh --prepare extensions` for the optional worker dependencies. An installation checks the worker without camera access. Use **Assignments** to select cameras and **Installed** to configure and enable the extension. **Stop** lasts until Core starts again. **Disable** survives a restart. **Updates** checks each repository on request. Review and approve changes before activation. Restoring a previous version keeps compatible settings. Removing an extension clears assignments. You can retain its settings for a future installation.
 
@@ -165,7 +185,7 @@ With Core 0.1.0-dev.29 and Tapo driver 0.1.0-dev.3, administrators can check cam
 
 Cameras need local ONVIF access. Only the server needs internet access. It looks up public pages by model and hardware revision. Opening the list reads the last comparison from KamiruCho. A published release may belong to another region or still be rolling out. If TP-Link links a matching newer ZIP for a confirmed region, the administrator can download it. The server never installs camera firmware. See the [driver guide](https://github.com/effishen/KamiruCho-Driver-Tapo#check-camera-firmware).
 
-Install the signed [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**. Choose **Assign cameras**, select the cameras, then **Back to Installed → Enable**. Each assigned camera shows its stream check availability and the last known settings access. Viewing this list makes no camera sign-in attempt.
+Install the [Tapo driver](https://github.com/effishen/KamiruCho-Driver-Tapo) through **Settings → Drivers**. Choose **Assign cameras**, select the cameras, then **Back to Installed → Enable**. Each assigned camera shows its stream check availability and the last known settings access. Viewing this list makes no camera sign-in attempt.
 
 Choose **Manage** next to a camera, then **Check streams** for video format, bitrate, PCMA audio, viewing recommendations and storage estimates. The driver samples existing profiles without recording. Live video, pan and tilt, presets and rotation work independently of this driver.
 
@@ -181,15 +201,15 @@ Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversi
 
 ## Recording and playback
 
-Use Recording 0.1.0-dev.8 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. Standard playback uses a local H.264 preview of HEVC video at up to 1080p. These previews include a keyframe at least every four frames so you can change speed or direction without a long decode from the previous keyframe. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
+Use Recording 0.1.0-dev.11 or later for automatic indexing and the full range of retention settings. Update Core first. New recordings and archive copies keep the source video resolution. Standard playback uses a local H.264 preview of HEVC video at up to 1080p. These previews include a keyframe at least every four frames so you can change speed or direction without a long decode from the previous keyframe. Larger clips can take a few seconds to prepare. Use the original export for full resolution with a compatible player.
 
-The Recording adapter requires OpenSSL 3.5 or later, Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
+The Recording adapter requires Bubblewrap with user namespaces, Python with SQLite and GStreamer bindings, GStreamer libav and FFprobe. On Ubuntu install the additional packages with `sudo apt install bubblewrap python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-libav ffmpeg`. Existing services from older releases need one launcher uninstall and install to register the new storage grants.
 
-1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Settings → Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a signed .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
-2. Review the requested permissions. Core checks Ed25519 and ML-DSA-65 signatures against its bundled Recording publisher keys and checks API compatibility. Source checkouts in `plugins/` and `drivers/` are never run directly.
+1. Use `./kamirucho.sh --prepare recording` to check the optional host dependencies. Sign in as administrator and open **Settings → Plugins**. Use **Discover** to inspect packages in `updates/` or search the public GitHub topic. Use **Add** to select a .kcp file from the [Recording releases](https://github.com/effishen/KamiruCho-Plugin-Recording/releases). GitHub checks are optional.
+2. Review the requested permissions. Core checks the package checksum, capabilities and API compatibility. Source checkouts in `plugins/` and `drivers/` are never run directly.
 3. Select cameras in **Recordings → Settings**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 7 days. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
 4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Settings → Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
-5. Review the signed update under **Settings → Plugins → Updates**. Updating while recording restarts the writers briefly. Confirm a fresh save for each camera afterwards. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
+5. Review the update under **Settings → Plugins → Updates**. Updating while recording restarts the writers briefly. Confirm a fresh save for each camera afterwards. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
 
 With audio selected, **Recordings → Settings** warns when a camera starts recording video without sound or switches to video only after a sustained audio interruption. Recording 0.1.0-dev.9 continues saving video while it waits. When compatible audio arrives, it starts a clip with sound at a usable key frame. Earlier video-only clips stay silent. The warning tracks whether the recorder has an audio track. It cannot tell whether a microphone is muted or whether sound is audible.
 
@@ -199,7 +219,7 @@ Under **Camera recording**, each active camera shows when the recorder last save
 
 The daily and weekly estimates use the size and duration of completed clips from the selected cameras. They assume continuous recording. Free days assume no expiry and exclude reserved space. Allow extra space for changes in scene activity, light and audio.
 
-Run `./kamirucho.sh plugins` for the local source inventory and verified installed version. The running service uses the installed signed copy. It grants the worker access to the recording buffer in `media/recordings/` and passes assigned streams through a local pipe. Workers have no network access or camera credentials.
+Run `./kamirucho.sh plugins` for the local source inventory and verified installed version. The running service uses the installed copy. It grants the worker access to the recording buffer in `media/recordings/` and passes assigned streams through a local pipe. Workers have no network access or camera credentials.
 
 ### Optional archive
 
@@ -236,9 +256,9 @@ done
 
 ## Intelligence
 
-Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.1.0-dev.5 or later for local visual search, questions, rules and alerts. One installation covers all of them. A language model is optional.
+Use [Intelligence](https://github.com/effishen/KamiruCho-Plugin-Intelligence) 0.1.0-dev.6 or later for local visual search, questions, rules and alerts. One installation covers all of them. A language model is optional.
 
-1. Run `./kamirucho.sh --prepare motion` for change detection or `./kamirucho.sh --prepare vision` to include the optional object model. Install the signed package under **Settings → Plugins** and select **Set up Intelligence**.
+1. Run `./kamirucho.sh --prepare motion` for change detection or `./kamirucho.sh --prepare vision` to include the optional object model. Install the package under **Settings → Plugins** and select **Set up Intelligence**.
 2. Choose **Local recordings only** or **Include archives**, then enable Intelligence. Existing and new cameras are included by default. To opt a camera out, clear its checkbox in **Intelligence → Coverage**. Its active rules pause.
 3. With Recording installed, eligible local clips enter a background queue. Coverage shows separate local and archive percentages, pause, resume and retry controls. Each percentage counts completed clips in the latest inventory. A full queue can take time to process. Restarting resumes from completed clips.
 4. Open **Search** to ask about events in English. Try “Which camera first saw a dog today?” or “When was a bicycle last seen?” Select **Open recording** to play the match. Use **Visual search** to draw a region, compare appearances or reanalyse clips in more detail. Select a match to open the recording at that moment. Sampling can miss short events. Check the original footage.

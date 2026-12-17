@@ -4,7 +4,6 @@ import {
   Power,
   Play,
   RefreshCw,
-  ShieldCheck,
   Square,
   Blocks,
   BrainCircuit,
@@ -42,8 +41,7 @@ export type Spec = {
 };
 export type Pack = {
   manifest: Spec;
-  official: boolean;
-  fingerprint: string;
+  fileSha256: string;
   digest: string;
 };
 export type Item = {
@@ -62,13 +60,12 @@ export type Item = {
   selection: { config: Config; cameras: string[]; archive?: boolean };
   events: { time: number; message: string; camera?: string }[];
 };
-export type Remote = { pack: Pack; raw?: string };
+export type Remote = { pack: Pack; raw?: string; source?: string };
 export const label = (p: Pack) =>
   p.manifest.gui.find((i) => i.view === "page")?.label || p.manifest.id;
-const isTapo = (pack: Pack) =>
-  pack.official && pack.manifest.id === "effishen.tapo";
+const isTapo = (pack: Pack) => pack.manifest.id === "effishen.tapo";
 const isIntelligence = (pack: Pack) =>
-  pack.official && pack.manifest.id === "effishen.intelligence";
+  pack.manifest.id === "effishen.intelligence";
 
 function PackageIcon({ pack }: { pack: Pack }) {
   const Icon = isTapo(pack)
@@ -305,23 +302,50 @@ export function useRegistry(active: boolean, initial = "") {
   };
 }
 
-export function Details({ pack, older }: { pack: Pack; older?: Pack }) {
+export function PackageIntegrity({
+  hash,
+  source,
+}: {
+  hash: string;
+  source?: string;
+}) {
+  return (
+    <div className="extinfo">
+      <small>{source ? "Source · " + source : "Installed package"}</small>
+      <details>
+        <summary>File SHA-256</summary>
+        <code>{hash}</code>
+      </details>
+      {source && (
+        <p>
+          Only install packages from a source you trust. The checksum detects
+          file damage. It cannot confirm who published the package.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Details({
+  pack,
+  older,
+  source,
+}: {
+  pack: Pack;
+  older?: Pack;
+  source?: string;
+}) {
   const m = pack.manifest;
   const added = m.capabilities.filter(
     (c) => !older?.manifest.capabilities.includes(c),
   );
   return (
     <div className="extinfo">
-      <div className="trust">
-        <ShieldCheck />
-        Both signatures verified ·{" "}
-        {pack.official ? "Built-in publisher" : "Check publisher fingerprint"}
-      </div>
       <p>
         {m.packageType === "driver" ? "Driver" : "Plugin"} · {m.id} ·{" "}
         {m.version}
       </p>
-      <p>{m.updateSource}</p>
+      <p>Update repository · {m.updateSource}</p>
       <p>Needs {m.dependencies.join(", ") || "the extension runtime"}.</p>
       <p>
         Up to {m.resources.cpuPercent}% of one CPU and {m.resources.memoryMiB}{" "}
@@ -337,10 +361,7 @@ export function Details({ pack, older }: { pack: Pack; older?: Pack }) {
       {older && added.length > 0 && (
         <strong>Additional access · {added.join(", ")}</strong>
       )}
-      <small>Publisher SHA-256</small>
-      <code>{pack.fingerprint}</code>
-      <small>Package SHA-256</small>
-      <code>{pack.digest}</code>
+      <PackageIntegrity hash={pack.fileSha256} source={source} />
     </div>
   );
 }
@@ -358,7 +379,6 @@ export function Candidate({
   const m = pack.manifest;
   const current = registry.items.find((v) => v.pack.manifest.id === m.id);
   const same = current?.pack.digest === pack.digest;
-  const [trust, setTrust] = useState("");
   const [approve, check] = useState(false);
   const [preview, show] = useState(false);
   const [validity, supported] = useState<{
@@ -390,13 +410,6 @@ export function Candidate({
       alive = false;
     };
   }, [preview, same, current?.revision, pack.digest]);
-  const known =
-    pack.official ||
-    registry.items.some(
-      (i) =>
-        i.pack.fingerprint === pack.fingerprint &&
-        i.pack.manifest.publisher === m.publisher,
-    );
   return (
     <section
       className="plugbox extension"
@@ -421,27 +434,11 @@ export function Candidate({
       <Overview pack={pack} />
       {preview && !same && (
         <>
-          <Details pack={pack} older={current?.pack} />
-          {!known && (
-            <>
-              <p>
-                Get the fingerprint from the publisher through a trusted
-                channel. Compare all 64 characters before trusting this
-                publisher.
-              </p>
-              <label>
-                Last 12 fingerprint characters
-                <input
-                  aria-label="Fingerprint confirmation"
-                  value={trust}
-                  autoComplete="off"
-                  onChange={(e) =>
-                    setTrust(e.target.value.trim().toLowerCase())
-                  }
-                />
-              </label>
-            </>
-          )}
+          <Details
+            pack={pack}
+            older={current?.pack}
+            source={remote.source ?? "Server updates folder"}
+          />
           <p>
             {current
               ? "Only this extension restarts if it is running. Existing assignments carry over."
@@ -457,23 +454,17 @@ export function Candidate({
                   checked={approve}
                   onChange={(e) => check(e.target.checked)}
                 />
-                I approve the publisher and permissions
+                I trust this source and approve the permissions
               </label>
               <button
                 className="primary"
-                disabled={
-                  registry.busy ||
-                  !approve ||
-                  !validity?.allowed ||
-                  (!known && trust !== pack.fingerprint.slice(-12))
-                }
+                disabled={registry.busy || !approve || !validity?.allowed}
                 onClick={async () => {
                   if (
                     await registry.edit("install", current, {
                       id: m.id,
                       package: raw,
                       digest: pack.digest,
-                      trust: pack.fingerprint,
                     })
                   ) {
                     registry.focus(m.id);
@@ -622,8 +613,7 @@ export function Extension({
         <div>
           <h2>{label(pack)}</h2>
           <small>
-            {m.version} · {pack.official ? "Signed by " : ""}
-            {m.publisher}
+            {m.version} · {m.publisher}
           </small>
         </div>
         <span className={"badge " + (running ? "on" : "")}>{state}</span>

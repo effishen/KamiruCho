@@ -1,7 +1,6 @@
 //! Verify before installation and at every boot. Only reviewed adapters have grants.
 use crate::{Result, Value, err, json};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use openssl::{pkey::PKey, sign::Verifier};
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
@@ -18,8 +17,53 @@ use tokio::{
 #[serde(deny_unknown_fields)]
 struct Envelope {
     payload: String,
-    ed25519: String,
-    mldsa65: String,
+    sha256: String,
+}
+
+pub(crate) fn hash(bytes: &[u8]) -> String {
+    openssl::sha::sha256(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+// Integrity is separate from provenance. Only install a digest an
+// administrator has reviewed, even if the manifest names a familiar owner.
+pub(crate) fn unpack(raw: &str, limit: usize) -> Result<(Vec<u8>, String)> {
+    if raw.len() > limit {
+        return err("size");
+    }
+    let env: Envelope = serde_json::from_str(raw)?;
+    let data = STANDARD.decode(env.payload)?;
+    let digest = hash(&data);
+    if digest != env.sha256 {
+        return err("checksum");
+    }
+    Ok((data, digest))
+}
+
+// Only used for packages already installed before the envelope changed.
+// Imports from files, discovery and GitHub always require the current format.
+pub(crate) fn stored(
+    raw: String,
+    limit: usize,
+    allowed: impl FnOnce(&str) -> bool,
+) -> Result<String> {
+    if raw.len() > limit {
+        return err("size");
+    }
+    let entry: Value = serde_json::from_str(&raw)?;
+    if entry.get("sha256").is_some() {
+        return Ok(raw);
+    }
+    let payload = entry["payload"].as_str().ok_or("package")?;
+    let digest = hash(&STANDARD.decode(payload)?);
+    if !allowed(&digest) {
+        return err("unknown installed package");
+    }
+    Ok(serde_json::to_string(
+        &json!({"payload":payload,"sha256":digest}),
+    )?)
 }
 
 #[derive(Clone)]
@@ -44,27 +88,21 @@ runpy.run_path(sys.argv.pop(1),run_name='__main__')
 "#;
 
 impl Package {
+    pub fn restore(raw: String) -> Result<Self> {
+        // Recording predates sealed extension slots. Accept only the original
+        // payloads from the last two releases (dev.9 and dev.10) on transition.
+        let raw = stored(raw, 262144, |digest| {
+            matches!(
+                digest,
+                "c529eb5dfc7090a6240a1e718538b70117d5d02f0797d34a61bcfa469dd340a2"
+                    | "e54bbf999ccfa383e343d313c0740e5186160a684afc03e9d0d765230ed57895"
+            )
+        })?;
+        Self::verify(raw)
+    }
+
     pub fn verify(raw: String) -> Result<Self> {
-        if raw.len() > 262144 {
-            return err("size");
-        }
-        let env: Envelope = serde_json::from_str(&raw)?;
-        let data = STANDARD.decode(env.payload)?;
-        for (key, sig) in [
-            (
-                include_str!("../packaging/publisher-ed25519.pub"),
-                env.ed25519,
-            ),
-            (
-                include_str!("../packaging/publisher-mldsa65.pub"),
-                env.mldsa65,
-            ),
-        ] {
-            let key = PKey::public_key_from_der(&STANDARD.decode(key.trim())?)?;
-            if !Verifier::new_without_digest(&key)?.verify_oneshot(&STANDARD.decode(sig)?, &data)? {
-                return err("signature");
-            }
-        }
+        let (data, digest) = unpack(&raw, 262144)?;
         let files: std::collections::BTreeMap<String, String> = serde_json::from_slice(&data)?;
         let library = files.contains_key("library.py");
         if files.len() != 4 + usize::from(library)
@@ -75,10 +113,6 @@ impl Package {
             return err("files");
         }
         let (version, orientation, hevc) = crate::extensions::recording(&files["kamirucho.json"])?;
-        let digest = openssl::sha::sha256(&data)
-            .iter()
-            .map(|v| format!("{v:02x}"))
-            .collect();
         let mut sources = serde_json::to_vec(&files)?;
         sources.push(b'\n');
         Ok(Self {
@@ -92,7 +126,7 @@ impl Package {
         })
     }
     pub fn info(&self) -> Value {
-        json!({"version":self.version,"digest":self.digest,"id":"effishen.recording","library":self.library,"orientation":self.orientation,"hevc":self.hevc})
+        json!({"version":self.version,"digest":self.digest,"fileSha256":hash(self.raw.as_bytes()),"id":"effishen.recording","library":self.library,"orientation":self.orientation,"hevc":self.hevc})
     }
     pub async fn launch(
         &self,

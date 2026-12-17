@@ -1,6 +1,6 @@
 # Extension API 1
 
-Core runs signed Python workers for enabled extensions. Core supplies the browser interface and validates requests. Keep all application logic in the worker. Use a separate source repository and version for each plugin or driver.
+Core runs isolated Python workers for enabled extensions. Core supplies the browser interface and validates requests. Keep all application logic in the worker. Use a separate source repository and version for each plugin or driver.
 
 ## Package
 
@@ -64,13 +64,13 @@ The worker sees the system library tree and a disposable package directory. It h
 
 ## Intelligence roles
 
-Core 0.1.0-dev.22 verifies one Intelligence package and camera selection. It runs separate processes for live sampling, background recording analysis, local questions and rule evaluation. Each receives a subset of the signed modules, configuration and permissions. The role budgets add up to the package limits. Core checks the active grant before accepting a result. Other publishers cannot claim these reserved roles.
+Core 0.1.0-dev.22 verifies one Intelligence package and camera selection. It runs separate processes for live sampling, background recording analysis, local questions and rule evaluation. Each receives a subset of the approved modules, configuration and permissions. The role budgets add up to the package limits. Core checks the active grant before accepting a result. Only the Intelligence manifest ID and its exact update repository can request these roles. Review the source of any file that claims them.
 
 Use Recording 0.1.0-dev.8 for the scoped clip inventory. Core pages through metadata for included cameras and tracks local and archive progress separately. Archive-only media requires explicit approval. Only Core opens the recording and checks its digest. The visual worker receives bounded samples. Query results, manual analysis and previews inside Intelligence use the same scope. Normal recording playback follows the separate history and listening grants.
 
 ## Visual observations
 
-Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `models.local` for the visual roles of the signed Intelligence plugin. The worker can receive only assigned camera frames and administrator-selected references. Automatic mode can read a single model file and CPU topology. Core keeps no pixel data in the observation index.
+Core reserves `frames.sample`, `recordings.analyze`, `observations.write` and `models.local` for the visual roles of the approved Intelligence plugin. The worker can receive only assigned camera frames and administrator-selected references. Automatic mode can read a single model file and CPU topology. Core keeps no pixel data in the observation index.
 
 Messages for `frame` or `replay` include a logical camera ID, a UTC timestamp in milliseconds and a base64 JPEG. Replay has a separate job ID. Returned observations include a model version, change score, scene features and objects. Image coordinates use 0–1000 on each axis. A box is an array of left, top, right and bottom. An object may carry a short track ID within one camera sequence. A new sequence can start after a gap or restart. A detection and a reviewer decision are stored separately.
 
@@ -96,14 +96,14 @@ Run the source check from the Core checkout. Add a separate `--module name.py` f
 
 ```sh
 python3 -IB packaging/extension.py "$SOURCE"
-python3 -IB packaging/extension.py "$SOURCE" --keys "$KEYS" --output "$OUTPUT"
+python3 -IB packaging/extension.py "$SOURCE" --output "$OUTPUT"
 ```
 
-Use offline Ed25519 and ML-DSA-65 signing keys named `publisher-ed25519.key` and `publisher-mldsa65.key`. Keep the keys outside source and restrict them to the publisher. Publish the fingerprint through an independent trusted channel. It is the SHA-256 of the two concatenated public SubjectPublicKeyInfo DER values in that order.
+Use Python 3.11 or later. A package is JSON with exactly two fields. `payload` is the base64 encoding of a UTF-8 JSON map of plain filenames to source text. `sha256` is the lowercase hexadecimal SHA-256 digest of the decoded payload bytes. The file size limit is 512 KiB for extensions and 256 KiB for Recording. The builder prints the payload digest and the SHA-256 of the complete .kcp file. No signing keys or publisher fingerprints are required.
 
-The envelope contains base64 `payload`, `ed25519` and `mldsa65` and a `signer` object with both public keys in base64 DER under the same algorithm names. Both signatures cover the exact decoded payload bytes. The payload is a UTF-8 JSON map of plain filenames to source text. The signed envelope is limited to 512 KiB. Core checks the signatures and manifest before requesting trust or launching the worker.
+Release the package as `<repository-name>.kcp` under a tag of `v` followed by its version. Add the topic `kamirucho-plugin` or `kamirucho-driver`. Keep the same ID, publisher, type and update source for upgrades. GitHub lookups compare the repository, release tag, filename and asset digest with the downloaded package. Offline installs work from local files. Core checks the payload checksum, API, platform, permissions and manifest before running the worker. Checksums provide integrity checks only. Manifest fields are self-declared, so an administrator should review each source before installation or update.
 
-Release the package as `<repository-name>.kcp` under a tag of `v` followed by its version. Add the topic `kamirucho-plugin` or `kamirucho-driver`. Use the same keys, ID, type and repository for all updates. Source inventory with `./kamirucho.sh plugins` reads local manifests. Installation always uses a verified package. Check for changes in **Updates**. An administrator must confirm changes before applying them.
+Source inventory with `./kamirucho.sh plugins` reads local manifests. Use **Updates** to check and approve a release or restore the previous installation.
 
 ## Recording orientation
 
@@ -111,7 +111,7 @@ Recording API 1 workers that accept an optional third capture argument declare t
 
 ## Recording codecs
 
-The signed Recording worker can add `stream.h265` to its ordered permissions after `stream.h264`, `stream.pcma`, `recordings.write` and `archive.write`. Core 0.1.0-dev.16 and later require this grant to send HEVC. A worker receives one camera per pipe. Each frame starts with a one-byte type, unsigned 64-bit presentation time in nanoseconds and unsigned 32-bit payload length. Integers use network byte order. Type 0 carries an Annex B H.264 NAL, type 1 carries PCMA RTP and type 3 carries an Annex B HEVC access unit. Core starts a new pipe on a source discontinuity. It never sends browser conversions to the writer.
+The Recording worker can add `stream.h265` to its ordered permissions after `stream.h264`, `stream.pcma`, `recordings.write` and `archive.write`. Core 0.1.0-dev.16 and later require this grant to send HEVC. A worker receives one camera per pipe. Each frame starts with a one-byte type, unsigned 64-bit presentation time in nanoseconds and unsigned 32-bit payload length. Integers use network byte order. Type 0 carries an Annex B H.264 NAL, type 1 carries PCMA RTP and type 3 carries an Annex B HEVC access unit. Core starts a new pipe on a source discontinuity. It never sends browser conversions to the writer.
 
 ## Tapo device settings
 
@@ -123,12 +123,12 @@ From Core 0.1.0-dev.19, `compatibility` asks the pinned endpoint for its setting
 
 ### Public firmware checks
 
-Core 0.1.0-dev.29 recognises `tapo.releases` on the signed Tapo driver. A firmware check requires an assigned camera, the running worker, an administrator session and an explicit request. Core makes one local ONVIF identity read. It constructs the TP-Link release page from a restricted model set and numeric hardware revision. No website request is made with an opaque hardware identifier. The worker processes the public table without network access. Identical pages may be reused for a minute. Comparisons are sealed with the camera identity, registered version and driver digest.
+Core 0.1.0-dev.29 recognises `tapo.releases` on the approved Tapo driver. A firmware check requires an assigned camera, the running worker, an administrator session and an explicit request. Core makes one local ONVIF identity read. It constructs the TP-Link release page from a restricted model set and numeric hardware revision. No website request is made with an opaque hardware identifier. The worker processes the public table without network access. Identical pages may be reused for a minute. Comparisons are sealed with the camera identity, registered version and driver digest.
 
 A newer release can offer a download only with a matching regional marker and an official firmware ZIP link for that model, hardware and build. Core binds a one-hour download reference to the saved result. A separate administrator confirmation is required. Core checks authorisation and the reference before and after transfer. It rejects redirects, local destinations, unrecognised paths, files over 64 MiB and archives outside the supported single-binary format. No archive is unpacked or run. The browser checks the transfer digest. This cannot prove authenticity of the camera image. Removing an assignment clears the result.
 
 ## External app access
 
-Core provides the [Kamiru API](KAMIRU_API.md) directly. Each client uses a separate time-limited grant. Its bearer token cannot sign in to the dashboard, install an extension or request an extension capability. A signed extension cannot pair an app.
+Core provides the [Kamiru API](KAMIRU_API.md) directly. Each client uses a separate time-limited grant. Its bearer token cannot sign in to the dashboard, install an extension or request an extension capability. An extension cannot pair an app.
 
 Live views and colour or change summaries work without extensions. Core applies crop and rate limits before delivering a picture. Recent footage, object detection and model questions each require an explicit app grant and the corresponding enabled extension on that camera. Questions also require an approved model revision. Clients have no direct access to camera logins, model credentials or raw recording handles.

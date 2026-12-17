@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.30 · Development preview
+
+- Build and publish Core, plugins and drivers without signing keys. The launcher compares each source release with its complete Git tree. See the [one-time upgrade steps](https://github.com/effishen/KamiruCho/blob/v0.1.0-dev.30/README.md#operation) if you have an older launcher.
+- Review the source and file SHA-256 before installing a package. Core checks GitHub asset digests, package checksums, permissions and compatibility. These checks cannot establish publisher identity.
+- Use Recording 0.1.0-dev.11, Intelligence 0.1.0-dev.6 and Tapo 0.1.0-dev.4 or newer for new installs. Optional evidence ZIP signatures remain separate.
+- Use the standard KamiruCho and Kamiru icons in the browser, workspace and camera controls.
+
 ## 0.1.0-dev.29 · Development preview
 
 - Pair this release with Tapo driver 0.1.0-dev.3 for **Check firmware** and **Check all firmware** under **Settings → Drivers**. Cameras can stay blocked from the internet.

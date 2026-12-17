@@ -1,46 +1,21 @@
-//! Verification, grants and schema for a signed, source-only API 1 worker.
+//! Verification, grants and schema for a source-only API 1 worker.
+pub(super) use crate::package::hash;
 use crate::{
     extensions::{API, Manifest, token},
     *,
-};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use openssl::{
-    pkey::{KeyType, PKey},
-    sha::sha256,
-    sign::Verifier,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 pub const LIMIT: usize = 524288;
-pub const FIRST_PARTY: &str = "effishen";
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Keys {
-    ed25519: String,
-    mldsa65: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Signed {
-    payload: String,
-    ed25519: String,
-    mldsa65: String,
-    signer: Option<Keys>,
-}
 
 pub struct Bundle {
     pub manifest: Manifest,
     pub digest: String,
-    pub fingerprint: String,
-    pub official: bool,
     pub sources: Vec<u8>,
     pub raw: String,
 }
 
-pub fn hash(data: &[u8]) -> String {
-    sha256(data).iter().map(|n| format!("{n:02x}")).collect()
-}
 fn label(s: &str) -> bool {
     !s.trim().is_empty()
         && s.len() <= 96
@@ -105,7 +80,7 @@ fn allowed(m: &Manifest, cap: &str) -> bool {
     }
 }
 
-fn validate(m: &Manifest, official: bool) -> Result<()> {
+fn validate(m: &Manifest) -> Result<()> {
     let Some(src) = repo(&m.update_source) else {
         return err("repository");
     };
@@ -124,7 +99,14 @@ fn validate(m: &Manifest, official: bool) -> Result<()> {
             .split('/')
             .next()
             .is_some_and(|v| v.eq_ignore_ascii_case(&m.publisher))
-        || official != (m.publisher == FIRST_PARTY)
+        || (m.publisher == "effishen"
+            && !matches!(
+                (m.id.as_str(), src),
+                (
+                    super::intelligence::ID,
+                    "effishen/KamiruCho-Plugin-Intelligence"
+                ) | (super::tapo::ID, "effishen/KamiruCho-Driver-Tapo")
+            ))
         || !matches!(m.package_type.as_str(), "plugin" | "driver")
         || !token(&m.version)
         || semver::Version::parse(&m.version).is_err()
@@ -177,35 +159,13 @@ fn validate(m: &Manifest, official: bool) -> Result<()> {
     Ok(())
 }
 impl Bundle {
+    pub(super) fn restore(raw: String) -> Result<Self> {
+        // The host authenticates the saved slot with the local vault key.
+        Self::verify(package::stored(raw, LIMIT, |_| true)?)
+    }
+
     pub fn verify(raw: String) -> Result<Self> {
-        if raw.len() > LIMIT {
-            return err("size");
-        }
-        let env: Signed = serde_json::from_str(&raw)?;
-        let data = STANDARD.decode(env.payload)?;
-        let ed = include_str!("../../packaging/publisher-ed25519.pub").trim();
-        let pq = include_str!("../../packaging/publisher-mldsa65.pub").trim();
-        let keys = env.signer.unwrap_or_else(|| Keys {
-            ed25519: ed.into(),
-            mldsa65: pq.into(),
-        });
-        let official = keys.ed25519 == ed && keys.mldsa65 == pq;
-        let mut pin = Vec::new();
-        for (key, kind, sig) in [
-            (&keys.ed25519, KeyType::ED25519, env.ed25519),
-            (&keys.mldsa65, KeyType::ML_DSA_65, env.mldsa65),
-        ] {
-            let der = STANDARD.decode(key)?;
-            let public = PKey::public_key_from_der(&der)?;
-            if !public.is_a(kind)
-                || public.public_key_to_der()? != der
-                || !Verifier::new_without_digest(&public)?
-                    .verify_oneshot(&STANDARD.decode(sig)?, &data)?
-            {
-                return err("signature");
-            }
-            pin.extend(der);
-        }
+        let (data, digest) = package::unpack(&raw, LIMIT)?;
         let files: BTreeMap<String, String> = serde_json::from_slice(&data)?;
         if files.len() > 24
             || !files.contains_key("worker.py")
@@ -220,7 +180,7 @@ impl Bundle {
             return err("size");
         }
         let manifest: Manifest = serde_json::from_str(spec)?;
-        validate(&manifest, official)?;
+        validate(&manifest)?;
         if manifest.id == super::intelligence::ID {
             super::worker::validate_roles(&manifest, &files)?;
         }
@@ -229,15 +189,13 @@ impl Bundle {
         sources.push(b'\n');
         Ok(Self {
             manifest,
-            digest: hash(&data),
-            fingerprint: hash(&pin),
-            official,
+            digest,
             sources,
             raw,
         })
     }
     pub fn info(&self) -> Value {
-        json!({"manifest":self.manifest,"digest":self.digest,"fingerprint":self.fingerprint,"official":self.official})
+        json!({"manifest":self.manifest,"digest":self.digest,"fileSha256":hash(self.raw.as_bytes())})
     }
     pub fn config(&self, vals: &Value, strict: bool) -> Result<Value> {
         let spec = self.manifest.configuration.as_object().ok_or("schema")?;
@@ -256,7 +214,7 @@ impl Bundle {
     }
     pub fn upgrade(&self, prev: &Self) -> bool {
         self.manifest.id == prev.manifest.id
-            && self.fingerprint == prev.fingerprint
+            && self.manifest.publisher == prev.manifest.publisher
             && self.manifest.package_type == prev.manifest.package_type
             && self.manifest.update_source == prev.manifest.update_source
             && semver::Version::parse(&self.manifest.version).ok()

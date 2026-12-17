@@ -113,8 +113,7 @@ pub fn remove(state: &DiskPath) {
     }
 }
 
-/// Metadata is advisory only. Source activation also requires a local signature
-/// check and an exact match between the commit and all archive members.
+/// Metadata is advisory. The launcher compares the archive with the fetched Git tree.
 pub async fn releases(State(a): State<Shared>, h: HeaderMap) -> Reply {
     session(&a, &h)?.require_admin()?;
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -142,17 +141,11 @@ pub async fn releases(State(a): State<Shared>, h: HeaderMap) -> Reply {
                 return None;
             }
             let assets = item["assets"].as_array()?;
-            if ["", ".ed25519.sig", ".mldsa65.sig"]
-                .into_iter()
-                .all(|suffix| {
-                    let name = format!("KamiruCho-{tag}.tar.gz{suffix}");
-                    assets.iter().any(|entry| entry["name"] == name)
-                })
-            {
-                Some(v)
-            } else {
-                None
-            }
+            let name = format!("KamiruCho-{tag}.tar.gz");
+            assets
+                .iter()
+                .any(|entry| entry["name"] == name)
+                .then_some(v)
         })
         .max()
         .ok_or(StatusCode::NOT_FOUND)?;

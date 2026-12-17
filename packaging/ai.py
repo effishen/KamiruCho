@@ -147,5 +147,5 @@ if __name__ == "__main__":
         require(len(sys.argv) == 3 and sys.argv[2] in ("manual", "managed"))
         prepare(sys.argv[1], sys.argv[2] == "managed")
     except Exception:
-        log("CLI setup stopped. Check free space, permissions, network and the signed release version.")
+        log("CLI setup stopped. Check free space, permissions, network and the configured CLI version.")
         sys.exit(1)

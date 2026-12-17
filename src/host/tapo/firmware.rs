@@ -502,7 +502,7 @@ pub async fn download(
     user.require_admin()?;
     let c = lookup(&a, &id)?;
     let g = a.host.grant(ID, Some(PERMISSION), Some(&id))?;
-    if !input.confirm || !g.pkg.official || g.pkg.manifest.package_type != "driver" {
+    if !input.confirm || g.pkg.manifest.id != ID || g.pkg.manifest.package_type != "driver" {
         return Err(FORBIDDEN);
     }
     let _permit = DOWNLOADS

@@ -1,5 +1,5 @@
 //! Core owns assignments, supervision and the authenticated media boundary.
-//! The signed extension owns recording, indexing and retention.
+//! The installed extension owns recording, indexing and retention.
 mod progress;
 use crate::{package::Package, *};
 use std::{collections::BTreeMap, path::Path as FsPath};
@@ -94,10 +94,10 @@ impl Manager {
     pub fn load(db: &store::Store, root: &FsPath) -> Self {
         let saved = serde_json::from_str::<Saved>(&db.layout(KEY)).unwrap_or_default();
         let expected = saved.current.is_some();
-        let current = saved.current.and_then(|s| Package::verify(s).ok());
+        let current = saved.current.and_then(|s| Package::restore(s).ok());
         let mut state = StateData {
             current,
-            previous: saved.previous.and_then(|s| Package::verify(s).ok()),
+            previous: saved.previous.and_then(|s| Package::restore(s).ok()),
             policy: saved.policy,
             ..Default::default()
         };
@@ -772,7 +772,7 @@ async fn change(a: Shared, req: Change) -> Reply {
                 return Err(StatusCode::CONFLICT);
             }
             if req.digest.as_ref() != Some(&new.digest)
-                || policy.enabled && !upgrading
+                || (pkg.is_some() || policy.enabled) && !upgrading
                 || pkg.as_ref().is_some_and(|p| p.digest == new.digest)
             {
                 return Err(StatusCode::CONFLICT);
@@ -1169,10 +1169,10 @@ pub fn summary(path: &FsPath) -> Result<()> {
         return err("missing recorder");
     }
     if let Some(raw) = saved.previous {
-        Package::verify(raw)?;
+        Package::restore(raw)?;
     }
     if let Some(raw) = saved.current {
-        let pkg = Package::verify(raw)?;
+        let pkg = Package::restore(raw)?;
         log(
             "plugin.installed",
             &format!(

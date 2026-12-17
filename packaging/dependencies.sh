@@ -48,7 +48,7 @@ prerequisites(){
     log "prerequisites verified profile=$profile"
 }
 
-# Optional object model. The digest is also enforced by the signed worker.
+# Optional object model. The digest is also enforced by the installed worker.
 vision_model(){
     local dest="$KAMIRU_MODELS/yolox_nano.onnx" stage
     local digest=c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d

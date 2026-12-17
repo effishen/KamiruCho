@@ -270,7 +270,7 @@ fn payload(c: &Camera, op: &str) -> Value {
 async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&str>) -> Reply {
     let id = &c.id;
     let g = a.host.grant(ID, Some("tapo.read"), Some(id))?;
-    if !g.pkg.official || g.pkg.manifest.package_type != "driver" {
+    if g.pkg.manifest.id != ID || g.pkg.manifest.package_type != "driver" {
         return Err(FORBIDDEN);
     }
     let writable = g.selection.config["allowChanges"] == true

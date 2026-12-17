@@ -296,6 +296,16 @@
   border-top: 1px solid var(--line);
   margin-top: 14px;
 }
+.extinfo {
+  overflow-wrap: anywhere;
+}
+.extinfo details {
+  margin: 8px 0;
+}
+.extinfo summary {
+  cursor: pointer;
+  font-size: 13px;
+}
 .extinfo code {
   display: block;
   font-size: 12px;

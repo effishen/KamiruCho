@@ -186,19 +186,22 @@ pub async fn lookup(url: &str, credential: Option<&str>) -> Result<Value> {
     .await?;
     let list: Vec<Value> = serde_json::from_slice(&data)?;
     let name = format!("{}.kcp", repo.split_once('/').ok_or("repo")?.1);
-    let (version, id) = list
+    let (version, id, digest) = list
         .iter()
         .filter_map(|v| {
             if v["draft"] != false {
                 return None;
             }
             let tag = v["tag_name"].as_str()?.strip_prefix('v')?;
-            let id = v["assets"]
+            let asset = v["assets"]
                 .as_array()?
                 .iter()
-                .find(|asset| asset["name"] == name)?["id"]
-                .as_u64()?;
-            Some((semver::Version::parse(tag).ok()?, id))
+                .find(|asset| asset["name"] == name)?;
+            Some((
+                semver::Version::parse(tag).ok()?,
+                asset["id"].as_u64()?,
+                asset["digest"].as_str(),
+            ))
         })
         .max()
         .ok_or("release")?;
@@ -208,6 +211,11 @@ pub async fn lookup(url: &str, credential: Option<&str>) -> Result<Value> {
         true,
     )
     .await?;
+    // Compare the downloaded file to the selected release metadata before
+    // parsing it. Both come from GitHub and share its trust boundary.
+    if digest != Some(format!("sha256:{}", package::hash(&bytes)).as_str()) {
+        return err("asset checksum");
+    }
     if repo == RECORDING {
         let pkg = package::Package::verify(String::from_utf8(bytes)?)?;
         if version.to_string() != pkg.version {

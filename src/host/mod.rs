@@ -1,4 +1,4 @@
-//! Core mediates signed extensions. Workers never handle HTTP, camera
+//! Core mediates installed extensions. Workers never handle HTTP, camera
 //! credentials or user sessions. Each assignment change creates a new grant.
 pub mod automation;
 mod bundle;
@@ -27,13 +27,11 @@ struct Selection {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Saved {
     current: String,
     previous: Option<String>,
     selection: Selection,
     enabled: bool,
-    pin: String,
 }
 #[derive(Clone)]
 struct Installed {
@@ -51,15 +49,15 @@ fn retained(id: &str) -> String {
 impl Installed {
     fn load(db: &store::Store, k: &str) -> Result<Self> {
         let saved: Saved = serde_json::from_slice(&db.unseal(k)?.ok_or("missing")?)?;
-        let current = Arc::new(Bundle::verify(saved.current)?);
+        let current = Arc::new(Bundle::restore(saved.current)?);
         let m = &current.manifest;
-        if key(&m.id) != k || current.fingerprint != saved.pin {
-            return err("publisher");
+        if key(&m.id) != k {
+            return err("package identity");
         }
         current.config(&saved.selection.config, true)?;
         let previous = saved
             .previous
-            .map(Bundle::verify)
+            .map(Bundle::restore)
             .transpose()?
             .map(Arc::new);
         if previous
@@ -82,7 +80,6 @@ impl Installed {
             previous: self.previous.as_ref().map(|p| p.raw.clone()),
             selection: self.selection.clone(),
             enabled: self.enabled,
-            pin: self.current.fingerprint.clone(),
         })?;
         db.seal(&key(id), &data)?;
         Ok(())
@@ -455,7 +452,6 @@ pub struct Change {
     revision: Option<String>,
     package: Option<String>,
     digest: Option<String>,
-    trust: Option<String>,
     selection: Option<Selection>,
     keep: Option<bool>,
     source: Option<String>,
@@ -484,8 +480,14 @@ pub async fn edit(State(a): State<Shared>, h: HeaderMap, Json(c): Json<Change>) 
             json!({"available":bundle::candidates().iter().map(Bundle::info).collect::<Vec<_>>()}),
         )),
         "preview" => {
-            let pkg = Bundle::verify(c.package.ok_or(BAD)?).map_err(|_| BAD)?;
-            Ok(Json(pkg.info()))
+            let raw = c.package.ok_or(BAD)?;
+            // Both worker types share one envelope. Route uploads here so
+            // the browser never has to interpret untrusted source text.
+            if let Ok(pkg) = Bundle::verify(raw.clone()) {
+                Ok(Json(pkg.info()))
+            } else {
+                Ok(Json(package::Package::verify(raw).map_err(|_| BAD)?.info()))
+            }
         }
         "invoke" => invoke(&a, &c).await,
         _ => tokio::spawn(change(a, c, user)).await.map_err(|_| ERROR)?,
@@ -509,11 +511,6 @@ fn compatibility(a: &App, c: &Change) -> Reply {
     let slot = items.get(id);
     let problem = if slot.map(|i| &i.revision) != c.revision.as_ref() {
         "Settings changed. Check the package again."
-    } else if items.values().any(|i| {
-        i.install.current.manifest.publisher == pkg.manifest.publisher
-            && i.install.current.fingerprint != pkg.fingerprint
-    }) {
-        "The publisher keys differ from the installed publisher."
     } else if slot.is_some_and(|i| !pkg.upgrade(&i.install.current)) {
         "Use a newer version from the same source and publisher, or restore a previous version in Updates."
     } else if slot.is_none() && items.len() >= MAX_COUNT {
@@ -629,8 +626,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
             if keep {
                 db.seal(
                     &retained(id),
-                    &serde_json::to_vec(&json!({"pin":prev.current.fingerprint,
-                    "source":prev.current.manifest.update_source,"config":prev.selection.config}))
+                    &serde_json::to_vec(&json!({"source":prev.current.manifest.update_source,"config":prev.selection.config}))
                     .map_err(|_| ERROR)?,
                 )
                 .map_err(|_| ERROR)?;
@@ -682,18 +678,6 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
         if pkg.manifest.id != id || pkg.digest != digest {
             return Err(BAD);
         }
-        let pinned = {
-            let slots = host.slots.lock().unwrap();
-            slots
-                .values()
-                .find(|s| s.install.current.manifest.publisher == pkg.manifest.publisher)
-                .map(|s| s.install.current.fingerprint.clone())
-        };
-        if pinned.as_ref().is_some_and(|pin| pin != &pkg.fingerprint)
-            || !pkg.official && pinned.is_none() && c.trust.as_ref() != Some(&pkg.fingerprint)
-        {
-            return Err(StatusCode::FORBIDDEN);
-        }
         preflight = true;
         if let Some(mut prev) = old {
             if !pkg.upgrade(&prev.current) {
@@ -710,9 +694,7 @@ async fn change(a: Shared, c: Change, user: Session) -> Reply {
                     .unseal(&retained(id))
                     .map_err(|_| ERROR)?
                     .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-                    .filter(|v| {
-                        v["pin"] == pkg.fingerprint && v["source"] == pkg.manifest.update_source
-                    })
+                    .filter(|v| v["source"] == pkg.manifest.update_source)
                     .map(|v| v["config"].clone())
                     .unwrap_or(Value::Null);
             let config = pkg.config(&cfg, false).map_err(|_| BAD)?;

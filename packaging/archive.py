@@ -37,7 +37,7 @@ def directory(path, kind):
 
 
 def main():
-    # Read exactly one private line. The signed worker source follows on stdin.
+    # Read exactly one private line. The installed worker source follows on stdin.
     data = bytearray()
     while len(data) < 8192:
         c = os.read(0, 1)

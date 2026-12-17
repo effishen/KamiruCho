@@ -1,4 +1,4 @@
-//! Evidence signing keys belong to this installation, independent of publisher keys.
+//! Evidence signing keys belong to this installation.
 use crate::*;
 use openssl::{
     pkey::{Id, KeyType, PKey},

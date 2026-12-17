@@ -221,8 +221,8 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
               <summary>Core updates</summary>
               <p>
                 This check contacts GitHub for public release information. The
-                launcher verifies the signatures and files before applying an
-                official update. A Core restart closes active streams.
+                launcher compares the source archive with the Git commit and
+                asks before updating. A Core restart closes active streams.
               </p>
               <button disabled={checking} onClick={updates}>
                 {checking ? "Checking…" : "Check Core releases"}

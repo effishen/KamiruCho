@@ -144,6 +144,7 @@ pub fn recording(data: &str) -> Result<(String, bool, bool)> {
             .contains(&format!("linux-{}", std::env::consts::ARCH))
         || m.entry_point != "worker.py"
         || !token(&m.version)
+        || semver::Version::parse(&m.version).is_err()
         || m.capabilities != expected
         || m.update_source != "https://github.com/effishen/KamiruCho-Plugin-Recording"
     {

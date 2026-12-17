@@ -7,9 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tempfile
 import time
 
 
@@ -47,40 +45,19 @@ def sources(root, modules):
     return payload
 
 
-def openssl(*args):
-    return subprocess.check_output(["openssl", *args], stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=15)
-
-
-def encode(data):
-    return base64.b64encode(data).decode("ascii")
-
-
-def build(root, modules, keys, output):
+def build(root, modules, output):
     payload = sources(root, modules)
-    emit("checked sha256=" + hashlib.sha256(payload).hexdigest())
-    if not keys and not output:
+    digest = hashlib.sha256(payload).hexdigest()
+    emit("checked payload sha256=" + digest)
+    if output is None:
         return
-    public = {}
-    envelope = {"payload": encode(payload), "signer": public}
-    fingerprint = hashlib.sha256()
-    with tempfile.NamedTemporaryFile(dir=output.parent) as tmp:
-        tmp.write(payload)
-        tmp.flush()
-        for algorithm in ("ed25519", "mldsa65"):
-            key = keys / f"publisher-{algorithm}.key"
-            if key.is_symlink() or not key.is_file() or key.stat().st_mode & 0o077:
-                raise ValueError("protected key required")
-            raw = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")
-            fingerprint.update(raw)
-            public[algorithm] = encode(raw)
-            signature = openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", tmp.name)
-            envelope[algorithm] = encode(signature)
+    envelope = {"payload": base64.b64encode(payload).decode("ascii"), "sha256": digest}
     data = json.dumps(envelope, separators=(",", ":")).encode()
     if len(data) > 524288:
         raise ValueError("size")
     with output.open("xb") as dst:
         dst.write(data)
-    emit("signed publisher=" + fingerprint.hexdigest())
+    emit("created file sha256=" + hashlib.sha256(data).hexdigest())
 
 
 if __name__ == "__main__":
@@ -88,11 +65,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--module", action="append", default=[])
-    parser.add_argument("--keys", type=Path)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args()
     try:
-        build(options.root, options.module, options.keys, options.output)
+        build(options.root, options.module, options.output)
     except Exception:
-        emit("failed check source files, manifest, permissions, keys and a new output path")
+        emit("failed check source files, manifest, permissions and a new output path")
         sys.exit(1)

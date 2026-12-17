@@ -10,7 +10,6 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { api, type Cam } from "./live";
@@ -29,6 +28,7 @@ import "./plugins.css";
 import {
   Assignments,
   Candidate,
+  PackageIntegrity,
   Details,
   Extension,
   label,
@@ -40,6 +40,7 @@ type Bundle = {
   hevc?: boolean;
   version: string;
   digest: string;
+  fileSha256: string;
   id: string;
 };
 type Policy = {
@@ -195,9 +196,15 @@ export function Plugins({
   const [repos, setRepos] = useState<string[]>();
   const [url, setUrl] = useState("");
   const [checking, look] = useState(false);
-  const [remote, result] = useState<{ pack: Bundle; raw: string }>();
+  const [remote, result] = useState<{
+    pack: Bundle;
+    raw: string;
+    source: string;
+  }>();
+  const [approved, approve] = useState("");
   async function github(source: string, secret?: string) {
     look(true);
+    approve("");
     fail("");
     result(undefined);
     registry.clear();
@@ -211,8 +218,10 @@ export function Plugins({
           credential: secret || undefined,
         });
         if (source === "discover") setRepos(v.repositories);
-        else if (source === official && !drivers) result(v);
-        else if (v.pack?.manifest?.packageType === mode) registry.select(v);
+        else if (v.pack?.id === "effishen.recording" && !drivers)
+          result({ ...v, source });
+        else if (v.pack?.manifest?.packageType === mode)
+          registry.select({ ...v, source });
         else
           fail(
             drivers
@@ -222,7 +231,7 @@ export function Plugins({
       }
     } catch {
       fail(
-        "No compatible signed release found. Check the repository, access and connection.",
+        "No compatible release found. Check the repository, access and connection.",
       );
     } finally {
       look(false);
@@ -270,6 +279,7 @@ export function Plugins({
     result(undefined);
     authorize("");
     go(next);
+    approve("");
     fail("");
     tell("");
   }
@@ -322,6 +332,7 @@ export function Plugins({
     try {
       const v = await api("plugins", { action, ...extra });
       received(v, true);
+      approve("");
       recordingFailed(false);
       if (!v.installed) setStorage(undefined);
       setPreview(undefined);
@@ -332,7 +343,7 @@ export function Plugins({
       tell(
         {
           save: "Settings saved",
-          install: "Verified and installed",
+          install: "Recording installed",
           upgrade: "Recording updated. Checking the next clips.",
           rollback: "Previous version restored",
           remove: "Plugin removed. Recordings retained.",
@@ -348,6 +359,7 @@ export function Plugins({
     }
   }
   async function upload(f?: File) {
+    approve("");
     setPreview(undefined);
     result(undefined);
     registry.clear();
@@ -357,40 +369,30 @@ export function Plugins({
     try {
       if (f.size > 524288) throw Error();
       const raw = await f.text();
-      if (JSON.parse(raw).signer) {
-        const pack = await api("extensions", {
-          action: "preview",
-          package: raw,
-        });
-        if (pack.manifest.packageType !== mode) {
-          fail(
-            drivers
-              ? "Open Plugins to install this package."
-              : "Open Drivers to install this package.",
-          );
-          return;
-        }
-        registry.select({ pack, raw });
-      } else {
-        const pack = await api("plugins", { action: "preview", package: raw });
-        if (drivers) {
-          fail("Open Plugins to install this package.");
-          return;
-        }
-        setPreview({ pack, raw });
+      const pack = await api("extensions", { action: "preview", package: raw });
+      const recording = pack.id === "effishen.recording";
+      if ((recording ? "plugin" : pack.manifest.packageType) !== mode) {
+        fail(
+          drivers
+            ? "Open Plugins to install this package."
+            : "Open Drivers to install this package.",
+        );
+        return;
       }
+      if (recording) setPreview({ pack, raw });
+      else registry.select({ pack, raw, source: "File from your computer" });
     } catch {
       fail(
-        "Rejected. Select a compatible package with both trusted publisher signatures.",
+        "Could not open this package. Check the file, checksum and compatibility with this version of Core.",
       );
     } finally {
       setBusy(false);
     }
   }
-  function candidate(pack: Bundle, raw?: string) {
+  function candidate(pack: Bundle, raw?: string, source?: string) {
     const current = info?.installed?.digest === pack.digest;
     return (
-      <div key={pack.digest} className="plugbox">
+      <div key={pack.fileSha256} className="plugbox">
         <div className="plugtitle">
           <div className="plugicon">
             <FileVideo />
@@ -404,9 +406,15 @@ export function Plugins({
           Continuous video, optional audio, local playback and verified
           archiving. Only assigned cameras are available to the recorder.
         </p>
-        <div className="trust">
-          <ShieldCheck /> Ed25519 and ML-DSA-65 verified
-        </div>
+        <PackageIntegrity
+          hash={pack.fileSha256}
+          source={
+            current
+              ? undefined
+              : (source ??
+                (raw ? "File from your computer" : "Server updates folder"))
+          }
+        />
         <p>
           Needs local storage and access to assigned streams. Archive access
           requires a separate grant.
@@ -420,9 +428,19 @@ export function Plugins({
             This update adds H.265 video access on assigned cameras.
           </p>
         )}
+        {!current && (
+          <label className="plugline">
+            <input
+              type="checkbox"
+              checked={approved === pack.fileSha256}
+              onChange={(e) => approve(e.target.checked ? pack.fileSha256 : "")}
+            />
+            I trust this source and approve Recording access
+          </label>
+        )}
         <button
           className="primary"
-          disabled={busy || !info || current}
+          disabled={busy || !info || current || approved !== pack.fileSha256}
           onClick={() => {
             change(info?.installed ? "upgrade" : "install", {
               digest: pack.digest,
@@ -578,7 +596,7 @@ export function Plugins({
                   </div>
                   <div>
                     <h2>Recording</h2>
-                    <small>{installed.version} · Signed by effishen</small>
+                    <small>{installed.version} · effishen</small>
                   </div>
                   <span className={"badge " + (running ? "on" : "")}>
                     {running ? "Enabled" : "Disabled"}
@@ -644,7 +662,7 @@ export function Plugins({
             <p>
               {library
                 ? "Install Recording from Settings to save and review clips."
-                : "Choose a signed package from this server or add one from your computer."}
+                : "Choose a package from this server or add one from your computer."}
             </p>
             <button
               className="primary"
@@ -658,8 +676,8 @@ export function Plugins({
           <>
             <h2>Available on this server</h2>
             <p>
-              Packages from the local updates folder are verified before they
-              appear here.
+              Core checks each file in the updates folder for damage and
+              compatibility.
             </p>
             {registry.discovering && (
               <p role="status">Checking local packages…</p>
@@ -669,14 +687,13 @@ export function Plugins({
               (drivers || (info && !info.available.length)) &&
               !registry.available.length && (
                 <p>
-                  No compatible packages found. Use Add to select a signed
-                  package.
+                  No compatible packages found. Use Add to select a package.
                 </p>
               )}
             {!drivers && info?.available.map((p) => candidate(p))}
             {registry.available.map((pack) => (
               <Candidate
-                key={pack.digest}
+                key={pack.fileSha256}
                 registry={registry}
                 remote={{ pack }}
                 done={done}
@@ -703,10 +720,10 @@ export function Plugins({
         )}
         {page === "Add" && (
           <>
-            <h2>Add a signed package</h2>
+            <h2>Add a package</h2>
             <p>
-              Select a .kcp file. The server checks both signatures, the API and
-              permissions before installation.
+              Select a .kcp file from a source you trust. Core checks its
+              checksum, API and requested permissions before installation.
             </p>
             <input
               type="file"
@@ -715,7 +732,7 @@ export function Plugins({
               onChange={(e) => upload(e.target.files?.[0])}
             />
             {preview && candidate(preview.pack, preview.raw)}
-            <p>Or check a GitHub repository for signed releases.</p>
+            <p>Or check a GitHub repository for releases.</p>
             <input
               type="url"
               aria-label="GitHub repository"
@@ -770,7 +787,11 @@ export function Plugins({
                 {v.previous && (
                   <details>
                     <summary>Restore {v.previous.manifest.version}</summary>
-                    <Details pack={v.previous} older={v.pack} />
+                    <Details
+                      pack={v.previous}
+                      older={v.pack}
+                      source="Previous installation"
+                    />
                     <p>
                       Restoring restarts this worker if active. Review its
                       permissions first.
@@ -795,7 +816,7 @@ export function Plugins({
                   )
                   .map((pack) => (
                     <Candidate
-                      key={pack.digest}
+                      key={pack.fileSha256}
                       registry={registry}
                       remote={{ pack }}
                       done={done}
@@ -840,10 +861,10 @@ export function Plugins({
             )}
           </>
         )}
-        {checking && <p>Checking GitHub for signed packages…</p>}
+        {checking && <p>Checking GitHub for packages…</p>}
         {["Discover", "Add", "Updates"].includes(page) && registry.remote && (
           <Candidate
-            key={registry.remote.pack.digest}
+            key={registry.remote.pack.fileSha256}
             registry={registry}
             remote={registry.remote}
             done={done}
@@ -852,9 +873,9 @@ export function Plugins({
         {["Discover", "Add", "Updates"].includes(page) &&
           remote &&
           (remote.pack.digest === installed?.digest ? (
-            <p>The verified package matches the installed version.</p>
+            <p>The package matches the installed version.</p>
           ) : (
-            candidate(remote.pack, remote.raw)
+            candidate(remote.pack, remote.raw, remote.source)
           ))}
         {page === "Recordings" && info && draft && installed && (
           <>
@@ -864,7 +885,7 @@ export function Plugins({
               </div>
               <div>
                 <h2>Recording</h2>
-                <small>{installed.version} · Signed by effishen</small>
+                <small>{installed.version} · effishen</small>
               </div>
               <span className={"badge " + (running ? "on" : "")}>
                 {running ? "Enabled" : "Disabled"}

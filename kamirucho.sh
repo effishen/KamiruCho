@@ -171,9 +171,9 @@ update_source(){
     if [[ "$current" != "$next" ]]; then
         log "available update ${current:0:12} to ${next:0:12}"
         git diff --shortstat "$current" "$next"
-        log "checking release signatures and tracked files"
+        log "comparing the release archive with the fetched Git tree"
         python3 -IB packaging/verify.py source "$next" ||
-            { log "no matching trusted release, leaving current files and service unchanged";return 1; }
+            { log "no matching source archive, leaving current files and service unchanged";return 1; }
         confirm "Fast-forward this checkout and prepare the build?" ||
             { log "update deferred"; return 0; }
         [[ "$(git rev-parse HEAD)" == "$current" && -z "$(git status --porcelain)" ]] ||
@@ -200,7 +200,6 @@ if [[ "${1:-}" == --verify && $# == 2 ]];then
     file=$(realpath -e -- "$invocation/$2" 2>/dev/null || true)
     if [[ "$2" == /* ]];then file=$2;fi
     python3 -IB packaging/verify.py archive "$file" || { log "release verification failed";exit 1; }
-    log "release signatures verified Ed25519 and ML-DSA-65"
     exit 0
 fi
 if [[ "${1:-}" == --grant-archive && $# == 2 ]];then
