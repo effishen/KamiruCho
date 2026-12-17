@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
@@ -609,6 +610,7 @@ function PairForm({
                   )
                 }
               />
+              <KamiruIcon />
               {c.name}
             </label>
             {v && (
@@ -918,7 +920,8 @@ export function KamiruApi({ cams, close }: { cams: Cam[]; close: () => void }) {
             </div>
             {g.views.map(({ view: v, active }) => (
               <div key={v.camera} className="api-grant">
-                <b>{v.alias}</b> · {cams.find((c) => c.id === v.camera)?.name}{" "}
+                <KamiruIcon /> <b>{v.alias}</b> ·{" "}
+                {cams.find((c) => c.id === v.camera)?.name}{" "}
                 {active ? " · Open" : ""}
                 <small>{area(v)}</small>
                 <small>{rights(v)}</small>

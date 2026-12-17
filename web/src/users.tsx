@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useState, useEffect } from "react";
 import { X, UserPlus, Trash2, Check } from "lucide-react";
@@ -175,7 +176,9 @@ export function Users({ cams, close }: { cams: Cam[]; close: () => void }) {
                 <tbody>
                   {cams.map((c) => (
                     <tr key={c.id}>
-                      <td>{c.name}</td>
+                      <td>
+                        <KamiruIcon /> {c.name}
+                      </td>
                       {actions.map((k) => (
                         <td key={k}>
                           <input

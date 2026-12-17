@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600"
+     role="img" aria-labelledby="kamiru-standard-title">
+  <title id="kamiru-standard-title">Kamiru Standard</title>
+  <circle id="kamiru-standard-ball" cx="300" cy="300" r="255" fill="#175DA1"/>
+  <g id="kamiru-standard-trace" fill="none" stroke="#FFFFFF" stroke-width="25.63"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path id="kamiru-standard-profile" d="
+      M163.58 450.46
+      L209.81 361.67
+      L163.12 371.74
+      C204.32 277.44 213.47 221.6 247.16 120.9
+      L296.78 207.41
+      C330.65 202.01 356.47 215.01 370.29 246.68"/>
+    <path id="kamiru-standard-muzzle" d="
+      M343.28 254.83
+      L453.5 234.97
+      Q463.02 233.32 463.02 243.21
+      C465.04 298.5 435.01 318.09 391.44 325.78
+      C341.18 334.57 309.96 359.56 309.96 417.51
+      V450.46"/>
+    <circle id="kamiru-standard-eye" cx="320.21" cy="258.95" r="17.39" stroke-width="14.65"/>
+  </g>
+</svg>

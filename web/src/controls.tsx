@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useState, useRef, useCallback, useEffect } from "react";
 import {
@@ -716,6 +717,7 @@ export function GroupMoves({
                 show({});
               }}
             />
+            <KamiruIcon />
             {c.name}
             <b>
               {results[c.id] || (!c.capabilities?.relative ? "No step" : "")}

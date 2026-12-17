@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import {
   AllChecks,
   FirmwareCheck,
@@ -163,7 +164,9 @@ export function TapoCameras({ cams }: { cams: Cam[] }) {
         {cams.map((cam) => (
           <li key={cam.id}>
             <div>
-              <b>{cam.name}</b>{" "}
+              <b>
+                <KamiruIcon /> {cam.name}
+              </b>{" "}
               <small className="model-name">{cam.model}</small>
               <small>
                 {results[cam.id]

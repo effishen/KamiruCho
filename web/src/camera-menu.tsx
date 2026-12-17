@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import {
   useCallback,
   useEffect,
@@ -260,7 +261,9 @@ export function CameraMenu({
         items[(j + items.length) % items.length]?.focus();
       }}
     >
-      <strong>{cam.name}</strong>
+      <strong>
+        <KamiruIcon /> {cam.name}
+      </strong>
       {list && cam.ptz ? (
         <>
           <button role="menuitem" onClick={back}>

@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useEffect, useRef, useState } from "react";
 import {
   Power,
@@ -750,6 +751,7 @@ export function Extension({
           {controls.length > 0 &&
             assigned.map((c) => (
               <div className="plugline" key={c.id}>
+                <KamiruIcon />
                 {c.name}
                 {controls.map((g) => (
                   <button
@@ -878,7 +880,9 @@ export function Assignments({
             <tbody>
               {cams.map((c) => (
                 <tr key={c.id}>
-                  <th scope="row">{c.name}</th>
+                  <th scope="row">
+                    <KamiruIcon /> {c.name}
+                  </th>
                   {apps.map((a) => (
                     <td key={a.key}>
                       <input

@@ -1,3 +1,4 @@
+import { KamiruIcon } from "./brand";
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   Play,
@@ -485,7 +486,9 @@ function Tile({
         ) : null}
       </div>
       <div className="review-controls">
-        <b>{cam.name}</b>
+        <b>
+          <KamiruIcon /> {cam.name}
+        </b>
         {cam.listen && (
           <button
             title={"Listen to " + cam.name}
@@ -822,7 +825,7 @@ export function Timeline({
               )
             }
           >
-            {c.name}
+            <KamiruIcon /> {c.name}
           </button>
         ))}
       </div>

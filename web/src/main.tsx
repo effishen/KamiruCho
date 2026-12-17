@@ -1,7 +1,6 @@
 import { Activity as Preserve, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Aperture,
   Bell,
   Move,
   Radio,
@@ -22,6 +21,7 @@ import {
   ArrowRight,
   PanelTop,
 } from "lucide-react";
+import { Logo } from "./brand";
 import { Tile, api, type Cam } from "./live";
 import { GroupMoves } from "./controls";
 import { Setup } from "./setup";
@@ -47,14 +47,6 @@ type Site = {
   layout: Layout | null;
   version: string;
 };
-function Logo() {
-  return (
-    <strong>
-      <Aperture />
-      KamiruCho
-    </strong>
-  );
-}
 function Login({ done }: { done: () => void }) {
   const [error, setError] = useState("");
   return (
