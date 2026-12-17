@@ -170,7 +170,7 @@ update_source(){
         { log "cannot fast-forward, leaving local commits untouched"; return 1; }
     if [[ "$current" != "$next" ]]; then
         log "available update ${current:0:12} to ${next:0:12}"
-        git diff --shortstat "$current" "$next"
+        git --no-pager diff --shortstat "$current" "$next"
         log "comparing the release archive with the fetched Git tree"
         python3 -IB packaging/verify.py source "$next" ||
             { log "no matching source archive, leaving current files and service unchanged";return 1; }
