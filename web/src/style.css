@@ -1799,3 +1799,79 @@ dialog.confirmation::backdrop {
 .confirmation .confirm-action:hover {
   background: #a82d3a;
 }
+
+.setup .wifi-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.setup .wifi-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: clamp(12px, 2vw, 18px);
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--base);
+  overflow-wrap: anywhere;
+}
+.setup .wifi-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.setup .wifi-card :is(h3, button) svg {
+  flex-shrink: 0;
+}
+.setup .wifi-card p {
+  margin: 0;
+}
+.setup .wifi-card [role="status"] {
+  display: grid;
+  gap: 8px;
+}
+.setup .wifi-card [role="status"]:empty {
+  display: none;
+}
+.setup .wifi-card code {
+  display: block;
+  font-size: 13px;
+}
+.setup .wifi-card label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.setup .wifi-card :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  height: 40px;
+  padding-inline: 10px;
+}
+.setup .wifi-card button {
+  justify-self: start;
+  height: auto;
+  max-width: 100%;
+  min-height: 38px;
+  padding-block: 8px;
+  white-space: normal;
+}
+.setup .wifi-card button:not(.primary) {
+  background: var(--hover);
+}
+.setup .wifi-card bdi {
+  font-weight: 650;
+  white-space: break-spaces;
+}
+.setup .wifi-card [role="alert"] {
+  color: var(--muted);
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid #e89448;
+}

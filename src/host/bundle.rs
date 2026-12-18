@@ -68,7 +68,7 @@ fn field(schema: &Value, value: &Value) -> bool {
 fn allowed(m: &Manifest, cap: &str) -> bool {
     match cap {
         "camera.status" | "events.publish" => true,
-        "tapo.read" | "tapo.control" | "tapo.releases" => {
+        "tapo.read" | "tapo.control" | "tapo.releases" | "tapo.wifi" => {
             m.id == super::tapo::ID && m.package_type == "driver"
         }
         "rules.run" | "events.notify" | "recordings.trigger" | "observations.read"

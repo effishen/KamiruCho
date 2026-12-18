@@ -2,6 +2,7 @@
 //! approved certificates and wire protocol state out of the worker.
 mod firmware;
 mod transport;
+pub(crate) mod wireless;
 use super::*;
 pub use firmware::download;
 pub(super) use firmware::retire_downloads;
@@ -265,6 +266,27 @@ fn failed(c: &Camera, fault: Fault, cooldown: &mut Option<Instant>) -> StatusCod
     log("tapo.exchange.failed", &format!("{} reason={label}", c.id));
     code
 }
+fn exchange_error(
+    a: &App,
+    g: &Grant,
+    c: &Camera,
+    pin: &str,
+    fault: Fault,
+    cooldown: &mut Option<Instant>,
+) -> StatusCode {
+    let code = failed(c, fault, cooldown);
+    let state = match fault {
+        Fault::Account => Mode::Denied,
+        Fault::Challenge => Mode::Challenge,
+        Fault::NewProtocol => Mode::Unsupported,
+        _ => return code,
+    };
+    match record_access(a, g, c, pin, state, true) {
+        Ok(()) => code,
+        Err(status) => status,
+    }
+}
+
 fn payload(c: &Camera, op: &str) -> Value {
     json!({"op":op,"camera":c.id,"model":c.model,"firmware":c.firmware})
 }
@@ -389,7 +411,8 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
             json!({"releases":releases, "lastRelease":last, "advice":assessment["advice"],"dailyGB":assessment["dailyGB"],"probed":probe,"supported":profile["supported"]==true,"variant":profile["variant"],
             "quality":profile["quality"],"version":profile["version"],"fingerprint":pin,"weeklyGB":assessment["weeklyGB"],
             "access":mode, "checkedAt":checked, "nextCheck":remaining,
-            "writable":writable,"sources":sources,"automatic":automatic(a,id)}),
+            "wifi":g.selection.config["allowWifi"]==true && g.pkg.manifest.capabilities.iter().any(|cap|cap=="tapo.wifi"),
+            "writable":writable&&profile["variant"]!="TC70","sources":sources,"automatic":automatic(a,id)}),
         ));
     }
     let _permit = REQUESTS
@@ -501,22 +524,14 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
         return Ok(Json(json!({"access":mode})));
     }
     log("credential.use", &format!("{id} purpose=tapo_local"));
-    let mut on_fault = |fault| {
-        let code = failed(c, fault, &mut cooldown);
-        let state = match fault {
-            Fault::Account => Mode::Denied,
-            Fault::Challenge => Mode::Challenge,
-            Fault::NewProtocol => Mode::Unsupported,
-            _ => return code,
-        };
-        match record_access(a, &g, c, &pin, state, true) {
-            Ok(()) => code,
-            Err(status) => status,
-        }
-    };
+    let mut on_fault = |fault| exchange_error(a, &g, c, &pin, fault, &mut cooldown);
     let mut channel = Channel::open(c, &pin).await.map_err(&mut on_fault)?;
     check(a, s, &g, c)?;
-    let mut values = channel.read(c, &pin).await.map_err(&mut on_fault)?;
+    let privacy_only = profile["variant"] == "TC70";
+    let mut values = channel
+        .read(c, &pin, privacy_only)
+        .await
+        .map_err(&mut on_fault)?;
     check(a, s, &g, c)?;
     note(a, &g, c, &values)?;
     if mode != Mode::Verified {
@@ -529,7 +544,7 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
         ..
     } = op
     {
-        if values[&field] != previous || values["privacy"] != "off" {
+        if privacy_only || values[&field] != previous || values["privacy"] != "off" {
             return Err(CONFLICT);
         }
         let mut req = payload(c, "plan");
@@ -557,7 +572,10 @@ async fn run(a: &App, s: &Session, c: &Camera, op: Operation, replay: Option<&st
             .write(c, &pin, &field, &value)
             .await
             .map_err(&mut on_fault)?;
-        values = channel.read(c, &pin).await.map_err(on_fault)?;
+        values = channel
+            .read(c, &pin, privacy_only)
+            .await
+            .map_err(on_fault)?;
         check(a, s, &g, c)?;
         note(a, &g, c, &values)?;
         if values[&field] != value {

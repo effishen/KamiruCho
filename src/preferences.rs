@@ -134,6 +134,8 @@ struct Detached {
     name: String,
     positions: Vec<controls::Position>,
     orientation: Orientation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wifi: Option<wifi::Mirror>,
     excluded: bool,
 }
 fn detached(id: &str) -> String {
@@ -147,6 +149,7 @@ pub fn remember(a: &App, c: &Camera) -> Result<()> {
         name: c.login.name.clone(),
         positions: c.positions.clone(),
         orientation: c.orientation,
+        wifi: c.wifi.clone(),
         excluded,
     };
     a.db.lock()
@@ -170,6 +173,7 @@ pub fn recognize(db: &store::Store, c: &mut Camera) -> Result<Option<bool>> {
         c.id = id;
         c.positions = p.positions;
         c.orientation = p.orientation;
+        c.wifi = p.wifi;
         c.login.name = p.name;
         found = Some(p.excluded);
     }

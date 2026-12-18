@@ -59,13 +59,18 @@ fn checked(login: &Login, raw: &str, scheme: &str) -> Option<String> {
     Some(url.to_string())
 }
 
-fn escape(v: &str) -> String {
+pub(crate) fn escape(v: &str) -> String {
     v.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
-async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<String> {
+pub(crate) fn envelope(
+    c: &Login,
+    service: &str,
+    action: &str,
+    body: &str,
+) -> Result<(String, String)> {
     let ns = format!(
         "http://www.onvif.org/{}/{service}/wsdl",
         if matches!(service, "ptz" | "imaging") {
@@ -89,6 +94,14 @@ async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<Stri
     let xml = format!(
         r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:t="{ns}" xmlns:x="http://www.onvif.org/ver10/schema" xmlns:w="{ws}wssecurity-secext-1.0.xsd" xmlns:u="{ws}wssecurity-utility-1.0.xsd"><s:Header><w:Security><w:UsernameToken><w:Username>{user}</w:Username><w:Password Type="{ws}username-token-profile-1.0#PasswordDigest">{digest}</w:Password><w:Nonce EncodingType="{ws}soap-message-security-1.0#Base64Binary">{nonce}</w:Nonce><u:Created>{now}</u:Created></w:UsernameToken></w:Security></s:Header><s:Body><t:{action}>{body}</t:{action}></s:Body></s:Envelope>"#
     );
+    Ok((
+        format!("application/soap+xml; charset=utf-8; action=\"{ns}/{action}\""),
+        xml,
+    ))
+}
+
+pub(crate) async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<String> {
+    let (content_type, xml) = envelope(c, service, action, body)?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -100,10 +113,7 @@ async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<Stri
         .build()?;
     let mut response = client
         .post(url(c, service))
-        .header(
-            "content-type",
-            format!("application/soap+xml; charset=utf-8; action=\"{ns}/{action}\""),
-        )
+        .header("content-type", content_type)
         .body(xml)
         .send()
         .await?
@@ -196,12 +206,19 @@ pub(crate) async fn verified_version(c: &Camera) -> std::result::Result<VersionI
                 Verification::Unavailable
             }
         })?;
-    if identity(&info).ok().as_ref() != Some(&c.identity)
-        || Document::parse(&info).is_ok_and(|d| field(d.root(), "Model") != c.model)
+    check_version(c, &info)
+}
+
+pub(crate) fn check_version(
+    c: &Camera,
+    info: &str,
+) -> std::result::Result<VersionInfo, Verification> {
+    if identity(info).ok().as_ref() != Some(&c.identity)
+        || Document::parse(info).is_ok_and(|d| field(d.root(), "Model") != c.model)
     {
         return Err(Verification::Identity);
     }
-    let d = Document::parse(&info).map_err(|_| Verification::Unavailable)?;
+    let d = Document::parse(info).map_err(|_| Verification::Unavailable)?;
     let mut hardware = d.descendants().filter(|n| n.has_tag_name("HardwareId"));
     let revision = hardware.next().and_then(|n| n.text()).unwrap_or_default();
     Ok(VersionInfo {
@@ -541,6 +558,7 @@ pub async fn inspect(mut login: Login) -> Result<Camera> {
         capabilities,
         position_space,
         positions: vec![],
+        wifi: None,
         orientation: Default::default(),
         login,
     })

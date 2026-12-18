@@ -7,7 +7,13 @@ import {
 } from "./firmware";
 import { useNav } from "./navigation";
 import { useEffect, useState } from "react";
-import { ShieldCheck, KeyRound, Radio, SlidersHorizontal } from "lucide-react";
+import {
+  ShieldCheck,
+  KeyRound,
+  Radio,
+  SlidersHorizontal,
+  Wifi,
+} from "lucide-react";
 import { api, type Cam } from "./live";
 
 type Field = "indicator" | "night" | "tracking" | "privacy";
@@ -42,6 +48,7 @@ type Profile = {
   weeklyGB?: number;
   probed: boolean;
   writable: boolean;
+  wifi?: boolean;
   fingerprint?: string;
   automatic: boolean;
   access: keyof typeof accessNotes;
@@ -56,7 +63,13 @@ type Profile = {
     fresh?: boolean;
   }[];
 };
-export function TapoGuide({ releases }: { releases: boolean }) {
+export function TapoGuide({
+  releases,
+  wifi,
+}: {
+  releases: boolean;
+  wifi: boolean;
+}) {
   return (
     <section aria-label="What Tapo adds" className="tapo-guide">
       <div>
@@ -80,6 +93,19 @@ export function TapoGuide({ releases }: { releases: boolean }) {
           infrared mode and automatic tracking. Privacy mode is read-only.
         </p>
       </div>
+      {wifi && (
+        <div>
+          <h3>
+            <Wifi aria-hidden />
+            Wi-Fi switching
+          </h3>
+          <p>
+            Under Manage camera, choose Switch Wi-Fi. The experimental Tapo
+            option needs a working local settings login. Some cameras only
+            accept a network during initial setup.
+          </p>
+        </div>
+      )}
       {releases && (
         <div>
           <h3>
@@ -296,7 +322,7 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
     previous: string;
     value: string;
   }>();
-  const { ask } = useNav();
+  const { ask, go } = useNav();
   const [busy, work] = useState("");
   const [message, say] = useState("");
   const [error, fail] = useState("");
@@ -470,10 +496,9 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
         <fieldset disabled={!!busy || !!checks.active}>
           <legend>Tapo device controls</legend>
           <p>
-            Compatible cameras can report the status light, infrared mode,
-            automatic tracking and privacy mode. Privacy is read-only. KamiruCho
-            saves your confirmed choices, applies them on the camera and
-            verifies the result.
+            {profile.variant === "TC70"
+              ? "On TC70, settings access checks privacy mode for Wi-Fi switching. Privacy is read-only."
+              : "Compatible cameras can report the status light, infrared mode, automatic tracking and privacy mode. Privacy is read-only. KamiruCho saves your confirmed choices, applies them on the camera and verifies the result."}
           </p>
           {!profile.fingerprint ? (
             <>
@@ -508,6 +533,14 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
           ) : (
             <>
               <Compatibility profile={profile} run={run} />
+              {profile.wifi && profile.access === "verified" && (
+                <div className="plugactions">
+                  <button onClick={() => go("cameras", { camera: cam.id })}>
+                    <Wifi />
+                    Return to Wi-Fi setup
+                  </button>
+                </div>
+              )}
               <div className="plugactions">
                 <button
                   onClick={async () => {
@@ -525,7 +558,7 @@ export function Device({ cam, changed }: { cam: Cam; changed?: () => void }) {
                   Forget certificate
                 </button>
               </div>
-              {!profile.writable && (
+              {!profile.writable && profile.variant !== "TC70" && (
                 <p>
                   Read only. To allow edits on compatible cameras, open Settings
                   → Drivers → Tapo, select “Allow confirmed camera setting

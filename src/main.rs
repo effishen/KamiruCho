@@ -2,6 +2,7 @@ mod access;
 mod account;
 mod archive;
 mod audit;
+mod camera_tls;
 mod cameras;
 mod discovery;
 mod exports;
@@ -19,6 +20,7 @@ mod recording;
 mod rtp;
 mod schedule;
 mod store;
+mod wifi;
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
     password_hash::{SaltString, rand_core::OsRng},
@@ -77,6 +79,8 @@ struct Camera {
     positions: Vec<controls::Position>,
     #[serde(default)]
     orientation: Orientation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wifi: Option<wifi::Mirror>,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -103,6 +107,7 @@ impl Camera {
         self.id = other.id.clone();
         self.positions.clone_from(&other.positions);
         self.orientation = other.orientation;
+        self.wifi.clone_from(&other.wifi);
     }
 }
 #[derive(Clone)]
@@ -130,6 +135,7 @@ struct App {
     state: PathBuf,
     revision: tokio::sync::watch::Sender<u64>,
     camera_ops: tokio::sync::Mutex<()>,
+    wifi: wifi::Pending,
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
     streams: media::Streams,
@@ -187,6 +193,7 @@ fn session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
         .unwrap()
         .retain(|_, (t, _)| t.elapsed() < Duration::from_secs(120));
     sessions.retain(|_, s| s.valid());
+    a.wifi.expire();
     sessions.get(key).cloned().ok_or(DENIED)
 }
 #[derive(Deserialize)]
@@ -610,6 +617,7 @@ async fn run() -> Result<()> {
         previews: Default::default(),
         revision: tokio::sync::watch::channel(1).0,
         camera_ops: Default::default(),
+        wifi: Default::default(),
         db: Mutex::new(db),
         streams: Default::default(),
         frames: Default::default(),
@@ -644,6 +652,7 @@ async fn run() -> Result<()> {
         .route("/api/discover",post(discovery::discover))
         .route("/api/device/{id}",post(cameras::manage))
         .route("/api/device/{id}/preferences",post(preferences::handle).layer(DefaultBodyLimit::max(2048)))
+        .route("/api/device/{id}/wifi",post(wifi::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/device/{id}/local",post(cameras::local))
         .route("/api/tapo/{id}",post(host::tapo::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/tapo/{id}/firmware",post(host::tapo::download).layer(DefaultBodyLimit::max(512)))

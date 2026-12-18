@@ -121,6 +121,14 @@ Core connects directly to the registered camera on HTTPS port 443 with certifica
 
 From Core 0.1.0-dev.19, `compatibility` asks the pinned endpoint for its settings protocol on explicit request. It sends no Tapo user name or proof. Only an explicit type 3 offer permits a first read. A successful read and a current privacy-off value are required before writing. Core seals the result with the device trust record and checks the firmware before each exchange. Compatibility checks and refused sign-ins each have a 15-minute pause. Status requests use cached settings access information only.
 
+### Camera Wi-Fi
+
+Core 0.1.0-dev.32 accepts the `tapo.wifi` capability for the official driver. Its `allowWifi` option defaults to false. The driver must be running and assigned to the camera. Each `wifi` policy request includes the operation (`scan`, `switch` or `verify`), a privacy-off reading and standard profile metadata. Workers never receive the scanned networks, network credentials, device address, certificate or join request. Driver changes invalidate the approval.
+
+Core requires a verified type 3 local settings session over pinned HTTPS. It reads the current connection before accepting a different network. Only entries from the device’s authenticated scan can be selected. The camera protocol uses a legacy RSA public-key wrapper inside the encrypted channel, including a fixed public wrapping key for older devices that omit one. This format follows the [python-kasa SmartCamDevice](https://github.com/python-kasa/python-kasa/blob/44bf98c8c2b5fc6f2b4681348f131aa7c3c816cf/kasa/smartcam/smartcamdevice.py) wire convention. It provides no independent server identity or post-quantum protection. TLS offers hybrid key exchange where supported. Core never sends the join outside the authenticated channel.
+
+Standard ONVIF switching works independently of extensions. It requires a trusted HTTPS certificate for the operation, a positively identified active wireless profile and explicit review. Both routes bind the choice to an administrator session, camera registration and exact destination. Approval expires after 90 seconds and is consumed before sending. Neither route automatically retries a write, restarts a device or restores Wi-Fi credentials.
+
 ### Public firmware checks
 
 Core 0.1.0-dev.29 recognises `tapo.releases` on the approved Tapo driver. A firmware check requires an assigned camera, the running worker, an administrator session and an explicit request. Core makes one local ONVIF identity read. It constructs the TP-Link release page from a restricted model set and numeric hardware revision. No website request is made with an opaque hardware identifier. The worker processes the public table without network access. Identical pages may be reused for a minute. Comparisons are sealed with the camera identity, registered version and driver digest.

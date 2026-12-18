@@ -2,6 +2,7 @@ import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
 import { useState } from "react";
 import { CameraSettings } from "./preferences";
+import { CameraWifi } from "./wifi";
 import type { Orientation } from "./orientation";
 import {
   ArrowRight,
@@ -361,6 +362,11 @@ export function Setup({
       setBusy(false);
     }
   }
+  function reconnect() {
+    reset();
+    setAddress(undefined);
+    go("connect");
+  }
   const title =
     pane === "list"
       ? "Kamirus"
@@ -420,6 +426,17 @@ export function Setup({
               cam={edit}
               disabled={busy}
             />
+            <CameraWifi
+              key={JSON.stringify([
+                edit.id,
+                edit.name,
+                edit.firmware,
+                revision,
+              ])}
+              cam={edit}
+              disabled={busy}
+              reconnect={reconnect}
+            />
             <div className="settings-origin">
               <h3>Stored in KamiruCho</h3>
               <p>
@@ -456,13 +473,7 @@ export function Setup({
                 <RefreshCw />
                 Refresh capabilities
               </button>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  reset();
-                  go("connect");
-                }}
-              >
+              <button disabled={busy} onClick={reconnect}>
                 Change address or credentials
               </button>
             </div>

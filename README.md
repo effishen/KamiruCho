@@ -74,11 +74,24 @@ Open **Settings → Cameras → Edit** or right-click a picture and select **Man
 | Recording schedules, quotas, retention and camera exclusions | KamiruCho | Previously saved policies remain attached to the camera. Check recording assignments after removal. |
 | Supported image controls and writable driver settings | KamiruCho keeps the desired value. The camera applies it to its picture or hardware. | After you save a recognised camera again, Core checks supported values and restores differences when authorised. |
 | Device model, installed firmware, available stream profiles and read-only states | Reported by the camera | Refresh capabilities after a change. |
+| Wi-Fi | The camera stores the connection. KamiruCho keeps the name and time of the last verified switch encrypted locally. | The Wi-Fi passphrase is never saved by KamiruCho. Every switch requires confirmation, including after a reset. |
 | Account details, driver permissions and certificate approval | Encrypted login and local access settings in KamiruCho | Removing a camera clears login credentials and device trust. Authorise access again after adding it back. |
 
 A reset may require setting up the camera's local account again. Use **Add Kamiru**, or change the connection of the existing camera. Check the moving preview and the recognition message before saving. Core checks the device identity and model. Reusing an address alone cannot restore another camera's settings.
 
 **Applied on the camera** compares each saved choice with the last camera reading. Reading factory defaults leaves your settings intact. Select **Restore now** after checking access, a replacement certificate or a changed range. **Stop restoring** forgets that desired value and leaves the device unchanged. Physical tracking may move a camera. Privacy mode is read-only. Review positions and areas if the camera has moved.
+
+### Switch one camera to another Wi-Fi network
+
+1. Sign in as an administrator. Right-click the picture, choose **Manage camera** and select **Switch Wi-Fi**. This checks the registered camera’s identity, firmware and local capabilities. Opening the settings page alone does not request Wi-Fi information.
+2. For [ONVIF wireless management](https://www.onvif.org/specs/2106/ONVIF-Core-Spec-v2106.pdf#page=47), check the HTTPS certificate fingerprint on a trusted network. Choose **Trust once**. Core requires one active wireless interface with a single infrastructure profile. It leaves IP addressing and other interfaces alone. Video or pan and tilt support alone cannot establish Wi-Fi access.
+3. Use **Scan from camera** when offered or enter the exact network name. Choose a reachable WPA2-Personal network with AES. Enter its passphrase in the local interface. Core accepts a UTF-8 network name of up to 32 bytes and an 8–63 character printable ASCII passphrase. No network is preselected.
+4. Choose **Review change** and check the camera and both network names. Confirm **Switch Wi-Fi** once. Live video and recording may pause on this camera. Keep the old network available. A bad passphrase or an unreachable network can require physical access to the camera.
+5. Let the camera rejoin, then choose **Verify connection**. An acknowledgement alone cannot prove that the camera joined. If the device requires a restart, arrange that separately. If DHCP assigned a different address, choose **Reconnect at a new address**, enter the local camera account and check the preview. Keep the existing camera entry to preserve its history and assignments.
+
+No command runs again on a page reload. If you lose the page, check the camera’s current network before attempting any further change. The control does not change the server’s Wi-Fi, access point, router rules or internet access. The Kamiru API cannot manage Wi-Fi.
+
+The [Tapo driver](#optional-tapo-driver) offers another route on some firmware. A camera that lacks a compatible local management interface must be configured separately. KamiruCho cannot join a new, unregistered camera to its first network.
 
 ## Windows layout
 
@@ -155,7 +168,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.31
+version=0.1.0-dev.32
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 
@@ -181,7 +194,7 @@ See [Extension API 1](EXTENSIONS.md) for worker development, package limits and 
 
 ### Optional Tapo driver
 
-With Core 0.1.0-dev.31 or later and Tapo driver 0.1.0-dev.4 or later, administrators can check camera firmware under **Settings → Drivers → Tapo**. Select **Check firmware** for one assigned camera or **Check all firmware**. Expand a result to see the running build, date and TP-Link release notes. The driver supports firmware checks on C210, C225, C260 and TC70. The TC70 supports this feature only.
+With Core 0.1.0-dev.31 or later and Tapo driver 0.1.0-dev.4 or later, administrators can check camera firmware under **Settings → Drivers → Tapo**. Select **Check firmware** for one assigned camera or **Check all firmware**. Expand a result to see the running build, date and TP-Link release notes. The driver supports firmware checks on C210, C225, C260 and TC70.
 
 Cameras need local ONVIF access. Only the server needs internet access. It looks up public pages by model and hardware revision. Opening the list reads the last comparison from KamiruCho. After an upgrade, **Previous driver** identifies a saved comparison for the same camera and registered firmware. Updating or rolling back the driver cancels old download links. Use **Check firmware** to refresh the comparison. A published release may belong to another region or still be rolling out. If TP-Link links a matching newer ZIP for a confirmed region, the administrator can download it. The server never installs camera firmware. See the [driver guide](https://github.com/effishen/KamiruCho-Driver-Tapo#check-camera-firmware).
 
@@ -192,6 +205,10 @@ Choose **Manage** next to a camera, then **Check streams** for video format, bit
 Local device settings are optional. Review the certificate on a trusted network and choose **Check compatibility**. This requests the settings protocol without a Tapo sign-in. Use **Read camera settings** if offered. Some local Camera Accounts support standard streaming only. KamiruCho does not request TP-Link cloud credentials or vendor presets. A failed account check pauses attempts for 15 minutes.
 
 Compatible devices can report the status light, infrared mode, tracking and privacy status. Changes require privacy mode to be off, permission to edit and confirmation. Tapo driver 0.1.0-dev.2 adds weekly estimates to **Check streams**.
+
+With driver 0.1.0-dev.5 and Core 0.1.0-dev.32 or later, enable **Allow individually confirmed Wi-Fi switches** in the driver and save. The option starts off and is independent of general camera edits. Use **Manage camera → Switch Wi-Fi → Open Tapo controls** to verify the certificate, check compatibility and read settings. TC70 exposes a privacy check for this workflow. The driver cannot use TPAP or a rejected settings login.
+
+If **Scan using Tapo** is available, confirm a local scan and choose a listed network. Treat this route as experimental. A camera can permit a scan and refuse the join after initial setup. [TP-Link’s rollout](https://community.tp-link.com/en/smart-home/forum/topic/874208) varies by hardware and firmware. The driver cannot add support to the camera firmware.
 
 ## Video quality
 

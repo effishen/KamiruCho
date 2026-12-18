@@ -1,6 +1,7 @@
 //! Bounded local HTTPS for the Tapo type 3 protocol. Only Core can use
 //! camera credentials. No redirects, proxies, DNS, or fallback login.
 use super::*;
+use crate::wifi::Submission;
 use axum::body::{Body, to_bytes};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hyper::Request;
@@ -9,15 +10,11 @@ use openssl::{
     memcmp,
     rand::rand_bytes,
     sha::sha256,
-    ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion},
     symm::{Cipher, decrypt, encrypt},
 };
-use std::pin::Pin;
-use tokio::{io::AsyncWriteExt, net::TcpStream};
-use tokio_openssl::SslStream;
+use tokio::io::AsyncWriteExt;
 
 const LIMIT: usize = 65536;
-type Connection = SslStream<TcpStream>;
 type Wire<T> = std::result::Result<T, Fault>;
 
 #[derive(Clone, Copy)]
@@ -31,31 +28,8 @@ pub enum Fault {
     Rejected,
 }
 
-async fn tls(ip: Ipv4Addr) -> Result<(Connection, String)> {
-    if !ip.is_private() {
-        return err("camera");
-    }
-    let tcp = TcpStream::connect((ip, 443)).await?;
-    let mut ctx = SslConnector::builder(SslMethod::tls_client())?;
-    ctx.set_min_proto_version(Some(SslVersion::TLS1_2))?;
-    ctx.set_groups_list("X25519MLKEM768:X25519:P-256:P-384")?;
-    // Devices issue their own certificates. Inspect with no application
-    // bytes, then require the approved DER digest on every authenticated call.
-    ctx.set_verify(SslVerifyMode::NONE);
-    let ssl = ctx
-        .build()
-        .configure()?
-        .verify_hostname(false)
-        .use_server_name_indication(false)
-        .into_ssl(&ip.to_string())?;
-    let mut socket = SslStream::new(ssl, tcp)?;
-    Pin::new(&mut socket).connect().await?;
-    let peer = socket.ssl().peer_certificate().ok_or("certificate")?;
-    Ok((socket, exports::digest(&peer.to_der()?)))
-}
-
 pub async fn inspect(c: &Camera) -> Result<(String, String)> {
-    let (mut socket, hash) = tls(c.login.ip).await?;
+    let (mut socket, hash) = crate::camera_tls::connect(c.login.ip, 443).await?;
     let tls_version = socket.ssl().version_str().to_string();
     let _ = socket.shutdown().await;
     Ok((hash, tls_version))
@@ -68,9 +42,12 @@ async fn post(
     bytes: Vec<u8>,
     auth: Option<(u64, String)>,
     discovery: bool,
+    sent: Option<&Submission<'_>>,
 ) -> Wire<Value> {
     let ip = c.login.ip;
-    let (mut socket, hash) = tls(ip).await.map_err(|_| Fault::Network)?;
+    let (mut socket, hash) = crate::camera_tls::connect(ip, 443)
+        .await
+        .map_err(|_| Fault::Network)?;
     if hash != pin {
         let _ = socket.shutdown().await;
         return Err(Fault::Certificate);
@@ -92,6 +69,9 @@ async fn post(
     let driver = tokio::spawn(async move {
         let _ = tokio::time::timeout(Duration::from_secs(5), conn).await;
     });
+    if sent.is_some_and(|submission| !submission.begin()) {
+        return Err(Fault::Protocol);
+    }
     let response = sender.send_request(req).await.map_err(|_| Fault::Network)?;
     let status = response.status();
     if !matches!(status.as_u16(), 200 | 401 | 403) {
@@ -124,6 +104,7 @@ pub async fn discover(c: &Camera, pin: &str) -> Wire<Mode> {
         br#"{"method":"login","params":{"sub_method":"discover"}}"#.to_vec(),
         None,
         true,
+        None,
     )
     .await?;
     let info = &data["result"]["data"];
@@ -167,7 +148,16 @@ impl Channel {
         rand_bytes(&mut random).map_err(|_| Fault::Network)?;
         let local: String = random.iter().map(|b| format!("{b:02X}")).collect();
         let mut login = json!({"method":"login","params":{"cnonce":local,"encrypt_type":"3","username":c.login.user}});
-        let challenge = post(c, pin, "/", login.to_string().into_bytes(), None, false).await?;
+        let challenge = post(
+            c,
+            pin,
+            "/",
+            login.to_string().into_bytes(),
+            None,
+            false,
+            None,
+        )
+        .await?;
         let device = &challenge["result"]["data"];
         let remote = device["nonce"]
             .as_str()
@@ -182,7 +172,16 @@ impl Channel {
         }
         let reply = hash(&[&secret, &local, remote]);
         login["params"]["digest_passwd"] = json!(format!("{reply}{local}{remote}"));
-        let response = post(c, pin, "/", login.to_string().into_bytes(), None, false).await?;
+        let response = post(
+            c,
+            pin,
+            "/",
+            login.to_string().into_bytes(),
+            None,
+            false,
+            None,
+        )
+        .await?;
         if response["error_code"] != 0 {
             return Err(Fault::Account);
         }
@@ -214,9 +213,14 @@ impl Channel {
         })
     }
 
-    async fn call(&mut self, c: &Camera, pin: &str, requests: Vec<Value>) -> Wire<Vec<Value>> {
-        let len = requests.len();
-        let data = json!({"method":"multipleRequest","params":{"requests":requests}}).to_string();
+    async fn exchange(
+        &mut self,
+        c: &Camera,
+        pin: &str,
+        message: Value,
+        sent: Option<&Submission<'_>>,
+    ) -> Wire<Value> {
+        let data = message.to_string();
         let cipher = Cipher::aes_128_cbc();
         let ciphertext = encrypt(cipher, &self.key, Some(&self.iv), data.as_bytes())
             .map_err(|_| Fault::Protocol)?;
@@ -226,8 +230,17 @@ impl Channel {
         let tag = hash(&[&self.tag, &body, &self.seq.to_string()]);
         let headers = (self.seq, tag);
         self.seq += 1;
-        let out = post(c, pin, &self.path, body.into_bytes(), Some(headers), false).await?;
-        if out["error_code"] != 0 {
+        let out = post(
+            c,
+            pin,
+            &self.path,
+            body.into_bytes(),
+            Some(headers),
+            false,
+            sent,
+        )
+        .await?;
+        if out["error_code"].as_i64().ok_or(Fault::Protocol)? != 0 {
             return Err(Fault::Rejected);
         }
         let encrypted = STANDARD
@@ -235,10 +248,40 @@ impl Channel {
             .map_err(|_| Fault::Protocol)?;
         let clear =
             decrypt(cipher, &self.key, Some(&self.iv), &encrypted).map_err(|_| Fault::Protocol)?;
-        let mut packet: Value = serde_json::from_slice(&clear).map_err(|_| Fault::Protocol)?;
-        if packet["error_code"] != 0 {
+        let packet: Value = serde_json::from_slice(&clear).map_err(|_| Fault::Protocol)?;
+        if packet["error_code"].as_i64().ok_or(Fault::Protocol)? != 0 {
             return Err(Fault::Rejected);
         }
+        Ok(packet)
+    }
+
+    // The camera accepts its Wi-Fi methods as individual operations only.
+    pub(super) async fn wireless(
+        &mut self,
+        c: &Camera,
+        pin: &str,
+        message: Value,
+        sent: Option<&Submission<'_>>,
+    ) -> Wire<Value> {
+        let packet = self.exchange(c, pin, message, sent).await?;
+        Ok(packet["result"].clone())
+    }
+
+    pub(super) async fn call(
+        &mut self,
+        c: &Camera,
+        pin: &str,
+        requests: Vec<Value>,
+    ) -> Wire<Vec<Value>> {
+        let len = requests.len();
+        let mut packet = self
+            .exchange(
+                c,
+                pin,
+                json!({"method":"multipleRequest","params":{"requests":requests}}),
+                None,
+            )
+            .await?;
         let replies = packet["result"]["responses"]
             .as_array_mut()
             .ok_or(Fault::Protocol)?;
@@ -248,7 +291,7 @@ impl Channel {
         Ok(std::mem::take(replies))
     }
 
-    pub async fn read(&mut self, c: &Camera, pin: &str) -> Wire<Value> {
+    pub async fn read(&mut self, c: &Camera, pin: &str, privacy_only: bool) -> Wire<Value> {
         let fields = [
             (
                 "indicator",
@@ -275,13 +318,14 @@ impl Channel {
                 "/lens_mask/lens_mask_info/enabled",
             ),
         ];
-        let queries = fields
+        let start = if privacy_only { 3 } else { 0 };
+        let queries = fields[start..]
             .iter()
             .map(|(_, method, params, _)| json!({"method":method,"params":params}))
             .collect();
         let replies = self.call(c, pin, queries).await?;
         let mut result = json!({});
-        for ((key, op, _, pointer), entry) in fields.into_iter().zip(replies) {
+        for ((key, op, _, pointer), entry) in fields.into_iter().skip(start).zip(replies) {
             if entry["error_code"] == 0
                 && entry.get("method").is_none_or(|v| v == op)
                 && let Some(v) = entry["result"].pointer(pointer).and_then(Value::as_str)

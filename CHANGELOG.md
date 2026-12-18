@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.32 · Development preview
+
+- Right-click a picture and choose **Manage camera → Switch Wi-Fi**. Check local support, choose a network, review the camera and destination, then verify the connection. A dropped connection never triggers a second switch.
+- Standard switching requires an ONVIF wireless interface, trusted HTTPS and a supported personal network. The camera stores the network credentials. KamiruCho keeps only the verified network name and time in the encrypted camera record.
+- Tapo driver 0.1.0-dev.5 adds an experimental local option with separate Wi-Fi permission. A successful local settings login and camera scan are required. Some firmware accepts Wi-Fi changes only during setup. No cloud sign-in, automatic reset or router change.
+
 ## 0.1.0-dev.31 · Development preview
 
 - Preserve saved firmware comparisons when installing the new Tapo package. The **Previous driver** label identifies historical results. Changing drivers cancels old firmware download links, even after a rollback. Opening the page makes no new camera or manufacturer requests.

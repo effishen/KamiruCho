@@ -85,6 +85,7 @@ function Overview({ pack }: { pack: Pack }) {
     return (
       <TapoGuide
         releases={pack.manifest.capabilities.includes("tapo.releases")}
+        wifi={pack.manifest.capabilities.includes("tapo.wifi")}
       />
     );
   if (isIntelligence(pack))
