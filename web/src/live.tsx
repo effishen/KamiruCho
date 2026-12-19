@@ -28,6 +28,7 @@ export type Cam = {
   name: string;
   model: string;
   profiles: string[];
+  preferLow?: boolean;
   firmware: string;
   ptz: boolean;
   presetOnly?: boolean;
@@ -112,7 +113,43 @@ function release(viewer?: string) {
     keepalive: true,
   }).catch(() => {});
 }
-function useStream(id: string | undefined, profile: number, listen: boolean) {
+function useStream(
+  id: string | undefined,
+  requested: number,
+  listen: boolean,
+  automatic: boolean,
+) {
+  const [fallback, setFallback] = useState<string>();
+  const useSmaller = automatic && !!id && fallback === id;
+  const profile = useSmaller ? 2 : requested;
+  useEffect(() => {
+    if (!useSmaller) {
+      setFallback(undefined);
+      return;
+    }
+    // Observe an existing HD source. Status checks never open a new
+    // connection or compete with the recorder's recovery trial.
+    let successes = 0,
+      cancelled = false,
+      pending = false;
+    const check = window.setInterval(async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const info = await api("source/" + id + "/1");
+        successes = info.ready ? successes + 1 : 0;
+        if (!cancelled && successes >= 3) setFallback(undefined);
+      } catch {
+        successes = 0;
+      } finally {
+        pending = false;
+      }
+    }, 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(check);
+    };
+  }, [useSmaller, id]);
   const video = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState("Connecting");
   useEffect(() => {
@@ -234,7 +271,8 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
         }
       }
       let pending = false,
-        checked = 0;
+        checked = 0,
+        waitingUntil = 0;
       watch = window.setInterval(() => {
         const age = performance.now() - last;
         if (!seen && age > 600) void checkPresentation();
@@ -244,15 +282,34 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
           checked = performance.now();
           api("source/" + id + "/" + profile)
             .then((result) => {
-              if (result.fault && valid() && performance.now() - last > 2500)
-                setStatus(result.fault + " · retrying");
+              if (!valid() || performance.now() - last <= 2500) return;
+              // Keep a connected peer while Core is still acquiring video.
+              // A failed status request cannot suppress retries indefinitely.
+              if (result.waiting) waitingUntil = performance.now() + 6000;
+              if (
+                automatic &&
+                profile === 1 &&
+                result.waiting &&
+                result.lowReady &&
+                performance.now() - last > 6000
+              ) {
+                setFallback(id);
+                return;
+              }
+              if (result.fault) setStatus(result.fault + " · retrying");
+              else if (result.waiting) setStatus("Waiting for camera");
             })
             .catch(() => {})
             .finally(() => {
               pending = false;
             });
         }
-        if (age > (seen ? 8000 : 15000)) restart();
+        if (
+          age > (seen ? 8000 : 15000) &&
+          (peer.connectionState !== "connected" ||
+            performance.now() >= waitingUntil)
+        )
+          restart();
       }, 500);
       try {
         const transceiver = peer.addTransceiver("video", {
@@ -308,8 +365,8 @@ function useStream(id: string | undefined, profile: number, listen: boolean) {
       window.removeEventListener("pageshow", shown);
       dispose();
     };
-  }, [id, profile, listen]);
-  return { video, status };
+  }, [id, profile, listen, automatic]);
+  return { video, status, profile };
 }
 const directions = {
   ArrowLeft: "left",
@@ -353,8 +410,15 @@ export function Tile({
     [zoom, setZoom] = useState(1),
     [pan, setPan] = useState([0, 0]);
   const [controls, toggle] = useState(false);
-  const profile = quality || (large || cam?.profiles.length === 1 ? 1 : 2);
-  const { video, status } = useStream(cam?.id, profile, cam?.listen !== false);
+  const requested =
+    quality ||
+    (cam?.profiles.length === 1 || (large && !cam?.preferLow) ? 1 : 2);
+  const { video, status, profile } = useStream(
+    cam?.id,
+    requested,
+    cam?.listen !== false,
+    !!cam && !preview && !quality && requested === 1 && cam.profiles.length > 1,
+  );
   const live = status === "Live";
   const pictureInPicture = usePictureInPicture(
     video,

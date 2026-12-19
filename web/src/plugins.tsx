@@ -43,6 +43,7 @@ type Bundle = {
   fileSha256: string;
   id: string;
 };
+type Quality = "main" | "adaptive" | "low";
 type Policy = {
   enabled: boolean;
   audio: boolean;
@@ -51,6 +52,7 @@ type Policy = {
   hours: number;
   rolling: boolean;
   rules: Record<string, Rule>;
+  quality?: Record<string, Quality>;
 };
 function policyWarnings(before: Policy, after: Policy, cams: Cam[]) {
   const messages: string[] = [];
@@ -76,6 +78,20 @@ function policyWarnings(before: Policy, after: Policy, cams: Cam[]) {
   if (before.rolling && !after.rolling && !after.archive)
     messages.push(
       "Automatic expiry will stop. Recording can pause when storage runs low.",
+    );
+  const changed = cams.filter(
+    (c) =>
+      after.cameras.includes(c.id) &&
+      (before.quality?.[c.id] ?? "main") !== (after.quality?.[c.id] ?? "main"),
+  );
+  if (changed.length)
+    messages.push(
+      "Change recording quality for " +
+        changed.map((c) => "“" + c.name + "”").join(", ") +
+        "? Active recordings on these cameras will restart briefly. Existing clips stay unchanged." +
+        (changed.some((c) => (after.quality?.[c.id] ?? "main") !== "main")
+          ? " The smaller stream records less detail."
+          : ""),
     );
   const restricted = after.cameras.some((id) => {
     const current = before.rules[id] || defaults;
@@ -145,6 +161,7 @@ type Info = {
   available: Bundle[];
   policy: Policy;
   streams: Record<string, string>;
+  profiles?: Record<string, number>;
   saves?: Record<string, ClipSave>;
   destination: boolean;
   archive: ArchiveInfo;
@@ -286,6 +303,15 @@ export function Plugins({
   async function change(action: Action, extra: object = {}, stay = false) {
     if (action === "save" && info && "policy" in extra) {
       const policy = extra.policy as Policy;
+      const quality = Object.fromEntries(
+        Object.entries(policy.quality ?? {}).filter(
+          ([id, mode]) =>
+            mode !== "main" &&
+            policy.cameras.includes(id) &&
+            cams.some((c) => c.id === id && c.profiles.length > 1),
+        ),
+      );
+      extra = { ...extra, policy: { ...policy, quality } };
       const effects = policyWarnings(info.policy, policy, cams);
       const stop = info.policy.enabled && !policy.enabled;
       if (
@@ -931,6 +957,45 @@ export function Plugins({
                     </small>
                   </label>
                   <ClipProgress save={info.saves?.[c.id]} />
+                  {draft.cameras.includes(c.id) && c.profiles.length > 1 && (
+                    <div className="record-quality">
+                      <label>
+                        Recording quality
+                        <select
+                          aria-label={"Recording quality for " + c.name}
+                          value={draft.quality?.[c.id] ?? "main"}
+                          onChange={(e) =>
+                            update({
+                              quality: {
+                                ...draft.quality,
+                                [c.id]: e.target.value as Quality,
+                              },
+                            })
+                          }
+                        >
+                          <option value="main">Main stream</option>
+                          <option value="adaptive">Adaptive</option>
+                          <option value="low">Low bandwidth</option>
+                        </select>
+                      </label>
+                      <small>
+                        {draft.quality?.[c.id] === "adaptive"
+                          ? "Use the main stream first. If it drops, save the smaller stream until the main stream is stable again. Switching can leave a brief gap."
+                          : draft.quality?.[c.id] === "low"
+                            ? "Share the smaller stream with Auto live view and Intelligence to reduce Wi-Fi traffic. Clips have less detail."
+                            : "Keep the main stream for maximum detail. A slow connection can leave gaps."}
+                      </small>
+                      {info.profiles?.[c.id] && (
+                        <small className="record-source">
+                          {info.streams[c.id] === "Recording"
+                            ? "Recording from "
+                            : "Selected source · "}
+                          {info.profiles[c.id] === 1 ? "main" : "low bandwidth"}
+                          {" · " + c.profiles[info.profiles[c.id] - 1]}
+                        </small>
+                      )}
+                    </div>
+                  )}
                   {installed.library && draft.cameras.includes(c.id) && (
                     <CameraRule
                       cam={c}

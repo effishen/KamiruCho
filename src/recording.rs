@@ -1,6 +1,7 @@
 //! Core owns assignments, supervision and the authenticated media boundary.
 //! The installed extension owns recording, indexing and retention.
 mod progress;
+mod quality;
 use crate::{package::Package, *};
 use std::{collections::BTreeMap, path::Path as FsPath};
 use tokio::{
@@ -22,6 +23,8 @@ pub struct Policy {
     rolling: bool,
     #[serde(default)]
     rules: BTreeMap<String, schedule::Rule>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    quality: BTreeMap<String, quality::Mode>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -33,6 +36,7 @@ impl Default for Policy {
             archive: false,
             rolling: true,
             rules: BTreeMap::new(),
+            quality: BTreeMap::new(),
         }
     }
 }
@@ -43,6 +47,7 @@ struct Saved {
     policy: Policy,
 }
 struct Task {
+    profile: u8,
     stop: watch::Sender<bool>,
     done: tokio::task::JoinHandle<()>,
     progress: progress::Tracker,
@@ -66,6 +71,7 @@ pub struct Manager {
     maintenance: tokio::sync::Mutex<()>,
     closing: AtomicBool,
     reads: Semaphore,
+    trials: Arc<Semaphore>,
     fast_previews: exports::FastPreviews,
 }
 impl Manager {
@@ -116,6 +122,7 @@ impl Manager {
             maintenance: Default::default(),
             closing: AtomicBool::new(false),
             reads: Semaphore::new(3),
+            trials: Arc::new(Semaphore::new(1)),
             fast_previews: Default::default(),
         }
     }
@@ -241,8 +248,12 @@ async fn scheduler(a: std::sync::Weak<App>) {
             }
             ids
         };
+        let low = m.low_sources();
         m.drain(&keep).await;
         start(&a);
+        if low != m.low_sources() {
+            a.notify();
+        }
     }
 }
 pub fn armed(a: &App, camera: &str) -> bool {
@@ -275,7 +286,11 @@ pub async fn trigger(a: &Shared, camera: &str) -> Reply {
         );
         seconds
     };
+    let low = m.low_sources();
     start(a);
+    if low != m.low_sources() {
+        a.notify();
+    }
     log("recording.event", camera);
     Ok(Json(json!({"seconds":seconds})))
 }
@@ -301,10 +316,20 @@ fn start(a: &Shared) {
         }
         let (stop, rx) = watch::channel(false);
         let id = c.id.clone();
-        let done = tokio::spawn(supervise(a.clone(), pkg.clone(), c, s.policy.audio, rx));
+        let source = quality::Selector::new(s.policy.mode(&c));
+        let profile = source.profile;
+        let done = tokio::spawn(supervise(
+            a.clone(),
+            pkg.clone(),
+            c,
+            s.policy.audio,
+            source,
+            rx,
+        ));
         s.jobs.insert(
             id,
             Task {
+                profile,
                 stop,
                 done,
                 progress: progress::Tracker::new(),
@@ -362,6 +387,7 @@ pub async fn device_changed(
             .collect::<Vec<_>>();
         let mut policy = s.policy.clone();
         policy.cameras.retain(|cam| cam != id);
+        policy.quality.remove(id);
         // Retention and schedules belong to the remembered identity. Removing
         // access clears assignment and any active trigger, never those settings.
         if policy.cameras.is_empty() {
@@ -502,11 +528,16 @@ async fn supervise(
     pkg: Package,
     c: Camera,
     audio: bool,
+    mut source: quality::Selector,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
+        if a.recording.selected(&c.id, source.profile) {
+            a.notify();
+        }
         a.recording.report(&c.id, "Connecting");
-        let result = capture(&a, &pkg, &c, audio, &mut stop).await;
+        let profile = source.profile;
+        let result = capture(&a, &pkg, &c, audio, &mut source, &mut stop).await;
         if matches!(result, Ok(false)) {
             a.recording.report(&c.id, "Update Recording for HEVC");
             a.recording.state.lock().unwrap().fault =
@@ -518,6 +549,9 @@ async fn supervise(
         }
         if *stop.borrow() {
             break;
+        }
+        if source.profile != profile {
+            continue;
         }
         a.recording.report(&c.id, "Retrying");
         let retry = if result.is_ok() {
@@ -592,6 +626,7 @@ async fn capture(
     pkg: &Package,
     c: &Camera,
     audio: bool,
+    source: &mut quality::Selector,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<bool> {
     let mut child = pkg
@@ -603,8 +638,11 @@ async fn capture(
         .await?;
     let mut input = child.stdin.take().ok_or("pipe")?;
     let mut lines = BufReader::new(child.stdout.take().ok_or("worker")?).lines();
-    let mut feed = a.streams.record(c);
-    let mut last = Instant::now();
+    let mut feed = source.open(a, c);
+    let mut probe = tokio::time::interval(Duration::from_secs(1));
+    probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut deadline = Instant::now() + source.startup();
+    let mut last_video: Option<Instant> = None;
     let mut pts_video = 0;
     let mut avc = AvcPicture::default();
     let mut healthy = true;
@@ -640,16 +678,36 @@ async fn capture(
                     a.recording.report(&c.id,if code=="space_low"{"Low space"}else{"Worker error"});healthy=false;break;}
                 }
             }
-            frame=timeout(Duration::from_secs(7),feed.frames.recv())=>{
-                let Ok(Ok((kind,pts,buf)))=frame else{log("recording.source_gap",&c.id);healthy=false;break};
+            _=tokio::time::sleep_until(deadline.into())=>{
+                log("recording.source_gap",&c.id);
+                source.interrupted();
+                healthy=false;
+                break;
+            }
+            _=probe.tick(), if source.probing()=>{
+                let fresh = writing && last_video.is_some_and(|t|t.elapsed()<Duration::from_millis(1500));
+                if source.promote(a,c,fresh){ break; }
+            }
+            frame=feed.frames.recv()=>{
+                let Ok((kind,pts,buf))=frame else{
+                    log("recording.source_gap",&c.id);
+                    source.interrupted();
+                    healthy=false;
+                    break;
+                };
                 // Close before a new source session so a gap remains a gap.
-                if kind==2 {log("recording.source_restart",&c.id);break;}
+                if kind==2 {log("recording.source_restart",&c.id);source.interrupted();break;}
                 if kind==3 && !pkg.hevc {supported=false;break;}
                 // Codec headers often carry no PTS. They belong to the current GOP.
                 let pts=if pts==u64::MAX{pts_video}else{pts};
-                if last.elapsed()>Duration::from_secs(7) || (matches!(kind,0|3) && pts.saturating_add(500_000_000)<pts_video){log("recording.discontinuity",&c.id);healthy=false;break;}
+                if matches!(kind,0|3) && pts.saturating_add(500_000_000)<pts_video{log("recording.discontinuity",&c.id);healthy=false;break;}
                 if kind==1 && !audio{continue;}
-                if matches!(kind,0|3){last=Instant::now();pts_video=pts;}
+                if matches!(kind,0|3){
+                    let now=Instant::now();
+                    deadline=now+Duration::from_secs(7);
+                    last_video=Some(now);
+                    pts_video=pts;
+                }
                 timeout(Duration::from_secs(4),async{
                     if kind==0 {
                         avc.push(&mut input,pts,buf).await
@@ -663,7 +721,23 @@ async fn capture(
     drop(feed);
     drop(input);
     a.recording.report(&c.id, "Finalising");
-    let status = timeout(Duration::from_secs(9), child.wait()).await??;
+    // EOF can close a valid short fragment after a network interruption.
+    // Count the worker's actual commit without confirming its replacement.
+    let status = timeout(Duration::from_secs(9), async {
+        while let Some(line) = lines.next_line().await? {
+            let data: Value = serde_json::from_str(&line)?;
+            match data["event"].as_str() {
+                Some("committed") => {
+                    a.recording.committed(&c.id);
+                    host::vision::new_recordings(a);
+                }
+                Some("incomplete") => log("recording.incomplete", &c.id),
+                _ => {}
+            }
+        }
+        Result::Ok(child.wait().await?)
+    })
+    .await??;
     if !supported {
         return Ok(false);
     }
@@ -685,9 +759,14 @@ fn snapshot(m: &Manager) -> Json<Value> {
         .collect::<Vec<_>>();
     let s = m.state.lock().unwrap();
     let progress = s.progress();
+    let profiles = s
+        .jobs
+        .iter()
+        .map(|(id, job)| (id, job.profile))
+        .collect::<BTreeMap<_, _>>();
     Json(
         json!({"installed":s.current.as_ref().map(Package::info),"previous":s.previous.as_ref().map(Package::info),
-    "policy":s.policy,"serverClock":schedule::local(),"streams":s.streams(&progress),"saves":progress,"fault":s.fault,"available":candidates,
+    "policy":s.policy,"profiles":profiles,"serverClock":schedule::local(),"streams":s.streams(&progress),"saves":progress,"fault":s.fault,"available":candidates,
     "destination":m.archive.current().is_some(), "archive":m.archive.info()}),
     )
 }
@@ -808,6 +887,11 @@ async fn change(a: Shared, req: Change) -> Reply {
             }
             if !matches!(next.hours, 24 | 72 | 168 | 336)
                 || next.cameras.len() > cams.len()
+                || next.quality.len() > cams.len()
+                || next.quality.keys().any(|id| {
+                    !next.cameras.contains(id)
+                        || !cams.iter().any(|c| c.id == *id && c.formats.len() > 1)
+                })
                 || next.rules.len() > 128
                 || next.rules.iter().any(|(id, rule)| {
                     !rule.valid()
@@ -822,8 +906,10 @@ async fn change(a: Shared, req: Change) -> Reply {
             {
                 return Err(BAD);
             }
+            next.quality.retain(|_, mode| *mode != quality::Mode::Main);
             if next.enabled && policy.audio == next.audio {
                 keep = desired(&next, &m.state.lock().unwrap().triggered);
+                keep.retain(|id| next.quality.get(id) == policy.quality.get(id));
             }
             restart = false;
             policy = next;
@@ -888,7 +974,8 @@ async fn change(a: Shared, req: Change) -> Reply {
         s.previous = prev;
         s.triggered.retain(|cam, _| {
             !restart
-                && keep.contains(cam)
+                && policy.enabled
+                && policy.cameras.contains(cam)
                 && policy
                     .rules
                     .get(cam)
@@ -899,6 +986,7 @@ async fn change(a: Shared, req: Change) -> Reply {
     }
     m.fast_previews.clear();
     start(&a);
+    a.notify();
     log("plugin.changed", &req.action);
     Ok(snapshot(m))
 }

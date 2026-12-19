@@ -115,11 +115,10 @@ impl Manager {
 
     pub(super) fn committed(&self, id: &str) {
         let mut s = self.state.lock().unwrap();
-        if s.status.get(id).is_some_and(|v| v == "Recording")
-            && let Some(job) = s.jobs.get_mut(id)
-        {
+        let recording = s.status.get(id).is_some_and(|v| v == "Recording");
+        if let Some(job) = s.jobs.get_mut(id) {
             job.progress.saved = Some(Instant::now());
-            job.progress.current = true;
+            job.progress.current = recording;
             if std::mem::take(&mut job.progress.warned) {
                 log("recording.saves_resumed", id);
             }

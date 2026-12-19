@@ -48,7 +48,9 @@ function Search({ choose }: { choose: (address: Address) => void }) {
       message(
         result.length
           ? "Select an address. Check the device before entering credentials."
-          : "No replies. You can still enter the address below.",
+          : multicast
+            ? "No local replies. If the camera is on another network, try Check addresses or enter its address below."
+            : "No discovery replies. Try the camera’s address and ONVIF port directly below.",
       );
     } catch {
       message("Discovery failed. Check the addresses and network interface.");
@@ -60,8 +62,9 @@ function Search({ choose }: { choose: (address: Address) => void }) {
     <details className="finder">
       <summary>Discover cameras</summary>
       <p>
-        Check up to eight private IPv4 addresses separated by spaces. Local
-        discovery sends a multicast request on the server’s interface.
+        Discover locally sends a multicast request on this network. If your
+        camera is on a different Wi-Fi network, use Check addresses with up to
+        eight private IPv4 addresses separated by spaces or commas.
       </p>
       <label>
         Addresses to check

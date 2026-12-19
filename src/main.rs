@@ -303,6 +303,7 @@ fn overview(c: &Camera) -> Value {
 }
 async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
     let user = session(&a, &h)?;
+    let low = a.recording.low_sources();
     let db = a.db.lock().unwrap();
     let cameras = db.cameras().map_err(|_| ERROR)?;
     let visible = cameras
@@ -313,6 +314,9 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
                 return None;
             }
             let mut item = overview(cam);
+            if low.contains(&cam.id) {
+                item["preferLow"] = json!(true);
+            }
             item["ptz"] = json!(grant.moves() && !cam.token.is_empty());
             item["presetOnly"] = json!(!grant.preset_ids.is_empty());
             if !grant.preset_ids.is_empty() || !grant.moves() {

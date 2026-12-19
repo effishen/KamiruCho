@@ -30,10 +30,28 @@ type Packet = (bool, Arc<[u8]>);
 type Bus = broadcast::Sender<Packet>;
 /// H.264 NAL (0), PCMA RTP (1), source discontinuity (2), HEVC access unit (3).
 pub type Frame = (u8, u64, gst::Buffer);
-pub struct Monitor(broadcast::Receiver<Packet>);
+pub struct Monitor(broadcast::Receiver<Packet>, Arc<StreamStats>);
 impl Monitor {
     pub fn closed(&self) -> bool {
         self.0.is_closed()
+    }
+    /// Source epoch and advancing video time in milliseconds. Sound and
+    /// keep-alives cannot qualify a stalled stream for recording.
+    pub fn video_clock(&self) -> Option<(u64, u64)> {
+        let s = &self.1;
+        if self.closed()
+            || !s.fault.lock().unwrap().is_empty()
+            || s.last
+                .lock()
+                .unwrap()
+                .is_none_or(|t| t.elapsed() > Duration::from_millis(1200))
+        {
+            return None;
+        }
+        Some((
+            s.generation.load(Ordering::Acquire),
+            s.video_pts.load(Ordering::Relaxed),
+        ))
     }
 }
 /// Observe timestamps on the existing receiver. No image or audio data
@@ -187,26 +205,47 @@ impl Streams {
         self.last_video(id)
             .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
     }
-    pub fn state(&self, id: &str, profile: u8) -> String {
+    pub fn ready(&self, id: &str, profile: u8) -> bool {
         self.0
             .lock()
             .unwrap()
-            .get(&(id.to_string(), profile))
-            .map(|s| s.fault.lock().unwrap().to_string())
-            .unwrap_or_default()
+            .get(&(id.to_owned(), profile))
+            .is_some_and(|s| {
+                !s.stop.load(Ordering::Acquire)
+                    && s.bus.upgrade().is_some_and(|bus| bus.receiver_count() > 0)
+                    && s.last
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+                    && s.fault.lock().unwrap().is_empty()
+            })
+    }
+    pub fn state(&self, id: &str, profile: u8) -> (&'static str, bool) {
+        let streams = self.0.lock().unwrap();
+        let Some(s) = streams.get(&(id.to_owned(), profile)) else {
+            return ("", false);
+        };
+        let waiting = !s.stop.load(Ordering::Acquire)
+            && s.bus.upgrade().is_some_and(|bus| bus.receiver_count() > 0)
+            && s.last
+                .lock()
+                .unwrap()
+                .is_none_or(|last| last.elapsed() > Duration::from_secs(2));
+        (*s.fault.lock().unwrap(), waiting)
     }
     pub fn monitor(&self, c: &Camera) -> Monitor {
         self.monitor_profile(c, if c.formats.len() > 1 { 2 } else { 1 })
     }
     pub fn monitor_profile(&self, c: &Camera, profile: u8) -> Monitor {
-        Monitor(self.subscribe(c, profile).0)
+        let (rx, stats) = self.subscribe(c, profile);
+        Monitor(rx, stats)
     }
     pub fn sample(&self, c: &Camera) -> Vec<Sample> {
         (1..=c.formats.len().min(2) as u8)
             .map(|profile| {
                 let (rx, stats) = self.subscribe(c, profile);
                 Sample {
-                    _subscription: Monitor(rx),
+                    _subscription: Monitor(rx, stats.clone()),
                     generation: stats.generation.load(Ordering::Acquire),
                     video: stats.video_pts.load(Ordering::Relaxed),
                     audio: stats.audio_pts.load(Ordering::Relaxed),
@@ -215,9 +254,6 @@ impl Streams {
                 }
             })
             .collect()
-    }
-    pub fn record(&self, c: &Camera) -> Feed {
-        self.feed(c, 1)
     }
     pub fn feed(&self, c: &Camera, profile: u8) -> Feed {
         let (rx, stats) = self.subscribe(c, profile);
@@ -306,12 +342,30 @@ impl Streams {
                 }
                 log("credential.use", &format!("{id} purpose=stream"));
                 let before = capture.packets.load(Ordering::Relaxed);
-                let result = match runtime.block_on(crate::onvif::verify(&c)) {
-                    Ok(()) if !capture.stop.load(Ordering::Acquire) => {
+                // An abandoned preview or a cancelled quality probe must not
+                // finish opening an RTSP session in the background.
+                let identity = runtime.block_on(async {
+                    let check = crate::onvif::verify_stream(&c);
+                    tokio::pin!(check);
+                    loop {
+                        tokio::select! {
+                            result = &mut check => break Some(result),
+                            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                                if capture.stop.load(Ordering::Acquire) || bus.receiver_count() == 0 {
+                                    break None;
+                                }
+                            }
+                        }
+                    }
+                });
+                let result = match identity {
+                    Some(Ok(()))
+                        if !capture.stop.load(Ordering::Acquire) && bus.receiver_count() > 0 =>
+                    {
                         pump(&c, profile, &bus, capture.clone())
                     }
-                    Ok(()) => break,
-                    Err(fault) => {
+                    None | Some(Ok(())) => break,
+                    Some(Err(fault)) => {
                         let reason = fault.label();
                         *capture.fault.lock().unwrap() = reason;
                         log("stream.verify_failed", &format!("{id} reason={reason}"));
@@ -324,7 +378,9 @@ impl Streams {
                 {
                     break;
                 }
-                if start.elapsed() > Duration::from_secs(30) {
+                if capture.packets.load(Ordering::Relaxed) > before
+                    && start.elapsed() > Duration::from_secs(30)
+                {
                     delay = 1
                 }
                 if capture.packets.load(Ordering::Relaxed) > before
@@ -334,8 +390,12 @@ impl Streams {
                 }
                 capture.retries.fetch_add(1, Ordering::Relaxed);
                 log("stream.retry", &format!("{id} wait_s={delay}"));
-                for _ in 0..delay * 5 {
-                    if capture.stop.load(Ordering::Acquire) {
+                // Stagger simultaneous reconnects after an access point stalls.
+                let offset =
+                    c.id.bytes()
+                        .fold(u64::from(profile), |a, b| (a + u64::from(b)) % 5);
+                for _ in 0..delay * 5 + offset {
+                    if capture.stop.load(Ordering::Acquire) || bus.receiver_count() == 0 {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(200));
@@ -355,7 +415,7 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
     // and bound reordering without stretching frame times to packet arrival.
     // A returning microphone can change RTCP's video alignment. Spread a
     // clock correction over pictures instead of introducing a jump in one.
-    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp buffer-mode=none max-ts-offset-adjustment=2000000 latency=480 tcp-timeout=5000000 drop-on-latency=true \
+    let pipeline=gst::parse::launch("rtspsrc name=src protocols=tcp buffer-mode=none max-ts-offset-adjustment=2000000 latency=480 tcp-timeout=12000000 drop-on-latency=true \
         src. ! application/x-rtp,media=video,encoding-name=H264 ! queue name=avc-in ! rtph264depay ! h264parse ! video/x-h264,stream-format=byte-stream,alignment=nal ! identity name=nal ! rtph264pay config-interval=-1 mtu=1150 pt=96 ! appsink name=video sync=false async=false \
         src. ! application/x-rtp,media=video,encoding-name=H265 ! queue name=hevc-in ! rtph265depay ! h265parse config-interval=-1 ! video/x-h265,stream-format=byte-stream,alignment=au ! appsink name=hevc sync=false async=false \
         src. ! application/x-rtp,media=audio,encoding-name=PCMA ! queue name=audio-in ! appsink name=audio sync=false async=false")?.downcast::<gst::Pipeline>().map_err(|_|"pipeline")?;
@@ -525,7 +585,9 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
         );
     }
     let bus = pipeline.bus().ok_or("bus")?;
-    let mut last = Instant::now();
+    // RTSP setup includes several round trips. Apply the short stall
+    // deadline only after video arrives, independently of audio.
+    let mut until = Instant::now() + Duration::from_secs(25);
     if pipeline.set_state(gst::State::Playing).is_ok() {
         while tx.receiver_count() > 0 && !stats.stop.load(Ordering::Acquire) {
             if bus
@@ -539,9 +601,9 @@ fn pump(c: &Camera, profile: u8, tx: &Bus, stats: Arc<StreamStats>) -> Result<()
             }
             preview.tick(&c.id, &stats, tx);
             if fresh.swap(false, Ordering::Relaxed) {
-                last = Instant::now()
+                until = Instant::now() + Duration::from_secs(6);
             }
-            if last.elapsed() > Duration::from_secs(6) {
+            if Instant::now() >= until {
                 break;
             }
         }

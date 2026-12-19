@@ -391,6 +391,32 @@
 .location-form small {
   line-height: 1.5;
 }
+.record-quality {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 6px 27px;
+  min-width: 0;
+}
+.record-quality label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 14px;
+}
+.record-quality select {
+  max-width: 100%;
+}
+.record-quality small {
+  color: var(--muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.record-quality .record-source {
+  color: inherit;
+  font-weight: 600;
+}
 .cam-config + .cam-config,
 .cam-config + .plugline {
   border-top: 1px solid var(--line);

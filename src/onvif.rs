@@ -101,15 +101,22 @@ pub(crate) fn envelope(
 }
 
 pub(crate) async fn call(c: &Login, service: &str, action: &str, body: &str) -> Result<String> {
+    let timeout = Duration::from_millis(if service == "ptz" { 1200 } else { 4000 });
+    call_with_timeout(c, service, action, body, timeout).await
+}
+
+async fn call_with_timeout(
+    c: &Login,
+    service: &str,
+    action: &str,
+    body: &str,
+    timeout: Duration,
+) -> Result<String> {
     let (content_type, xml) = envelope(c, service, action, body)?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_millis(if service == "ptz" {
-            1200
-        } else {
-            4000
-        }))
+        .timeout(timeout)
         .build()?;
     let mut response = client
         .post(url(c, service))
@@ -194,7 +201,20 @@ pub(crate) struct VersionInfo {
 }
 
 pub(crate) async fn verified_version(c: &Camera) -> std::result::Result<VersionInfo, Verification> {
-    let info = call(&c.login, "device", "GetDeviceInformation", "")
+    device_version(c, Duration::from_secs(4)).await
+}
+
+// A delayed reply on a busy link must not cancel the shared stream while
+// it is starting. Interactive controls keep their short deadlines.
+pub(crate) async fn verify_stream(c: &Camera) -> std::result::Result<(), Verification> {
+    device_version(c, Duration::from_secs(16)).await.map(drop)
+}
+
+async fn device_version(
+    c: &Camera,
+    timeout: Duration,
+) -> std::result::Result<VersionInfo, Verification> {
+    let info = call_with_timeout(&c.login, "device", "GetDeviceInformation", "", timeout)
         .await
         .map_err(|e| {
             if e.downcast_ref::<reqwest::Error>()

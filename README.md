@@ -42,7 +42,7 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 
 ## Live view
 
-1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account.
+1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account. If local discovery misses a camera on another Wi-Fi network, open **Discover cameras → Check addresses** with up to eight known private addresses. You can also enter the address and ONVIF port directly.
 2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. In an empty tile, select a camera you already added.
 3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
@@ -168,7 +168,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.32
+version=0.1.0-dev.33
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 
@@ -212,7 +212,9 @@ If **Scan using Tapo** is available, confirm a local scan and choose a listed ne
 
 ## Video quality
 
-**Auto** selects the low profile for small tiles where available and the main profile for an enlarged view. Use **Quality** to override it. The listed resolution describes the camera source. Check **System health** for the codec detected on the stream.
+**Auto** selects the smaller stream for small tiles when available. Enlarged views normally use the main stream. If it stalls and a smaller stream is already arriving, Auto can use it while the main stream recovers. Auto also follows a recorder using the smaller stream. Choose a specific stream under **Quality** to override this behaviour for the live tile. This can increase network traffic. The listed resolution describes the camera source. Check **System health** for the codec detected on the stream.
+
+**Waiting for camera** means the browser is connected while Core waits for fresh video. A camera that stops sending frames can still leave a gap in playback. No image is repeated to fill it.
 
 Core forwards H.264 video directly. For HEVC, it shares one local H.264 conversion per active browser profile at up to 1080p and 20 fps. Conversion uses CPU. Choose the low profile if several large streams strain the host. No browser conversion runs for recording alone.
 
@@ -227,6 +229,16 @@ The Recording adapter requires Bubblewrap with user namespaces, Python with SQLi
 3. Select cameras in **Recordings → Settings**. Expand each assigned camera to set a schedule, event duration, quota or individual retention. Times follow the server clock. Choose audio and the default retention. **Expire locally** removes unprotected recordings after the chosen window, initially 7 days. **Keep locally** prevents automatic deletion. Choose **Start recording**. The service can record when the browser is closed.
 4. Open **Recordings** for camera and date filters, protected clips, playback and MP4 export. Under **Settings → Users**, grant History, Listen, Export and Delete separately. A history-only user can review a camera without live access. Without Listen, Core strips audio before playback and download. Clips normally close after about 20 seconds.
 5. Review the update under **Settings → Plugins → Updates**. Updating while recording restarts the writers briefly. Confirm a fresh save for each camera afterwards. Rollback keeps the existing catalogue. Removing the plugin preserves recordings and stops automatic retention.
+
+For cameras with two profiles, **Recordings → Settings → Recording quality** controls future clips per camera. The setting stays in KamiruCho. Changing it restarts only the affected writer when other recording settings stay the same.
+
+| Choice | When to use it |
+| --- | --- |
+| **Main stream** (default) | Keep full detail. A congested connection can leave gaps. |
+| **Adaptive** | Start on the main stream. If video stops or takes too long to start, record the smaller stream. After a cooldown, Core checks one camera at a time and waits for stable video before returning to the main stream. Failed checks back off. |
+| **Low bandwidth** | Stay on the smaller stream. Auto live tiles and Intelligence can share that connection. This saves bandwidth at the cost of fine detail. |
+
+The source and resolution appear under each assigned camera. Changes between profiles start a new clip and can leave a short gap. A clip finalised during a disconnect contributes to the last save time. After reconnection the new writer must save its own clip for confirmation.
 
 With audio selected, **Recordings → Settings** warns when a camera starts recording video without sound or switches to video only after a sustained audio interruption. Recording 0.1.0-dev.9 continues saving video while it waits. When compatible audio arrives, it starts a clip with sound at a usable key frame. Earlier video-only clips stay silent. The warning tracks whether the recorder has an audio track. It cannot tell whether a microphone is muted or whether sound is audible.
 

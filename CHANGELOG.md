@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.33 · Development preview
+
+- Choose **Main stream**, **Adaptive** or **Low bandwidth** per camera in **Recordings → Settings**. Existing cameras keep their main stream. Adaptive recording switches at clip boundaries and waits for a stable main stream before returning.
+- Give slow camera connections time to start, stagger retries and keep connected viewers during source recovery. An enlarged **Auto** tile can switch to a healthy smaller stream when HD stalls.
+- Report clips saved during disconnection and require a fresh save after reconnecting. Existing recordings, retention and archive settings stay in place.
+
 ## 0.1.0-dev.32 · Development preview
 
 - Right-click a picture and choose **Manage camera → Switch Wi-Fi**. Check local support, choose a network, review the camera and destination, then verify the connection. A dropped connection never triggers a second switch.

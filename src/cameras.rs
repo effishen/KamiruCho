@@ -104,7 +104,13 @@ pub async fn source(
     if !s.permissions(&id).view {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(Json(json!({"fault":a.streams.state(&id,profile)})))
+    let (fault, waiting) = a.streams.state(&id, profile);
+    Ok(Json(json!({
+        "fault": fault,
+        "waiting": waiting,
+        "ready": a.streams.ready(&id, profile),
+        "lowReady": profile == 1 && a.streams.ready(&id, 2)
+    })))
 }
 
 /// A new local identity check and a short sample of each profile. Leave
