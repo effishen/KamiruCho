@@ -457,10 +457,11 @@ export function Tile({
     ptz.point(false);
     toggle(false);
   });
-  function movement(p?: Position) {
+  function movement(p?: Position, selected = "") {
     if (!live || !cam?.ptz) return;
     tile.current?.focus({ preventScroll: true });
-    showOptions(p?.id || "");
+    // Restoring the dropdown after a preset edit must never recall it.
+    showOptions(p?.id ?? selected);
     toggle(true);
     if (p) ptz.start("preset", { action: "preset", preset: p.id });
   }
@@ -773,6 +774,7 @@ export function Tile({
           ptz={ptz}
           admin={admin}
           initial={quick}
+          openPresets={menu.openPresets}
           allowAim={!floating || large}
         />
       )}
@@ -787,7 +789,7 @@ export function Tile({
           expand={expand}
           manage={manage}
           snapshot={snapshot}
-          controls={() => movement()}
+          controls={(selected) => movement(undefined, selected)}
           go={movement}
         />
       )}

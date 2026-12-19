@@ -6,9 +6,16 @@ import {
   RefreshCw,
   X,
   Bookmark,
+  Plus,
 } from "lucide-react";
 import { type Cam } from "./live";
-import { PresetForm, usePresetEdits, type Position } from "./controls";
+import {
+  CheckPresets,
+  PresetForm,
+  presetManagerLabel,
+  usePresetEdits,
+  type Position,
+} from "./controls";
 
 // The manager never recalls a position. Selecting a name or changing the
 // order must leave the camera where it is, even on a touch screen.
@@ -19,6 +26,7 @@ export function PresetManager({
   live,
   saved,
   refresh,
+  backLabel,
   back,
   close,
 }: {
@@ -26,12 +34,17 @@ export function PresetManager({
   positions?: Position[];
   failed: boolean;
   live: boolean;
-  saved: (rows: Position[]) => void;
+  saved: (rows: Position[], selected?: string) => void;
   refresh: () => void;
+  backLabel: string;
   back: () => void;
   close: () => void;
 }) {
-  const [rename, edit] = useState<Position>();
+  const [form, edit] = useState<Position | "add">();
+  const adding = form === "add";
+  const rename = adding ? undefined : form;
+  const full = (positions?.length ?? 0) >= 128;
+  const addButton = useRef<HTMLButtonElement>(null);
   const [message, note] = useState("");
   const list = useRef<HTMLOListElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
@@ -55,21 +68,30 @@ export function PresetManager({
           action: "name",
         };
       } else if (current) {
-        note(
-          action === "reorder"
-            ? "Moved “" + current.name + "” to position " + (index + 1) + "."
-            : (action === "rename" ? "Renamed to “" : "Updated “") +
-                current.name +
-                "”.",
-        );
+        if (action === "reorder")
+          note("Moved “" + current.name + "” to position " + (index + 1) + ".");
+        else if (action === "rename")
+          note("Renamed to “" + current.name + "”.");
+        else note("Current view saved as “" + current.name + "” in KamiruCho.");
         const old = positions?.findIndex((p) => p.id === current.id) ?? index;
         focus.current = {
           index,
-          action: action === "reorder" ? (old > index ? "up" : "down") : action,
+          action: adding
+            ? "name"
+            : action === "reorder"
+              ? old > index
+                ? "up"
+                : "down"
+              : action,
         };
       }
       edit(undefined);
-      saved(rows);
+      saved(
+        rows,
+        action === "save" || action === "overwrite"
+          ? result.selected
+          : undefined,
+      );
     },
     capture,
   );
@@ -80,6 +102,13 @@ export function PresetManager({
     if (!focus.current || actions.busy) return;
     const { index, action } = focus.current;
     focus.current = null;
+    if (action === "add") {
+      (addButton.current?.disabled
+        ? backButton.current
+        : addButton.current
+      )?.focus();
+      return;
+    }
     const row = list.current?.children[index];
     const target =
       row?.querySelector<HTMLElement>(
@@ -89,16 +118,17 @@ export function PresetManager({
       backButton.current;
     target?.focus({ preventScroll: true });
     (row ?? target)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [positions, rename, actions.busy]);
+  }, [positions, form, actions.busy]);
 
-  const blocked = actions.busy || !!rename;
+  const blocked = actions.busy || !!form;
   function clear() {
     actions.clear();
     note("");
   }
-  function cancelRename() {
+  function cancelForm() {
     if (actions.busy) return;
-    if (rename)
+    if (adding) focus.current = { index: -1, action: "add" };
+    else if (rename)
       focus.current = {
         index: positions?.findIndex((p) => p.id === rename.id) ?? 0,
         action: "rename",
@@ -119,12 +149,12 @@ export function PresetManager({
   }
   return (
     <div
-      className="preset-workspace"
+      className={"preset-workspace" + (adding ? " adding" : "")}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          if (rename) cancelRename();
+          if (form) cancelForm();
           else back();
         }
       }}
@@ -133,14 +163,14 @@ export function PresetManager({
         <button
           ref={backButton}
           type="button"
-          title="Back to presets"
-          aria-label="Back to presets"
+          title={backLabel}
+          aria-label={backLabel}
           onClick={back}
         >
           <ArrowLeft />
         </button>
         <div>
-          <h2>Manage presets</h2>
+          <h2>{presetManagerLabel}</h2>
           <p>{cam.name}</p>
         </div>
         <button
@@ -166,13 +196,19 @@ export function PresetManager({
           </span>
         ) : !positions ? (
           <span role="status">Loading presets…</span>
-        ) : actions.error && !rename ? (
+        ) : actions.error && !form ? (
           <span role="alert">{actions.error}</span>
         ) : (
-          <span role="status">
+          <span
+            role="status"
+            className={message && !actions.busy ? "preset-saved" : undefined}
+          >
             {actions.busy
               ? "Saving…"
-              : message || "Changes save immediately in KamiruCho."}
+              : message ||
+                (adding
+                  ? "Name this camera view."
+                  : "Presets are stored in KamiruCho.")}
           </span>
         )}
       </div>
@@ -187,7 +223,7 @@ export function PresetManager({
                     actions={actions}
                     positions={positions}
                     rename={rename}
-                    cancel={cancelRename}
+                    cancel={cancelForm}
                   />
                 ) : (
                   <>
@@ -264,23 +300,49 @@ export function PresetManager({
           <div className="preset-empty">
             <Bookmark />
             <b>No saved presets</b>
-            <p>
-              Adjust the camera, then choose Save current as preset in the
-              Presets menu.
-            </p>
-            <button type="button" className="primary" onClick={back}>
-              Return to presets
-            </button>
+            {capture && <p>Aim the camera, then add your first preset.</p>}
           </div>
         ))}
-      {!!positions?.length && (
-        <p className="preset-hint">
-          {!live
-            ? "Reconnect the live picture to overwrite a direction."
-            : !supported
-              ? "Check preset support before overwriting a direction."
-              : "Use the arrows to change the order. Overwrite saves the current camera angle."}
-        </p>
+      {!failed && positions && (
+        <div className="preset-add">
+          {adding ? (
+            <PresetForm
+              actions={actions}
+              positions={positions}
+              disabled={!capture || full}
+              cancel={cancelForm}
+            />
+          ) : (
+            <button
+              type="button"
+              ref={addButton}
+              className="primary"
+              disabled={blocked || !capture || full}
+              onClick={() => {
+                clear();
+                edit("add");
+              }}
+            >
+              <Plus /> Add New Preset
+            </button>
+          )}
+          {!live ? (
+            <p className="preset-hint">
+              Reconnect the live picture to save or overwrite a direction.
+            </p>
+          ) : !supported ? (
+            <CheckPresets cam={cam} />
+          ) : full ? (
+            <p className="preset-hint">
+              All 128 slots are in use. You can still overwrite a preset.
+            </p>
+          ) : !adding && positions.length > 0 ? (
+            <p className="preset-hint">
+              Use the arrows to change the order. Overwrite saves the current
+              camera angle.
+            </p>
+          ) : null}
+        </div>
       )}
     </div>
   );

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.37 · Development preview
+
+- Open **Save/Manage Presets** from the joystick’s centre settings button or from **Presets** on the camera’s right-click menu.
+- Choose **Add New Preset** below the list, name the current view and select **Save**. KamiruCho confirms the saved name. An existing name requires confirmation before replacing its direction.
+- Return to movement controls with the saved preset selected. The camera stays still until you choose **Go**.
+
 ## 0.1.0-dev.36 · Development preview
 
 - Right-click a camera or touch and hold its picture, then open **Presets → Manage presets**. Rename, reorder, overwrite and delete saved directions in one panel. Overwrite and Delete ask for confirmation.

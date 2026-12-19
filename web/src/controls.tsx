@@ -17,7 +17,7 @@ import {
   LocateFixed,
   Pencil,
   Trash2,
-  BookmarkPlus,
+  ListOrdered,
   Save,
   SlidersHorizontal,
   Move,
@@ -27,6 +27,8 @@ import { api, type Cam } from "./live";
 
 type Operation = { action: string; x?: number; y?: number; preset?: string };
 export type Position = { id: string; name: string };
+export const presetManagerLabel = "Save/Manage Presets";
+type OpenPresets = (trigger: HTMLButtonElement, selected: string) => void;
 type State = { feedback?: [number, number]; presets: Position[] };
 const results = {
   matched:
@@ -187,12 +189,14 @@ export function Pad({
   ptz,
   allowAim,
   initial,
+  openPresets,
 }: {
   cam: Cam;
   admin?: boolean;
   ptz: ReturnType<typeof usePTZ>;
   allowAim: boolean;
   initial?: string;
+  openPresets: OpenPresets;
 }) {
   const [more, show] = useState(!!cam.presetOnly || initial !== undefined),
     [state, set] = useState<State>(),
@@ -400,18 +404,19 @@ export function Pad({
           {!ptz.dir && !ptz.error && check?.id === preset && (
             <small role="status">{results[check.state]}</small>
           )}
-          {admin && !ptz.dir && !cam.presetOnly && state && (
+          {admin && !ptz.dir && !cam.presetOnly && (
             <PresetEditor
               key={preset}
               cam={cam}
-              state={state}
+              state={state ?? { presets: [] }}
+              openPresets={openPresets}
               selected={preset}
               updated={updated}
               saved={(data, { action }) => {
                 reads.current++;
                 markUpdated(action === "overwrite");
                 report(undefined);
-                set({ ...data, feedback: data.feedback || state.feedback });
+                set({ ...data, feedback: data.feedback || state?.feedback });
                 choose(data.selected);
                 fail(false);
               }}
@@ -590,28 +595,32 @@ function PresetEditor({
   selected,
   updated,
   saved,
+  openPresets,
 }: {
   cam: Cam;
   state: State;
   selected: string;
   updated: boolean;
   saved: PresetSaved;
+  openPresets: OpenPresets;
 }) {
-  const [mode, edit] = useState<"" | "save" | "rename">("");
-  const actions = usePresetEdits(cam, true, saved);
+  const [renaming, edit] = useState(false);
+  const actions = usePresetEdits(cam, true, (result, change) => {
+    edit(false);
+    saved(result, change);
+  });
   const current = state.presets.find((p) => p.id === selected);
   const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
-  function changeMode(next: typeof mode) {
-    actions.clear();
-    edit(next);
-  }
-  if (mode === "save" || (mode === "rename" && current))
+  if (renaming && current)
     return (
       <PresetForm
         actions={actions}
         positions={state.presets}
-        rename={mode === "rename" ? current : undefined}
-        cancel={() => changeMode("")}
+        rename={current}
+        cancel={() => {
+          actions.clear();
+          edit(false);
+        }}
       />
     );
   return (
@@ -636,21 +645,29 @@ function PresetEditor({
               Updated “{current.name}” in KamiruCho.
             </small>
           )}
-          <button
-            className={"save-position" + (current ? " save-new" : "")}
-            disabled={actions.busy || state.presets.length >= 128}
-            onClick={() => changeMode("save")}
-          >
-            <BookmarkPlus size={15} />{" "}
-            {current ? "Save as new preset" : "Save current position"}
-          </button>
         </>
       ) : (
         <CheckPresets cam={cam} />
       )}
+      <button
+        className={
+          "save-position" + (current && supported ? " manage-position" : "")
+        }
+        disabled={actions.busy}
+        aria-haspopup="dialog"
+        onClick={(event) => openPresets(event.currentTarget, selected)}
+      >
+        <ListOrdered size={15} /> {presetManagerLabel}
+      </button>
       {current && (
         <div className="row edit-position">
-          <button disabled={actions.busy} onClick={() => changeMode("rename")}>
+          <button
+            disabled={actions.busy}
+            onClick={() => {
+              actions.clear();
+              edit(true);
+            }}
+          >
             <Pencil size={13} />
             Rename
           </button>
@@ -709,7 +726,7 @@ export function PresetForm({
   async function apply(e: React.FormEvent) {
     e.preventDefault();
     if (busy || disabled || !clean || duplicate) return;
-    const ok = await actions.apply(
+    await actions.apply(
       rename
         ? {
             action: "rename",
@@ -721,7 +738,6 @@ export function PresetForm({
           ? { action: "overwrite", target: match }
           : { action: "save", name: clean },
     );
-    if (ok) cancel();
   }
   return (
     <form className="preset-form" onSubmit={apply}>
@@ -740,13 +756,13 @@ export function PresetForm({
           }}
         />
       </label>
-      {!rename && (
+      {!rename && !error && (
         <small>
           {match
             ? "“" +
               match.name +
               "” already exists. Overwrite its direction or enter a new name."
-            : "KamiruCho saves the camera’s direction. Digital zoom is excluded."}
+            : "Saves the current camera angle in KamiruCho. Digital zoom is excluded."}
         </small>
       )}
       {duplicate && (

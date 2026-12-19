@@ -14,7 +14,6 @@ import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Bookmark,
-  BookmarkPlus,
   ListOrdered,
   Camera,
   Film,
@@ -29,12 +28,17 @@ import {
 import { api, type Cam } from "./live";
 import {
   CheckPresets,
-  PresetForm,
+  presetManagerLabel,
   usePresetEdits,
   type Position,
 } from "./controls";
 
-type Anchor = { x: number; y: number; trigger: HTMLElement | null };
+type Anchor = {
+  x: number;
+  y: number;
+  trigger: HTMLElement | null;
+  fromPad?: string;
+};
 export function useCameraMenu(
   tile: RefObject<HTMLElement | null>,
   enabled: boolean,
@@ -44,11 +48,11 @@ export function useCameraMenu(
   const clear = useRef<() => void>(() => {});
   useEffect(() => () => clear.current(), []);
   const close = useCallback(() => anchor(undefined), []);
-  function open(x: number, y: number) {
+  function open(x: number, y: number, fromPad?: string) {
     if (!enabled) return;
     clear.current();
     stop();
-    anchor({ x, y, trigger: tile.current });
+    anchor({ x, y, trigger: tile.current, fromPad });
   }
   function press(e: Pointer) {
     clear.current();
@@ -96,7 +100,11 @@ export function useCameraMenu(
     e.stopPropagation();
     open(e.clientX, e.clientY);
   }
-  return { at, close, key, press, context };
+  function openPresets(trigger: HTMLButtonElement, selected: string) {
+    const rect = trigger.getBoundingClientRect();
+    open(rect.left, rect.top, selected);
+  }
+  return { at, close, key, press, context, openPresets };
 }
 
 export function CameraMenu({
@@ -118,63 +126,54 @@ export function CameraMenu({
   manage?: () => void;
   expand?: () => void;
   live: boolean;
-  controls: () => void;
+  controls: (selected?: string) => void;
   go: (preset: Position) => void;
   snapshot: () => void;
 }) {
   const nav = useNav();
   const ref = useRef<HTMLDivElement>(null);
-  const [list, show] = useState(false);
+  const fromPad = at.fromPad !== undefined;
+  const selection = useRef(at.fromPad);
+  const [list, show] = useState(fromPad);
   const [positions, set] = useState<Position[]>();
   const [failed, fail] = useState(false);
-  const [editing, edit] = useState(false);
-  const [organizing, organize] = useState(false);
+  const [organizing, organize] = useState(fromPad);
   const [reload, retry] = useState(0);
   const [saved, note] = useState("");
-  const saveButton = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const revision = useRef(0);
   const canEdit = nav.admin && !cam.presetOnly;
   const manager = organizing && list && canEdit && cam.ptz;
   const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
-  const full = (positions?.length ?? cam.capabilities?.presets ?? 0) >= 128;
-  function updatePositions(rows: Position[]) {
+  function updatePositions(rows: Position[], selected?: string) {
     revision.current++;
+    if (selected) selection.current = selected;
+    if (!rows.some((p) => p.id === selection.current)) selection.current = "";
     set(rows);
     fail(false);
   }
   const actions = usePresetEdits(
     cam,
     canEdit && !!supported && list && live && !manager,
-    (data, { action }) => {
+    (data) => {
       updatePositions(data.presets);
       const name = data.presets.find((p) => p.id === data.selected)?.name;
-      note(
-        name
-          ? (action === "overwrite" ? "Updated" : "Saved") +
-              " “" +
-              name +
-              "” in KamiruCho."
-          : "",
-      );
+      note(name ? "Updated “" + name + "” in KamiruCho." : "");
     },
   );
   useLayoutEffect(() => {
-    if (!editing && (saved || actions.error)) {
+    if (saved || actions.error) {
       // A long list can put the result several screens above the clicked row.
       ref.current
         ?.querySelector<HTMLElement>('[role="status"],[role="alert"]')
         ?.focus();
     }
-  }, [saved, actions.error, editing]);
-  function finish() {
-    actions.clear();
-    edit(false);
-    window.requestAnimationFrame(() =>
-      saveButton.current?.focus({ preventScroll: true }),
-    );
-  }
+  }, [saved, actions.error]);
   function leaveManager() {
+    if (fromPad && live) {
+      run(() => controls(selection.current));
+      return;
+    }
     returning.current = true;
     organize(false);
   }
@@ -186,7 +185,6 @@ export function CameraMenu({
     returning.current = true;
     actions.clear();
     note("");
-    edit(false);
     show(false);
   }
   useEffect(() => {
@@ -215,7 +213,6 @@ export function CameraMenu({
         e.preventDefault();
         e.stopPropagation();
         if (manager) leaveManager();
-        else if (editing) finish();
         else if (list) back();
         else dismiss();
       }
@@ -224,7 +221,7 @@ export function CameraMenu({
     document.addEventListener("keydown", key, true);
     document.addEventListener("focusin", outside, true);
     window.addEventListener("blur", close);
-    if (!editing && !manager) window.addEventListener("resize", close);
+    if (!manager) window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", key, true);
@@ -232,7 +229,7 @@ export function CameraMenu({
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
     };
-  }, [at, close, list, editing, manager]);
+  }, [at, close, list, manager, live, controls]);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const bound = () => {
@@ -272,7 +269,7 @@ export function CameraMenu({
       window.visualViewport?.removeEventListener("resize", bound);
       window.visualViewport?.removeEventListener("scroll", bound);
     };
-  }, [at, list, positions, editing, supported, canEdit, manager]);
+  }, [at, list, positions, supported, canEdit, manager]);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const previous =
@@ -324,7 +321,7 @@ export function CameraMenu({
       ref={ref}
       role={manager ? "dialog" : "menu"}
       aria-label={
-        (manager ? "Manage presets for " : "Camera menu for ") + cam.name
+        (manager ? presetManagerLabel + " for " : "Camera menu for ") + cam.name
       }
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -332,7 +329,7 @@ export function CameraMenu({
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (editing || manager) return;
+        if (manager) return;
         if (e.key === "ArrowLeft" && list) {
           back();
           return;
@@ -363,6 +360,9 @@ export function CameraMenu({
             set(undefined);
             retry((n) => n + 1);
           }}
+          backLabel={
+            fromPad && live ? "Back to movement options" : "Back to presets"
+          }
           back={leaveManager}
           close={dismiss}
         />
@@ -377,69 +377,39 @@ export function CameraMenu({
                 <ArrowLeft />
                 Back
               </button>
-              {canEdit &&
-                (editing ? (
-                  <PresetForm
-                    actions={actions}
-                    positions={positions ?? []}
-                    disabled={!live || !supported || full}
-                    cancel={finish}
-                  />
-                ) : (
-                  <>
-                    <button
-                      ref={saveButton}
-                      role="menuitem"
-                      disabled={!live || !supported || full || actions.busy}
-                      onClick={() => {
-                        actions.clear();
-                        note("");
-                        edit(true);
-                      }}
-                    >
-                      <BookmarkPlus />
-                      <span>Save current as preset</span>
-                    </button>
-                    <button
-                      role="menuitem"
-                      aria-haspopup="dialog"
-                      disabled={actions.busy}
-                      onClick={() => {
-                        note("");
-                        actions.clear();
-                        organize(true);
-                      }}
-                    >
-                      <ListOrdered />
-                      <span>Manage presets</span>
-                    </button>
-                    {!supported ? (
-                      <CheckPresets cam={cam} menu />
-                    ) : (
-                      full && (
-                        <small>
-                          All 128 slots are in use. You can still overwrite a
-                          preset.
-                        </small>
-                      )
-                    )}
-                    {actions.error ? (
-                      <small role="alert" tabIndex={-1}>
-                        {actions.error}
+              {canEdit && (
+                <>
+                  <button
+                    role="menuitem"
+                    aria-haspopup="dialog"
+                    disabled={actions.busy}
+                    onClick={() => {
+                      note("");
+                      actions.clear();
+                      organize(true);
+                    }}
+                  >
+                    <ListOrdered />
+                    <span>{presetManagerLabel}</span>
+                  </button>
+                  {!supported && live && <CheckPresets cam={cam} menu />}
+                  {actions.error ? (
+                    <small role="alert" tabIndex={-1}>
+                      {actions.error}
+                    </small>
+                  ) : (
+                    saved && (
+                      <small
+                        className="preset-saved"
+                        role="status"
+                        tabIndex={-1}
+                      >
+                        {saved}
                       </small>
-                    ) : (
-                      saved && (
-                        <small
-                          className="preset-saved"
-                          role="status"
-                          tabIndex={-1}
-                        >
-                          {saved}
-                        </small>
-                      )
-                    )}
-                  </>
-                ))}
+                    )
+                  )}
+                </>
+              )}
               <div role="separator" className="preset-divider" />
               {failed ? (
                 <small>Presets unavailable</small>
@@ -450,13 +420,13 @@ export function CameraMenu({
                   <div key={p.id} className="preset-entry" role="none">
                     <button
                       role="menuitem"
-                      disabled={!live || editing || actions.busy}
+                      disabled={!live || actions.busy}
                       onClick={() => run(() => go(p))}
                     >
                       <Bookmark />
                       <span>{p.name}</span>
                     </button>
-                    {canEdit && supported && !editing && (
+                    {canEdit && supported && (
                       <button
                         role="menuitem"
                         className="overwrite"
@@ -484,7 +454,7 @@ export function CameraMenu({
               {!cam.presetOnly && (
                 <button
                   role="menuitem"
-                  disabled={!live || editing || actions.busy}
+                  disabled={!live || actions.busy}
                   onClick={() => run(controls)}
                 >
                   <Move />

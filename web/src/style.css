@@ -1439,7 +1439,7 @@ footer .account-link {
   color: #88edd2;
   white-space: normal;
 }
-.move-panel .save-new {
+.move-panel .manage-position {
   color: #ced6dc;
   background: #1c2934;
 }
@@ -1676,33 +1676,11 @@ footer .account-link {
 .camera-menu .preset-entry svg {
   flex-shrink: 0;
 }
-.camera-menu .preset-form {
-  display: grid;
-  padding: 8px 9px;
-  gap: 9px;
-  font-size: 13px;
-  min-width: 0;
-}
-.camera-menu .preset-form input {
-  width: 100%;
-  min-width: 0;
-  height: 36px;
-  padding: 5px 8px;
-  margin-top: 6px;
-  font: inherit;
-}
-.camera-menu .preset-form small {
-  padding: 0;
-  line-height: 1.4;
-}
-.camera-menu .preset-form button {
-  width: auto;
-  justify-content: center;
-}
 .camera-menu [role="alert"] {
   color: var(--danger, #d96851);
 }
-.camera-menu .preset-saved {
+.camera-menu .preset-saved,
+.preset-notice .preset-saved {
   color: var(--accent);
 }
 .camera-menu .trailing {
@@ -1841,9 +1819,26 @@ footer .account-link {
   grid-row: 2;
   font-size: 12px;
 }
+.preset-add {
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px;
+  flex-shrink: 0;
+}
+.preset-add .preset-form .row {
+  grid-column: 2;
+  grid-row: 1;
+}
+.preset-add .preset-form > small:not([role="alert"]) {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.preset-add .preset-form [role="alert"] {
+  grid-row: auto;
+}
 .preset-hint {
   font-size: 12px;
-  padding: 11px 14px;
 }
 .preset-empty {
   display: grid;
@@ -1885,8 +1880,24 @@ footer .account-link {
   .preset-workspace .preset-form input {
     font-size: 16px;
   }
+  .preset-add .preset-form .row {
+    grid-column: 1;
+    grid-row: auto;
+  }
   .preset-workspace ol {
     min-height: 112px;
+  }
+}
+.preset-workspace.adding ol {
+  min-height: 0;
+}
+.preset-workspace.adding .preset-empty {
+  display: none;
+}
+@media (max-height: 380px) {
+  .preset-workspace.adding .preset-heading,
+  .preset-workspace.adding .preset-add {
+    padding: 6px 10px;
   }
 }
 
