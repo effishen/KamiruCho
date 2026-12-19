@@ -1,6 +1,12 @@
 import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
-import { useState, useRef, useCallback, useEffect } from "react";
+import {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+} from "react";
 import {
   ChevronUp,
   ChevronDown,
@@ -12,6 +18,7 @@ import {
   Pencil,
   Trash2,
   BookmarkPlus,
+  Save,
   SlidersHorizontal,
   Move,
   X,
@@ -192,19 +199,31 @@ export function Pad({
     [failed, fail] = useState(false),
     [preset, choose] = useState(initial || "");
   const target = useRef("");
+  const reads = useRef(0);
+  const panel = useRef<HTMLDivElement>(null);
+  const [updated, markUpdated] = useState(false);
   const [check, report] = useState<{
     id: string;
     state: keyof typeof results;
   }>();
   const cap = cam.capabilities;
+  // In a small grid tile, keep the selected preset's next action visible
+  // after the head stops. Leave focus on the control the user chose.
+  useLayoutEffect(() => {
+    if (!more || ptz.dir || !preset) return;
+    panel.current
+      ?.querySelector(updated ? ".preset-saved" : ".overwrite-position")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [more, preset, ptz.dir, updated, check, state]);
   useEffect(() => {
     if (!more || ptz.dir) {
+      markUpdated(false);
       target.current = ptz.dir === "preset" && !cam.presetOnly ? preset : "";
       report(undefined);
       return;
     }
     const compare = ptz.error ? "" : target.current;
-    let alive = true;
+    const ticket = ++reads.current;
     const timer = window.setTimeout(
       () => {
         api(
@@ -213,7 +232,7 @@ export function Pad({
             (compare ? "?compare=" + encodeURIComponent(compare) : ""),
         )
           .then((s) => {
-            if (alive) {
+            if (ticket === reads.current) {
               target.current = "";
               report(
                 s.comparison ? { id: compare, state: s.comparison } : undefined,
@@ -223,7 +242,7 @@ export function Pad({
             }
           })
           .catch(() => {
-            if (alive) {
+            if (ticket === reads.current) {
               target.current = "";
               report(undefined);
               fail(true);
@@ -233,7 +252,7 @@ export function Pad({
       compare ? 350 : 0,
     );
     return () => {
-      alive = false;
+      reads.current++;
       clearTimeout(timer);
     };
   }, [more, cam.id, cam.capabilities?.presets, ptz.dir, ptz.error]);
@@ -255,7 +274,7 @@ export function Pad({
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
-                show(false);
+                if (!preset) show(false);
                 ptz.point(false);
                 ptz.start(d);
               }}
@@ -282,7 +301,10 @@ export function Pad({
         </div>
       )}
       {more && (
-        <div className={"move-panel" + (cam.presetOnly ? " only" : "")}>
+        <div
+          ref={panel}
+          className={"move-panel" + (cam.presetOnly ? " only" : "")}
+        >
           {!cam.presetOnly && (
             <>
               <label>
@@ -346,6 +368,7 @@ export function Pad({
                 value={state.presets.some((p) => p.id === preset) ? preset : ""}
                 onChange={(e) => {
                   report(undefined);
+                  markUpdated(false);
                   choose(e.target.value);
                 }}
               >
@@ -383,7 +406,10 @@ export function Pad({
               cam={cam}
               state={state}
               selected={preset}
-              saved={(data) => {
+              updated={updated}
+              saved={(data, action) => {
+                reads.current++;
+                markUpdated(action === "overwrite");
                 report(undefined);
                 set({ ...data, feedback: data.feedback || state.feedback });
                 choose(data.selected);
@@ -464,138 +490,201 @@ export function CheckPresets({
   );
 }
 
+type Change =
+  | { action: "save"; name: string }
+  | { action: "rename"; id: string; name: string }
+  | { action: "overwrite" | "remove"; target: Position };
+type PresetSaved = (
+  data: State & { selected: string },
+  action: Change["action"],
+) => void;
+
+// Both ways of editing presets use the same confirmation and submit the
+// entry the administrator reviewed. Never retry a failed save as a replace.
+export function usePresetEdits(cam: Cam, enabled: boolean, saved: PresetSaved) {
+  const { ask } = useNav();
+  const [busy, wait] = useState(false);
+  const [error, warn] = useState("");
+  const generation = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      generation.current++;
+    },
+    [cam.id, enabled],
+  );
+  async function apply(edit: Change) {
+    if (!enabled || busy) return false;
+    const ticket = generation.current;
+    warn("");
+    let body;
+    if ("target" in edit) {
+      const { id, name } = edit.target;
+      const overwrite = edit.action === "overwrite";
+      const accepted = overwrite
+        ? await ask(
+            "Overwrite “" + name + "”?",
+            "Save the current direction of " +
+              cam.name +
+              " in KamiruCho. The camera stays still and digital zoom is excluded. If the direction changes, viewers and apps limited to this preset will need permission again.",
+            "Overwrite preset",
+          )
+        : await ask(
+            "Delete “" + name + "”?",
+            "This removes the preset from KamiruCho. Viewers will lose access to this position. The camera will stay where it is.",
+            "Delete preset",
+          );
+      if (!accepted || ticket !== generation.current) return false;
+      body = {
+        action: edit.action,
+        id,
+        name: overwrite ? name : undefined,
+        confirm: true,
+      };
+    } else body = edit;
+    wait(true);
+    try {
+      const result = await api("positions/" + cam.id, body);
+      if (ticket !== generation.current) return false;
+      saved(result, edit.action);
+      return true;
+    } catch (e) {
+      if (ticket === generation.current) warn((e as Error).message);
+      return false;
+    } finally {
+      wait(false);
+    }
+  }
+  return { apply, busy, error, clear: () => warn("") };
+}
+
 function PresetEditor({
   cam,
   state,
   selected,
+  updated,
   saved,
 }: {
   cam: Cam;
   state: State;
   selected: string;
-  saved: (data: State & { selected: string }) => void;
+  updated: boolean;
+  saved: PresetSaved;
 }) {
-  const { ask } = useNav();
   const [mode, edit] = useState<"" | "save" | "rename">("");
-  const [removing, wait] = useState(false);
-  const [error, warn] = useState("");
-  async function remove() {
-    if (
-      !current ||
-      removing ||
-      !(await ask(
-        "Delete “" + current.name + "”?",
-        "This removes the preset from KamiruCho. Viewers will lose access to this position. The camera will stay where it is.",
-        "Delete preset",
-      ))
-    )
-      return;
-    wait(true);
-    warn("");
-    try {
-      saved(
-        await api("positions/" + cam.id, {
-          action: "remove",
-          id: current.id,
-          confirm: true,
-        }),
-      );
-    } catch (e) {
-      warn((e as Error).message);
-    } finally {
-      wait(false);
-    }
-  }
+  const actions = usePresetEdits(cam, true, saved);
   const current = state.presets.find((p) => p.id === selected);
   const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
-  if (mode)
+  function changeMode(next: typeof mode) {
+    actions.clear();
+    edit(next);
+  }
+  if (mode === "save" || (mode === "rename" && current))
     return (
       <PresetForm
-        cam={cam}
-        mode={mode}
-        selected={selected}
-        initialName={mode === "save" ? "" : current?.name}
-        cancel={() => edit("")}
-        saved={(data) => {
-          saved(data);
-          edit("");
-        }}
+        actions={actions}
+        positions={state.presets}
+        rename={mode === "rename" ? current : undefined}
+        cancel={() => changeMode("")}
       />
     );
   return (
     <>
       {supported ? (
-        <button
-          className="save-position"
-          disabled={removing || state.presets.length >= 128}
-          onClick={() => {
-            edit("save");
-          }}
-        >
-          <BookmarkPlus size={15} /> Save current position
-        </button>
+        <>
+          {current && (
+            <button
+              className="save-position overwrite-position"
+              title={"Save the current direction over “" + current.name + "”"}
+              disabled={actions.busy}
+              onClick={() =>
+                void actions.apply({ action: "overwrite", target: current })
+              }
+            >
+              <Save size={15} />{" "}
+              {actions.busy ? "Working…" : "Overwrite preset"}
+            </button>
+          )}
+          {updated && current && !actions.error && !actions.busy && (
+            <small role="status" className="preset-saved">
+              Updated “{current.name}” in KamiruCho.
+            </small>
+          )}
+          <button
+            className={"save-position" + (current ? " save-new" : "")}
+            disabled={actions.busy || state.presets.length >= 128}
+            onClick={() => changeMode("save")}
+          >
+            <BookmarkPlus size={15} />{" "}
+            {current ? "Save as new preset" : "Save current position"}
+          </button>
+        </>
       ) : (
         <CheckPresets cam={cam} />
       )}
       {current && (
         <div className="row edit-position">
-          <button
-            disabled={removing}
-            onClick={() => {
-              edit("rename");
-            }}
-          >
+          <button disabled={actions.busy} onClick={() => changeMode("rename")}>
             <Pencil size={13} />
             Rename
           </button>
-          <button disabled={removing} onClick={remove}>
+          <button
+            disabled={actions.busy}
+            onClick={() =>
+              void actions.apply({ action: "remove", target: current })
+            }
+          >
             <Trash2 size={13} />
             Delete
           </button>
         </div>
       )}
-      {error && <small role="alert">{error}</small>}
+      {actions.error && <PresetError message={actions.error} />}
     </>
   );
 }
 
+function PresetError({ message }: { message: string }) {
+  const error = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    error.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [message]);
+  return (
+    <small ref={error} role="alert">
+      {message}
+    </small>
+  );
+}
+
 export function PresetForm({
-  mode,
-  cam,
-  initialName = "",
-  selected = "",
+  actions,
+  positions,
+  rename,
   cancel,
-  saved,
   disabled = false,
 }: {
-  mode: "save" | "rename";
-  cam: Cam;
-  initialName?: string;
-  selected?: string;
+  actions: ReturnType<typeof usePresetEdits>;
+  positions: Position[];
+  rename?: Position;
   cancel: () => void;
-  saved: (data: State & { selected: string }) => void;
   disabled?: boolean;
 }) {
-  const [name, change] = useState(initialName);
-  const [busy, wait] = useState(false);
-  const [error, warn] = useState("");
+  const [name, change] = useState(rename?.name ?? "");
+  const clean = name.trim();
+  const match =
+    !rename &&
+    positions.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+  const { busy, error } = actions;
   async function apply(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || disabled) return;
-    wait(true);
-    warn("");
-    try {
-      const result = await api("positions/" + cam.id, {
-        action: mode,
-        name: name.trim(),
-        id: mode === "save" ? undefined : selected,
-      });
-      saved(result);
-    } catch (e) {
-      warn((e as Error).message);
-    } finally {
-      wait(false);
-    }
+    if (busy || disabled || !clean) return;
+    const ok = await actions.apply(
+      rename
+        ? { action: "rename", id: rename.id, name: clean }
+        : match
+          ? { action: "overwrite", target: match }
+          : { action: "save", name: clean },
+    );
+    if (ok) cancel();
   }
   return (
     <form className="preset-form" onSubmit={apply}>
@@ -610,23 +699,27 @@ export function PresetForm({
           value={name}
           onChange={(e) => {
             change(e.target.value);
-            warn("");
+            actions.clear();
           }}
         />
       </label>
-      {mode === "save" && (
+      {!rename && (
         <small>
-          KamiruCho saves the camera’s direction. Digital zoom is excluded.
+          {match
+            ? "“" +
+              match.name +
+              "” already exists. Overwrite its direction or enter a new name."
+            : "KamiruCho saves the camera’s direction. Digital zoom is excluded."}
         </small>
       )}
-      {error && <small role="alert">{error}</small>}
+      {error && <PresetError message={error} />}
       <div className="row">
         <button
           className="primary"
           type="submit"
-          disabled={busy || disabled || !name.trim()}
+          disabled={busy || disabled || !clean}
         >
-          {busy ? "Working…" : "Save"}
+          {busy ? "Working…" : match ? "Overwrite" : "Save"}
         </button>
         <button type="button" disabled={busy} onClick={cancel}>
           Cancel

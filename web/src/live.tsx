@@ -80,6 +80,20 @@ export async function api(path: string, body?: unknown) {
       "Update Recording to support this camera orientation, or remove the camera from Recording.",
     );
   if (!r.ok && path.startsWith("positions/")) {
+    if (r.status === 412)
+      throw new Error(
+        "This preset changed. Reopen Presets and choose it again.",
+      );
+    if (
+      r.status === 409 &&
+      body &&
+      typeof body === "object" &&
+      "action" in body &&
+      body.action === "overwrite"
+    )
+      throw new Error(
+        "Wait for the camera to stop, then try again. If this continues, refresh its capabilities.",
+      );
     throw new Error(
       r.status === 409
         ? "Check for a duplicate name or full list. Wait for the camera to stop and try again."

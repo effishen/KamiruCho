@@ -25,7 +25,12 @@ import {
   Settings2,
 } from "lucide-react";
 import { api, type Cam } from "./live";
-import { CheckPresets, PresetForm, type Position } from "./controls";
+import {
+  CheckPresets,
+  PresetForm,
+  usePresetEdits,
+  type Position,
+} from "./controls";
 
 type Anchor = { x: number; y: number; trigger: HTMLElement | null };
 export function useCameraMenu(
@@ -128,7 +133,34 @@ export function CameraMenu({
   const canEdit = nav.admin && !cam.presetOnly;
   const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
   const full = (positions?.length ?? cam.capabilities?.presets ?? 0) >= 128;
+  const actions = usePresetEdits(
+    cam,
+    canEdit && !!supported && list && live,
+    (data, action) => {
+      revision.current++;
+      set(data.presets);
+      fail(false);
+      const name = data.presets.find((p) => p.id === data.selected)?.name;
+      note(
+        name
+          ? (action === "overwrite" ? "Updated" : "Saved") +
+              " “" +
+              name +
+              "” in KamiruCho."
+          : "",
+      );
+    },
+  );
+  useLayoutEffect(() => {
+    if (!editing && (saved || actions.error)) {
+      // A long list can put the result several screens above the clicked row.
+      ref.current
+        ?.querySelector<HTMLElement>('[role="status"],[role="alert"]')
+        ?.focus();
+    }
+  }, [saved, actions.error, editing]);
   function finish() {
+    actions.clear();
     edit(false);
     window.requestAnimationFrame(() =>
       saveButton.current?.focus({ preventScroll: true }),
@@ -136,16 +168,27 @@ export function CameraMenu({
   }
   function back() {
     returning.current = true;
+    actions.clear();
     note("");
     edit(false);
     show(false);
   }
   useEffect(() => {
     function outside(e: Event) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("dialog.confirmation")
+      )
+        return;
       if (!(e.target instanceof Node) || !ref.current?.contains(e.target))
         close();
     }
     function key(e: KeyboardEvent) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("dialog.confirmation")
+      )
+        return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -231,7 +274,12 @@ export function CameraMenu({
   }
   return createPortal(
     <div
-      className="camera-menu"
+      className={
+        "camera-menu" +
+        (list && canEdit && supported && positions?.length
+          ? " preset-actions"
+          : "")
+      }
       ref={ref}
       role="menu"
       aria-label={"Camera menu for " + cam.name}
@@ -273,19 +321,9 @@ export function CameraMenu({
           {canEdit &&
             (editing ? (
               <PresetForm
-                cam={cam}
-                mode="save"
+                actions={actions}
+                positions={positions ?? []}
                 disabled={!live || !supported || full}
-                saved={(data) => {
-                  revision.current++;
-                  set(data.presets);
-                  fail(false);
-                  note(
-                    data.presets.find((p) => p.id === data.selected)?.name ||
-                      "",
-                  );
-                  finish();
-                }}
                 cancel={finish}
               />
             ) : (
@@ -293,8 +331,9 @@ export function CameraMenu({
                 <button
                   ref={saveButton}
                   role="menuitem"
-                  disabled={!live || !supported || full}
+                  disabled={!live || !supported || full || actions.busy}
                   onClick={() => {
+                    actions.clear();
                     note("");
                     edit(true);
                   }}
@@ -304,15 +343,22 @@ export function CameraMenu({
                 </button>
                 {!supported ? (
                   <CheckPresets cam={cam} menu />
-                ) : full ? (
-                  <small>
-                    All 128 slots are in use. Remove a position in Movement
-                    options first.
+                ) : (
+                  full && (
+                    <small>
+                      All 128 slots are in use. You can still overwrite a
+                      preset.
+                    </small>
+                  )
+                )}
+                {actions.error ? (
+                  <small role="alert" tabIndex={-1}>
+                    {actions.error}
                   </small>
                 ) : (
                   saved && (
-                    <small className="preset-saved" role="status">
-                      Saved “{saved}” in KamiruCho.
+                    <small className="preset-saved" role="status" tabIndex={-1}>
+                      {saved}
                     </small>
                   )
                 )}
@@ -325,15 +371,31 @@ export function CameraMenu({
             <small>Loading positions…</small>
           ) : positions.length ? (
             positions.map((p) => (
-              <button
-                key={p.id}
-                role="menuitem"
-                disabled={!live || editing}
-                onClick={() => run(() => go(p))}
-              >
-                <Bookmark />
-                <span>{p.name}</span>
-              </button>
+              <div key={p.id} className="preset-entry" role="none">
+                <button
+                  role="menuitem"
+                  disabled={!live || editing || actions.busy}
+                  onClick={() => run(() => go(p))}
+                >
+                  <Bookmark />
+                  <span>{p.name}</span>
+                </button>
+                {canEdit && supported && !editing && (
+                  <button
+                    role="menuitem"
+                    className="overwrite"
+                    aria-label={"Overwrite " + p.name}
+                    title={"Save the current direction over “" + p.name + "”"}
+                    disabled={!live || actions.busy}
+                    onClick={() => {
+                      note("");
+                      void actions.apply({ action: "overwrite", target: p });
+                    }}
+                  >
+                    Overwrite
+                  </button>
+                )}
+              </div>
             ))
           ) : (
             <small>No saved positions available</small>
@@ -341,7 +403,7 @@ export function CameraMenu({
           {!cam.presetOnly && (
             <button
               role="menuitem"
-              disabled={!live || editing}
+              disabled={!live || editing || actions.busy}
               onClick={() => run(controls)}
             >
               <Move />

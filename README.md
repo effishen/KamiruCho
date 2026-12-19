@@ -51,7 +51,9 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 ### Presets and orientation
 
 - Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Presets** lists the positions you may use directly from KamiruCho. Opening the list requires no camera position query. Select a position to move. Tap outside to stop.
-- To save a direction, let the camera stop. As an administrator, right-click the picture and select **Presets → Save current as preset**. Enter a name and select **Save**. KamiruCho saves the physical direction locally. Digital zoom is excluded. Open **Presets** again and select the name to return. **Pan and tilt → Movement options** also lets you save, rename or delete positions. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
+- **Save a new preset.** Let the camera stop. As an administrator, right-click the picture and choose **Presets → Save current as preset**. Enter a name and choose **Save**. If you enter an existing name, KamiruCho offers to overwrite it and asks for confirmation.
+- **Update a preset.** Adjust the camera, let it stop, then open **Presets** and choose **Overwrite** beside the name. Check the camera and preset in the confirmation and choose **Overwrite preset**. The name and list order stay the same. Clicking the preset’s name instead moves the camera back to that saved position.
+- **Adjust with the controls open.** Under **Pan and tilt → Movement options**, select a preset. Use the arrows to adjust the angle and choose **Overwrite preset**. Selecting a name here keeps the camera still until you choose **Go**. You can also save a new preset, rename one or delete one. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
 - If saving is unavailable, open **Presets → Check preset support**. KamiruCho checks the device identity, firmware, position ranges and current position without moving the camera. The check lasts until Core restarts. Saving a preset keeps the verified ranges with the encrypted record. After a firmware change, refresh the camera capabilities under **Manage camera**. If the position limits changed, check the view and save a new direction.
 - Keep movement options open after a preset move to see how the reported position compares with the saved direction. This requires unrestricted movement access and position feedback. Core never sends an automatic correction.
@@ -105,7 +107,7 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 
 ## Users and access
 
-Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. If a preset is deleted, access to it stays revoked even if a new position uses the same name. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
+Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. Deleting a preset or overwriting it with a different direction revokes movement grants for that target, even if the name stays the same. To approve the new direction for a restricted viewer, edit the viewer, expand **Move**, select the preset and choose **Save access**. For a paired app, grant the new direction when pairing again. Free movement permissions stay in effect. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
 
 ## System health
 
@@ -168,7 +170,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.34
+version=0.1.0-dev.35
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 

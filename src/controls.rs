@@ -255,9 +255,22 @@ pub async fn positions(
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum EditPosition {
     Check {},
-    Save { name: String },
-    Rename { id: String, name: String },
-    Remove { id: String, confirm: bool },
+    Save {
+        name: String,
+    },
+    Overwrite {
+        id: String,
+        name: String,
+        confirm: bool,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Remove {
+        id: String,
+        confirm: bool,
+    },
 }
 
 fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> Result<String, StatusCode> {
@@ -272,6 +285,33 @@ fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> Result<String, St
         return Err(StatusCode::CONFLICT);
     }
     Ok(name.into())
+}
+
+// Capture physical feedback only. The caller holds the camera edit lock
+// and the idle head for the entire read and the encrypted record update.
+async fn capture_position(c: &Camera) -> Result<(f32, f32), StatusCode> {
+    if c.token.is_empty() || !c.capabilities.feedback || !c.capabilities.absolute {
+        return Err(BAD);
+    }
+    log("ptz.preset.read_position", &c.id);
+    if !onvif::verify_firmware(c)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let (first_x, first_y) = onvif::feedback(c)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    tokio::time::sleep(Duration::from_millis(240)).await;
+    let (x, y) = onvif::feedback(c)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if (x - first_x).hypot(y - first_y) > POSITION_TOLERANCE {
+        log("ptz.preset.unstable", &c.id);
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok((x, y))
 }
 
 pub async fn edit_position(
@@ -325,31 +365,11 @@ pub async fn edit_position(
             return Ok(Json(json!({"supported":true})));
         }
         EditPosition::Save { name } => {
-            if c.token.is_empty() || !c.capabilities.feedback || !c.capabilities.absolute {
-                return Err(BAD);
-            }
             if c.positions.len() >= 128 {
                 return Err(StatusCode::CONFLICT);
             }
             let name = valid_name(&c, &name, None)?;
-            log("ptz.preset.read_position", &id);
-            if !onvif::verify_firmware(&c)
-                .await
-                .map_err(|_| StatusCode::BAD_GATEWAY)?
-            {
-                return Err(StatusCode::CONFLICT);
-            }
-            let (a, b) = onvif::feedback(&c)
-                .await
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
-            tokio::time::sleep(Duration::from_millis(240)).await;
-            let (x, y) = onvif::feedback(&c)
-                .await
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
-            if (x - a).hypot(y - b) > POSITION_TOLERANCE {
-                log("ptz.preset.unstable", &id);
-                return Err(StatusCode::CONFLICT);
-            }
+            let (x, y) = capture_position(&c).await?;
             feedback = Some((x, y));
             let key = crate::random() + &crate::random();
             c.positions.push(Position {
@@ -360,6 +380,34 @@ pub async fn edit_position(
                 space: c.position_space,
             });
             ("save", key)
+        }
+        EditPosition::Overwrite {
+            id: target,
+            name,
+            confirm: true,
+        } => {
+            // Bind confirmation to the exact entry shown, even if another
+            // session has since renamed it or reused its name.
+            let index = c
+                .positions
+                .iter()
+                .position(|p| p.id == target && p.name == name)
+                .ok_or(StatusCode::PRECONDITION_FAILED)?;
+            let (x, y) = capture_position(&c).await?;
+            feedback = Some((x, y));
+            let saved = &mut c.positions[index];
+            // Grants to viewers and paired apps authorise one physical
+            // target. Keep the slot and name but never retarget a grant.
+            if saved.x != x
+                || saved.y != y
+                || !onvif::PositionSpace::equivalent(saved.space, c.position_space)
+            {
+                saved.id = crate::random() + &crate::random();
+            }
+            saved.x = x;
+            saved.y = y;
+            saved.space = c.position_space;
+            ("overwrite", saved.id.clone())
         }
         EditPosition::Rename { id, name } => {
             let name = valid_name(&c, &name, Some(&id))?;

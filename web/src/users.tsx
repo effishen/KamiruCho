@@ -276,6 +276,11 @@ function MovementLimits({
   const [presets, set] = useState<{ name: string; id: string }[]>(),
     [error, warn] = useState(false);
   const allowed = grant.preset_ids || [];
+  // Keep a restricted grant restricted even if every old direction is gone.
+  // Discard retired IDs only when an administrator chooses current positions.
+  const available = presets
+    ? allowed.filter((id) => presets.some((p) => p.id === id))
+    : allowed;
   const expiry = grant.pan_until ? new Date(grant.pan_until * 1000) : null;
   return (
     <details
@@ -283,7 +288,7 @@ function MovementLimits({
       onToggle={async (e) => {
         if (e.currentTarget.open && !presets) {
           try {
-            const res = await api("positions/" + cam.id);
+            const res = await api("positions/" + cam.id + "?saved=true");
             set(res.presets);
             warn(false);
           } catch {
@@ -294,7 +299,13 @@ function MovementLimits({
     >
       <summary>
         Move · {cam.name} ·{" "}
-        {allowed.length ? allowed.length + " allowed presets" : "Free movement"}
+        {!allowed.length
+          ? "Free movement"
+          : !available.length
+            ? "No available presets"
+            : available.length === 1
+              ? "1 allowed preset"
+              : available.length + " allowed presets"}
         {expiry ? " · until " + expiry.toLocaleString() : ""}
       </summary>
       <p>
@@ -332,8 +343,7 @@ function MovementLimits({
         <>
           <p>
             Select a saved position to restrict this viewer to KamiruCho
-            presets. Deleted positions stay unavailable until you change this
-            grant.
+            presets. Changing a preset’s direction requires fresh approval.
           </p>
           <label className="row">
             <input
@@ -349,23 +359,25 @@ function MovementLimits({
               <input
                 type="checkbox"
                 checked={allowed.includes(p.id)}
-                disabled={allowed.length === 1 && allowed.includes(p.id)}
+                disabled={available.length === 1 && available.includes(p.id)}
                 onChange={(e) =>
                   update({
                     ...grant,
                     preset_ids: e.target.checked
-                      ? [...allowed, p.id]
-                      : allowed.filter((k) => k !== p.id),
+                      ? [...available, p.id]
+                      : available.filter((k) => k !== p.id),
                   })
                 }
               />
               {p.name}
             </label>
           ))}
-          {presets &&
-            allowed.some((id) => !presets.some((p) => p.id === id)) && (
-              <small>One or more saved positions are unavailable.</small>
-            )}
+          {available.length !== allowed.length && (
+            <small>
+              A previously allowed preset was removed or overwritten. Select a
+              current preset to grant access to it.
+            </small>
+          )}
         </>
       )}
     </details>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.35 · Development preview
+
+- Adjust a camera and choose **Presets → Overwrite** beside a saved name. Confirm to replace the direction without moving the camera or creating a duplicate.
+- In **Movement options**, a selected preset stays selected while you use the arrows. Choose **Overwrite preset** to update it or **Save as new preset** to keep both views.
+- Changing a direction requires fresh approval for viewers and apps limited to that preset. **Settings → Users** flags unavailable presets so you can review a viewer’s access.
+
 ## 0.1.0-dev.34 · Development preview
 
 - Adaptive recording now checks one camera at a time after a shared outage, even when several smaller streams fail together. Each camera must deliver stable video before recording returns to HD.
