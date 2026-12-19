@@ -311,51 +311,53 @@ export function Pad({
         >
           {!cam.presetOnly && (
             <>
-              <label>
-                Speed · {Math.round(ptz.speed * 100)}%
-                <input
-                  type="range"
-                  min={10}
-                  max={75}
-                  step={5}
-                  value={Math.round(ptz.speed * 100)}
-                  onChange={(e) => ptz.setSpeed(Number(e.target.value) / 100)}
-                />
-              </label>
-              <div className="row">
-                <button
-                  className={
-                    "joystick" + (ptz.dir === "stick" ? " active" : "")
-                  }
-                  title="Drag to move"
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                    ptz.joystick(e);
-                  }}
-                  onPointerMove={ptz.joystick}
-                  {...release}
-                >
-                  <Move />
-                </button>
-                {cap?.relative && allowAim && (
+              <div className="motion-tools">
+                <label>
+                  Speed · {Math.round(ptz.speed * 100)}%
+                  <input
+                    type="range"
+                    min={10}
+                    max={75}
+                    step={5}
+                    value={Math.round(ptz.speed * 100)}
+                    onChange={(e) => ptz.setSpeed(Number(e.target.value) / 100)}
+                  />
+                </label>
+                <div className="row">
                   <button
-                    title="Move towards a point"
-                    className={ptz.aim ? "active" : ""}
-                    onClick={() => ptz.point(!ptz.aim)}
+                    className={
+                      "joystick" + (ptz.dir === "stick" ? " active" : "")
+                    }
+                    title="Drag to move"
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      ptz.joystick(e);
+                    }}
+                    onPointerMove={ptz.joystick}
+                    {...release}
                   >
-                    <LocateFixed />
+                    <Move />
                   </button>
-                )}
-                {cap?.home && (
-                  <button
-                    title="Move home"
-                    aria-disabled={!!ptz.dir}
-                    onClick={() => ptz.start("home", { action: "home" })}
-                  >
-                    <Home />
-                  </button>
-                )}
+                  {cap?.relative && allowAim && (
+                    <button
+                      title="Move towards a point"
+                      className={ptz.aim ? "active" : ""}
+                      onClick={() => ptz.point(!ptz.aim)}
+                    >
+                      <LocateFixed />
+                    </button>
+                  )}
+                  {cap?.home && (
+                    <button
+                      title="Move home"
+                      aria-disabled={!!ptz.dir}
+                      onClick={() => ptz.start("home", { action: "home" })}
+                    >
+                      <Home />
+                    </button>
+                  )}
+                </div>
               </div>
               {ptz.aim && (
                 <small>
@@ -625,40 +627,36 @@ function PresetEditor({
     );
   return (
     <>
-      {supported ? (
-        <>
-          {current && (
-            <button
-              className="save-position overwrite-position"
-              title={"Save the current direction over “" + current.name + "”"}
-              disabled={actions.busy}
-              onClick={() =>
-                void actions.apply({ action: "overwrite", target: current })
-              }
-            >
-              <Save size={15} />{" "}
-              {actions.busy ? "Working…" : "Overwrite preset"}
-            </button>
-          )}
-          {updated && current && !actions.error && !actions.busy && (
-            <small role="status" className="preset-saved">
-              Updated “{current.name}” in KamiruCho.
-            </small>
-          )}
-        </>
-      ) : (
-        <CheckPresets cam={cam} />
+      {!supported && <CheckPresets cam={cam} />}
+      <div className="preset-shortcuts">
+        {supported && current && (
+          <button
+            className="save-position overwrite-position"
+            title={"Save the current direction over “" + current.name + "”"}
+            disabled={actions.busy}
+            onClick={() =>
+              void actions.apply({ action: "overwrite", target: current })
+            }
+          >
+            <Save size={15} /> {actions.busy ? "Working…" : "Overwrite preset"}
+          </button>
+        )}
+        <button
+          className={
+            "save-position" + (current && supported ? " manage-position" : "")
+          }
+          disabled={actions.busy}
+          aria-haspopup="dialog"
+          onClick={(event) => openPresets(event.currentTarget, selected)}
+        >
+          <ListOrdered size={15} /> {presetManagerLabel}
+        </button>
+      </div>
+      {updated && current && supported && !actions.error && !actions.busy && (
+        <small role="status" className="preset-saved">
+          Updated “{current.name}” in KamiruCho.
+        </small>
       )}
-      <button
-        className={
-          "save-position" + (current && supported ? " manage-position" : "")
-        }
-        disabled={actions.busy}
-        aria-haspopup="dialog"
-        onClick={(event) => openPresets(event.currentTarget, selected)}
-      >
-        <ListOrdered size={15} /> {presetManagerLabel}
-      </button>
       {current && (
         <div className="row edit-position">
           <button
