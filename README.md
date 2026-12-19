@@ -168,7 +168,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.33
+version=0.1.0-dev.34
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 
@@ -235,8 +235,10 @@ For cameras with two profiles, **Recordings → Settings → Recording quality**
 | Choice | When to use it |
 | --- | --- |
 | **Main stream** (default) | Keep full detail. A congested connection can leave gaps. |
-| **Adaptive** | Start on the main stream. If video stops or takes too long to start, record the smaller stream. After a cooldown, Core checks one camera at a time and waits for stable video before returning to the main stream. Failed checks back off. |
+| **Adaptive** | Start on the main stream. If video stops or takes too long to start, record the smaller stream. Core checks one camera at a time and waits for stable video before returning to the main stream. If the smaller stream stalls during a check, Core stops the check and waits longer before trying again. |
 | **Low bandwidth** | Stay on the smaller stream. Auto live tiles and Intelligence can share that connection. This saves bandwidth at the cost of fine detail. |
+
+Adaptive normally waits at least 90 seconds before checking the main stream. The smaller stream must have delivered video consistently for the last 30 seconds. If it stops delivering video entirely for 45 seconds, Core can check the main stream sooner. In both cases, Core requires at least 12 seconds of advancing video on the main stream before switching back.
 
 The source and resolution appear under each assigned camera. Changes between profiles start a new clip and can leave a short gap. A clip finalised during a disconnect contributes to the last save time. After reconnection the new writer must save its own clip for confirmation.
 

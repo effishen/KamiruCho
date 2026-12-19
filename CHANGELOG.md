@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.34 · Development preview
+
+- Adaptive recording now checks one camera at a time after a shared outage, even when several smaller streams fail together. Each camera must deliver stable video before recording returns to HD.
+- Postpone HD checks when the smaller stream is intermittent. If it stops entirely, Core can still recover through a healthy main stream.
+
 ## 0.1.0-dev.33 · Development preview
 
 - Choose **Main stream**, **Adaptive** or **Low bandwidth** per camera in **Recordings → Settings**. Existing cameras keep their main stream. Adaptive recording switches at clip boundaries and waits for a stable main stream before returning.

@@ -553,6 +553,7 @@ async fn supervise(
         if source.profile != profile {
             continue;
         }
+        source.reconnecting(&c.id);
         a.recording.report(&c.id, "Retrying");
         let retry = if result.is_ok() {
             Duration::from_millis(350)
