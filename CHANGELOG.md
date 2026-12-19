@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.36 · Development preview
+
+- Right-click a camera or touch and hold its picture, then open **Presets → Manage presets**. Rename, reorder, overwrite and delete saved directions in one panel. Overwrite and Delete ask for confirmation.
+- Organize saved presets even when the live stream is offline. Reordering and renaming preserve the saved angles and existing permissions. Overwrite requires a live view.
+- KamiruCho checks for conflicting edits from other tabs. Choose **Refresh presets** to review the latest list if a change is blocked.
+
 ## 0.1.0-dev.35 · Development preview
 
 - Adjust a camera and choose **Presets → Overwrite** beside a saved name. Confirm to replace the direction without moving the camera or creating a duplicate.

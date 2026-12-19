@@ -265,12 +265,29 @@ pub enum EditPosition {
     },
     Rename {
         id: String,
+        previous: String,
         name: String,
     },
     Remove {
         id: String,
+        name: String,
         confirm: bool,
     },
+    Reorder {
+        id: String,
+        name: String,
+        order: Vec<String>,
+        index: usize,
+    },
+}
+
+// Bind each change to the exact entry the administrator reviewed, including
+// when another session renames the entry or reuses its old name.
+fn reviewed(c: &Camera, id: &str, name: &str) -> Result<usize, StatusCode> {
+    c.positions
+        .iter()
+        .position(|p| p.id == id && p.name == name)
+        .ok_or(StatusCode::PRECONDITION_FAILED)
 }
 
 fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> Result<String, StatusCode> {
@@ -386,13 +403,7 @@ pub async fn edit_position(
             name,
             confirm: true,
         } => {
-            // Bind confirmation to the exact entry shown, even if another
-            // session has since renamed it or reused its name.
-            let index = c
-                .positions
-                .iter()
-                .position(|p| p.id == target && p.name == name)
-                .ok_or(StatusCode::PRECONDITION_FAILED)?;
+            let index = reviewed(&c, &target, &name)?;
             let (x, y) = capture_position(&c).await?;
             feedback = Some((x, y));
             let saved = &mut c.positions[index];
@@ -409,23 +420,38 @@ pub async fn edit_position(
             saved.space = c.position_space;
             ("overwrite", saved.id.clone())
         }
-        EditPosition::Rename { id, name } => {
-            let name = valid_name(&c, &name, Some(&id))?;
-            c.positions
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or(StatusCode::NOT_FOUND)?
-                .name = name;
+        EditPosition::Rename { id, previous, name } => {
+            let index = reviewed(&c, &id, &previous)?;
+            c.positions[index].name = valid_name(&c, &name, Some(&id))?;
             ("rename", id)
         }
-        EditPosition::Remove { id, confirm: true } => {
-            let index = c
-                .positions
-                .iter()
-                .position(|p| p.id == id)
-                .ok_or(StatusCode::NOT_FOUND)?;
+        EditPosition::Remove {
+            id,
+            name,
+            confirm: true,
+        } => {
+            let index = reviewed(&c, &id, &name)?;
             c.positions.remove(index);
             ("remove", String::new())
+        }
+        EditPosition::Reorder {
+            id,
+            name,
+            order,
+            index,
+        } => {
+            let from = reviewed(&c, &id, &name)?;
+            // Compare with the list that was on screen under the edit lock.
+            // Always move the stored object, including its access ID and space.
+            if !c.positions.iter().map(|p| &p.id).eq(&order) {
+                return Err(StatusCode::PRECONDITION_FAILED);
+            }
+            if index >= c.positions.len() || index == from {
+                return Err(BAD);
+            }
+            let position = c.positions.remove(from);
+            c.positions.insert(index, position);
+            ("reorder", id)
         }
         _ => return Err(BAD),
     };

@@ -9,11 +9,13 @@ import {
   type RefObject,
 } from "react";
 import { useNav } from "./navigation";
+import { PresetManager } from "./preset-manager";
 import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   Bookmark,
   BookmarkPlus,
+  ListOrdered,
   Camera,
   Film,
   ScanSearch,
@@ -126,20 +128,26 @@ export function CameraMenu({
   const [positions, set] = useState<Position[]>();
   const [failed, fail] = useState(false);
   const [editing, edit] = useState(false);
+  const [organizing, organize] = useState(false);
+  const [reload, retry] = useState(0);
   const [saved, note] = useState("");
   const saveButton = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const revision = useRef(0);
   const canEdit = nav.admin && !cam.presetOnly;
+  const manager = organizing && list && canEdit && cam.ptz;
   const supported = cam.capabilities?.absolute && cam.capabilities?.feedback;
   const full = (positions?.length ?? cam.capabilities?.presets ?? 0) >= 128;
+  function updatePositions(rows: Position[]) {
+    revision.current++;
+    set(rows);
+    fail(false);
+  }
   const actions = usePresetEdits(
     cam,
-    canEdit && !!supported && list && live,
-    (data, action) => {
-      revision.current++;
-      set(data.presets);
-      fail(false);
+    canEdit && !!supported && list && live && !manager,
+    (data, { action }) => {
+      updatePositions(data.presets);
       const name = data.presets.find((p) => p.id === data.selected)?.name;
       note(
         name
@@ -166,6 +174,14 @@ export function CameraMenu({
       saveButton.current?.focus({ preventScroll: true }),
     );
   }
+  function leaveManager() {
+    returning.current = true;
+    organize(false);
+  }
+  function dismiss() {
+    close();
+    at.trigger?.focus({ preventScroll: true });
+  }
   function back() {
     returning.current = true;
     actions.clear();
@@ -190,21 +206,25 @@ export function CameraMenu({
       )
         return;
       if (e.key === "Escape") {
+        if (
+          manager &&
+          e.target instanceof Node &&
+          ref.current?.contains(e.target)
+        )
+          return;
         e.preventDefault();
         e.stopPropagation();
-        if (editing) finish();
+        if (manager) leaveManager();
+        else if (editing) finish();
         else if (list) back();
-        else {
-          close();
-          at.trigger?.focus({ preventScroll: true });
-        }
+        else dismiss();
       }
     }
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", key, true);
     document.addEventListener("focusin", outside, true);
     window.addEventListener("blur", close);
-    if (!editing) window.addEventListener("resize", close);
+    if (!editing && !manager) window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("keydown", key, true);
@@ -212,7 +232,7 @@ export function CameraMenu({
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
     };
-  }, [at, close, list, editing]);
+  }, [at, close, list, editing, manager]);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const bound = () => {
@@ -220,47 +240,63 @@ export function CameraMenu({
       const viewport = window.visualViewport;
       const height = viewport?.height ?? window.innerHeight;
       const top = viewport?.offsetTop ?? 0;
-      menu.style.maxHeight =
-        Math.max(1, Math.min(420, height - gap * 2)) + "px";
-      menu.style.left =
+      // CSS clamps the panel immediately on rotation, even before the
+      // next visual viewport event updates the on-screen keyboard bounds.
+      menu.style.setProperty("--view-height", height + "px");
+      menu.style.setProperty("--view-top", top + "px");
+      menu.style.setProperty(
+        "--menu-left",
         Math.max(
           gap,
           Math.min(at.x, window.innerWidth - menu.offsetWidth - gap),
-        ) + "px";
-      menu.style.top =
+        ) + "px",
+      );
+      menu.style.setProperty(
+        "--menu-top",
         Math.max(gap, Math.min(at.y - top, height - menu.offsetHeight - gap)) +
-        top +
-        "px";
+          top +
+          "px",
+      );
     };
     // Clamp the newly populated menu before paint. Waiting for the size
     // observer alone can briefly put a row beyond the mobile viewport.
     bound();
     const resize = new ResizeObserver(bound);
     resize.observe(menu);
+    window.addEventListener("resize", bound);
     window.visualViewport?.addEventListener("resize", bound);
     window.visualViewport?.addEventListener("scroll", bound);
     return () => {
       resize.disconnect();
+      window.removeEventListener("resize", bound);
       window.visualViewport?.removeEventListener("resize", bound);
       window.visualViewport?.removeEventListener("scroll", bound);
     };
-  }, [at, list, positions, editing, supported, canEdit]);
+  }, [at, list, positions, editing, supported, canEdit, manager]);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const previous =
       returning.current &&
       menu.querySelector<HTMLButtonElement>(
-        'button[aria-haspopup="menu"]:enabled',
+        list
+          ? 'button[aria-haspopup="dialog"]:enabled'
+          : 'button[aria-haspopup="menu"]:enabled',
       );
     returning.current = false;
+    menu.scrollTop = 0;
     (
       previous || menu.querySelector<HTMLButtonElement>("button:enabled")
     )?.focus({ preventScroll: true });
-  }, [at, list]);
+  }, [at, list, manager]);
+  // A manager edit returns the authoritative list. Reading again on every
+  // count change would reset an in-progress rename or a scrolled list.
+  const count = manager ? undefined : cam.capabilities?.presets;
   useEffect(() => {
-    if (!list || !cam.ptz) return;
+    if (!list || !cam.ptz) {
+      set(undefined);
+      return;
+    }
     const current = ++revision.current;
-    set(undefined);
     fail(false);
     api("positions/" + cam.id + "?saved=true")
       .then((r) => {
@@ -272,7 +308,7 @@ export function CameraMenu({
     return () => {
       revision.current++;
     };
-  }, [list, cam.id, cam.ptz, cam.capabilities?.presets]);
+  }, [list, cam.id, cam.ptz, count, reload]);
   function run(action: () => void) {
     close();
     action();
@@ -280,18 +316,23 @@ export function CameraMenu({
   return createPortal(
     <div
       className={
-        "camera-menu" + (list && canEdit && supported ? " preset-actions" : "")
+        manager
+          ? "preset-manager"
+          : "camera-menu" +
+            (list && canEdit && supported ? " preset-actions" : "")
       }
       ref={ref}
-      role="menu"
-      aria-label={"Camera menu for " + cam.name}
+      role={manager ? "dialog" : "menu"}
+      aria-label={
+        (manager ? "Manage presets for " : "Camera menu for ") + cam.name
+      }
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (editing) return;
+        if (editing || manager) return;
         if (e.key === "ArrowLeft" && list) {
           back();
           return;
@@ -311,181 +352,225 @@ export function CameraMenu({
         items[(j + items.length) % items.length]?.focus();
       }}
     >
-      <strong>
-        <KamiruIcon /> {cam.name}
-      </strong>
-      {list && cam.ptz ? (
+      {manager ? (
+        <PresetManager
+          cam={cam}
+          live={live}
+          positions={positions}
+          failed={failed}
+          saved={updatePositions}
+          refresh={() => {
+            set(undefined);
+            retry((n) => n + 1);
+          }}
+          back={leaveManager}
+          close={dismiss}
+        />
+      ) : (
         <>
-          <button role="menuitem" onClick={back}>
-            <ArrowLeft />
-            Back
-          </button>
-          {canEdit &&
-            (editing ? (
-              <PresetForm
-                actions={actions}
-                positions={positions ?? []}
-                disabled={!live || !supported || full}
-                cancel={finish}
-              />
-            ) : (
-              <>
-                <button
-                  ref={saveButton}
-                  role="menuitem"
-                  disabled={!live || !supported || full || actions.busy}
-                  onClick={() => {
-                    actions.clear();
-                    note("");
-                    edit(true);
-                  }}
-                >
-                  <BookmarkPlus />
-                  <span>Save current as preset</span>
-                </button>
-                {!supported ? (
-                  <CheckPresets cam={cam} menu />
+          <strong>
+            <KamiruIcon /> {cam.name}
+          </strong>
+          {list && cam.ptz ? (
+            <>
+              <button role="menuitem" onClick={back}>
+                <ArrowLeft />
+                Back
+              </button>
+              {canEdit &&
+                (editing ? (
+                  <PresetForm
+                    actions={actions}
+                    positions={positions ?? []}
+                    disabled={!live || !supported || full}
+                    cancel={finish}
+                  />
                 ) : (
-                  full && (
-                    <small>
-                      All 128 slots are in use. You can still overwrite a
-                      preset.
-                    </small>
-                  )
-                )}
-                {actions.error ? (
-                  <small role="alert" tabIndex={-1}>
-                    {actions.error}
-                  </small>
-                ) : (
-                  saved && (
-                    <small className="preset-saved" role="status" tabIndex={-1}>
-                      {saved}
-                    </small>
-                  )
-                )}
-              </>
-            ))}
-          <div role="separator" className="preset-divider" />
-          {failed ? (
-            <small>Presets unavailable</small>
-          ) : !positions ? (
-            <small>Loading positions…</small>
-          ) : positions.length ? (
-            positions.map((p) => (
-              <div key={p.id} className="preset-entry" role="none">
+                  <>
+                    <button
+                      ref={saveButton}
+                      role="menuitem"
+                      disabled={!live || !supported || full || actions.busy}
+                      onClick={() => {
+                        actions.clear();
+                        note("");
+                        edit(true);
+                      }}
+                    >
+                      <BookmarkPlus />
+                      <span>Save current as preset</span>
+                    </button>
+                    <button
+                      role="menuitem"
+                      aria-haspopup="dialog"
+                      disabled={actions.busy}
+                      onClick={() => {
+                        note("");
+                        actions.clear();
+                        organize(true);
+                      }}
+                    >
+                      <ListOrdered />
+                      <span>Manage presets</span>
+                    </button>
+                    {!supported ? (
+                      <CheckPresets cam={cam} menu />
+                    ) : (
+                      full && (
+                        <small>
+                          All 128 slots are in use. You can still overwrite a
+                          preset.
+                        </small>
+                      )
+                    )}
+                    {actions.error ? (
+                      <small role="alert" tabIndex={-1}>
+                        {actions.error}
+                      </small>
+                    ) : (
+                      saved && (
+                        <small
+                          className="preset-saved"
+                          role="status"
+                          tabIndex={-1}
+                        >
+                          {saved}
+                        </small>
+                      )
+                    )}
+                  </>
+                ))}
+              <div role="separator" className="preset-divider" />
+              {failed ? (
+                <small>Presets unavailable</small>
+              ) : !positions ? (
+                <small>Loading positions…</small>
+              ) : positions.length ? (
+                positions.map((p) => (
+                  <div key={p.id} className="preset-entry" role="none">
+                    <button
+                      role="menuitem"
+                      disabled={!live || editing || actions.busy}
+                      onClick={() => run(() => go(p))}
+                    >
+                      <Bookmark />
+                      <span>{p.name}</span>
+                    </button>
+                    {canEdit && supported && !editing && (
+                      <button
+                        role="menuitem"
+                        className="overwrite"
+                        aria-label={"Overwrite " + p.name}
+                        title={
+                          "Save the current direction over “" + p.name + "”"
+                        }
+                        disabled={!live || actions.busy}
+                        onClick={() => {
+                          note("");
+                          void actions.apply({
+                            action: "overwrite",
+                            target: p,
+                          });
+                        }}
+                      >
+                        Overwrite
+                      </button>
+                    )}
+                  </div>
+                ))
+              ) : (
+                <small>No saved positions available</small>
+              )}
+              {!cam.presetOnly && (
                 <button
                   role="menuitem"
                   disabled={!live || editing || actions.busy}
-                  onClick={() => run(() => go(p))}
+                  onClick={() => run(controls)}
+                >
+                  <Move />
+                  Movement options
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              {manage && (
+                <button role="menuitem" onClick={() => run(manage)}>
+                  <Settings2 />
+                  Manage camera
+                </button>
+              )}
+              {cam.ptz && (
+                <button
+                  role="menuitem"
+                  aria-haspopup="menu"
+                  disabled={!live && !canEdit}
+                  onClick={() => show(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowRight") show(true);
+                  }}
                 >
                   <Bookmark />
-                  <span>{p.name}</span>
+                  Presets
+                  <ChevronRight className="trailing" />
                 </button>
-                {canEdit && supported && !editing && (
+              )}
+              {cam.ptz && !cam.presetOnly && (
+                <button
+                  role="menuitem"
+                  disabled={!live}
+                  onClick={() => run(controls)}
+                >
+                  <Move />
+                  Pan and tilt
+                </button>
+              )}
+              {nav.library(cam.id) && (
+                <button
+                  role="menuitem"
+                  onClick={() => run(() => nav.go("clips", { camera: cam.id }))}
+                >
+                  <Film />
+                  View recordings
+                </button>
+              )}
+              {nav.admin && (
+                <>
                   <button
                     role="menuitem"
-                    className="overwrite"
-                    aria-label={"Overwrite " + p.name}
-                    title={"Save the current direction over “" + p.name + "”"}
-                    disabled={!live || actions.busy}
-                    onClick={() => {
-                      note("");
-                      void actions.apply({ action: "overwrite", target: p });
-                    }}
+                    onClick={() =>
+                      run(() => nav.go("search", { camera: cam.id }))
+                    }
                   >
-                    Overwrite
+                    <ScanSearch />
+                    Investigate
                   </button>
-                )}
-              </div>
-            ))
-          ) : (
-            <small>No saved positions available</small>
-          )}
-          {!cam.presetOnly && (
-            <button
-              role="menuitem"
-              disabled={!live || editing || actions.busy}
-              onClick={() => run(controls)}
-            >
-              <Move />
-              Movement options
-            </button>
-          )}
-        </>
-      ) : (
-        <>
-          {manage && (
-            <button role="menuitem" onClick={() => run(manage)}>
-              <Settings2 />
-              Manage camera
-            </button>
-          )}
-          {cam.ptz && (
-            <button
-              role="menuitem"
-              aria-haspopup="menu"
-              disabled={!live}
-              onClick={() => show(true)}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowRight") show(true);
-              }}
-            >
-              <Bookmark />
-              Presets
-              <ChevronRight className="trailing" />
-            </button>
-          )}
-          {cam.ptz && !cam.presetOnly && (
-            <button
-              role="menuitem"
-              disabled={!live}
-              onClick={() => run(controls)}
-            >
-              <Move />
-              Pan and tilt
-            </button>
-          )}
-          {nav.library(cam.id) && (
-            <button
-              role="menuitem"
-              onClick={() => run(() => nav.go("clips", { camera: cam.id }))}
-            >
-              <Film />
-              View recordings
-            </button>
-          )}
-          {nav.admin && (
-            <>
+                  <button
+                    role="menuitem"
+                    onClick={() =>
+                      run(() => nav.go("rules", { camera: cam.id }))
+                    }
+                  >
+                    <Workflow />
+                    Create rule
+                  </button>
+                </>
+              )}
               <button
                 role="menuitem"
-                onClick={() => run(() => nav.go("search", { camera: cam.id }))}
+                disabled={!live}
+                onClick={() => run(snapshot)}
               >
-                <ScanSearch />
-                Investigate
+                <Camera />
+                Snapshot
               </button>
-              <button
-                role="menuitem"
-                onClick={() => run(() => nav.go("rules", { camera: cam.id }))}
-              >
-                <Workflow />
-                Create rule
-              </button>
+              {expand && (
+                <button role="menuitem" onClick={() => run(expand)}>
+                  {large ? <Minimize /> : <Maximize />}
+                  {large ? "Restore" : "Maximise"}
+                </button>
+              )}
             </>
-          )}
-          <button
-            role="menuitem"
-            disabled={!live}
-            onClick={() => run(snapshot)}
-          >
-            <Camera />
-            Snapshot
-          </button>
-          {expand && (
-            <button role="menuitem" onClick={() => run(expand)}>
-              {large ? <Minimize /> : <Maximize />}
-              {large ? "Restore" : "Maximise"}
-            </button>
           )}
         </>
       )}

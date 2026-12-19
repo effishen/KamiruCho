@@ -1605,10 +1605,17 @@ footer .account-link {
 .picture {
   -webkit-touch-callout: none;
 }
-.camera-menu {
+.camera-menu,
+.preset-manager {
   position: fixed;
+  --visible-height: min(100dvh, var(--view-height, 100dvh));
+  left: var(--menu-left);
+  top: var(--menu-top);
   width: min(232px, calc(100vw - 16px));
-  max-height: min(420px, calc(100dvh - 16px));
+  max-height: min(
+    var(--panel-limit, 420px),
+    max(1px, calc(var(--visible-height) - 16px))
+  );
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
@@ -1700,6 +1707,187 @@ footer .account-link {
 }
 .camera-menu .trailing {
   margin-left: auto;
+}
+
+/* Preset management occupies the camera menu's anchor on the live view. */
+.preset-manager {
+  --panel-limit: 550px;
+  width: min(570px, calc(100vw - 16px));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  color: inherit;
+}
+.preset-workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.preset-heading,
+.preset-rank,
+.preset-tools {
+  display: flex;
+  align-items: center;
+}
+.preset-heading {
+  gap: 6px;
+  padding: 10px 12px 8px;
+}
+.preset-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.preset-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+}
+.preset-heading p,
+.preset-hint,
+.preset-empty p {
+  margin: 0;
+  color: var(--muted);
+}
+.preset-manager button {
+  min-width: 36px;
+  padding: 0 8px;
+}
+.preset-manager :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.preset-notice {
+  padding: 7px 14px;
+  background: var(--base);
+  color: var(--muted);
+}
+.preset-manager [role="alert"],
+.preset-tools [data-action="remove"] {
+  color: #ff9c8e;
+}
+.light .preset-manager [role="alert"],
+.light .preset-tools [data-action="remove"] {
+  color: #ac321d;
+}
+.preset-workspace ol {
+  margin: 0;
+  list-style: none;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 82px;
+}
+.preset-workspace li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.preset-workspace li:focus-within {
+  background: color-mix(in srgb, var(--hover) 48%, transparent);
+}
+.preset-workspace b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.preset-rank {
+  gap: 2px;
+  color: var(--muted);
+}
+.preset-rank span {
+  font-variant-numeric: tabular-nums;
+  min-width: 22px;
+  text-align: center;
+}
+.preset-rank button {
+  background: var(--base);
+}
+.preset-rank button:hover:enabled {
+  background: var(--hover);
+  color: inherit;
+}
+.preset-rank button:disabled {
+  opacity: 0.34;
+}
+.preset-tools {
+  gap: 2px;
+}
+.preset-workspace .preset-form {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.preset-workspace .preset-form input {
+  width: 100%;
+  background: var(--base);
+  border: 1px solid var(--line);
+  margin-top: 4px;
+  padding: 7px;
+  height: 36px;
+}
+.preset-workspace .preset-form button {
+  font-size: 13px;
+  min-width: 74px;
+}
+.preset-workspace .preset-form [role="alert"] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-size: 12px;
+}
+.preset-hint {
+  font-size: 12px;
+  padding: 11px 14px;
+}
+.preset-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 9px;
+  padding: 24px;
+}
+.preset-empty svg {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+@media (max-width: 586px), (max-height: 566px) {
+  .preset-manager {
+    left: 50%;
+    top: calc(var(--view-top, 0px) + var(--visible-height) / 2);
+    transform: translate(-50%, -50%);
+  }
+}
+@media (max-width: 560px) {
+  .preset-workspace li {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 10px 8px;
+  }
+  .preset-tools {
+    grid-column: 1 / -1;
+    justify-content: space-around;
+  }
+  .preset-tools button {
+    flex: 1;
+  }
+  .preset-manager button {
+    min-height: 40px;
+  }
+  .preset-workspace .preset-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preset-workspace .preset-form input {
+    font-size: 16px;
+  }
+  .preset-workspace ol {
+    min-height: 112px;
+  }
 }
 
 .settings-origin,

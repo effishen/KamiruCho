@@ -80,17 +80,25 @@ export async function api(path: string, body?: unknown) {
       "Update Recording to support this camera orientation, or remove the camera from Recording.",
     );
   if (!r.ok && path.startsWith("positions/")) {
+    const action =
+      body && typeof body === "object" && "action" in body
+        ? body.action
+        : undefined;
     if (r.status === 412)
       throw new Error(
-        "This preset changed. Reopen Presets and choose it again.",
+        action === "reorder"
+          ? "The preset list changed. Refresh presets before reordering."
+          : "This preset changed. Refresh or reopen Presets and choose it again.",
       );
-    if (
-      r.status === 409 &&
-      body &&
-      typeof body === "object" &&
-      "action" in body &&
-      body.action === "overwrite"
-    )
+    if (r.status === 409 && (action === "reorder" || action === "remove"))
+      throw new Error(
+        "Camera controls are busy. Wait for the camera to stop and try again.",
+      );
+    if (r.status === 409 && action === "rename")
+      throw new Error(
+        "Check the name and wait for the camera to stop, then try again.",
+      );
+    if (r.status === 409 && action === "overwrite")
       throw new Error(
         "Wait for the camera to stop, then try again. If this continues, refresh its capabilities.",
       );
@@ -770,6 +778,7 @@ export function Tile({
       )}
       {menu.at && !preview && (
         <CameraMenu
+          key={cam.id}
           cam={cam}
           at={menu.at}
           close={menu.close}

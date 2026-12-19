@@ -407,7 +407,7 @@ export function Pad({
               state={state}
               selected={preset}
               updated={updated}
-              saved={(data, action) => {
+              saved={(data, { action }) => {
                 reads.current++;
                 markUpdated(action === "overwrite");
                 report(undefined);
@@ -492,34 +492,55 @@ export function CheckPresets({
 
 type Change =
   | { action: "save"; name: string }
-  | { action: "rename"; id: string; name: string }
+  | { action: "rename"; id: string; previous: string; name: string }
+  | {
+      action: "reorder";
+      id: string;
+      name: string;
+      order: string[];
+      index: number;
+    }
   | { action: "overwrite" | "remove"; target: Position };
-type PresetSaved = (
-  data: State & { selected: string },
-  action: Change["action"],
-) => void;
+type PresetSaved = (data: State & { selected: string }, edit: Change) => void;
 
-// Both ways of editing presets use the same confirmation and submit the
+// All preset editors use the same confirmation and submit the
 // entry the administrator reviewed. Never retry a failed save as a replace.
-export function usePresetEdits(cam: Cam, enabled: boolean, saved: PresetSaved) {
+export function usePresetEdits(
+  cam: Cam,
+  enabled: boolean,
+  saved: PresetSaved,
+  canCapture = true,
+) {
   const { ask } = useNav();
   const [busy, wait] = useState(false);
   const [error, warn] = useState("");
   const generation = useRef(0);
+  const picture = useRef(0);
   useLayoutEffect(
     () => () => {
       generation.current++;
     },
     [cam.id, enabled],
   );
+  // A lost picture invalidates a pending angle confirmation. Local list
+  // operations and acknowledged writes still need to report their result.
+  useLayoutEffect(() => {
+    picture.current++;
+  }, [canCapture]);
   async function apply(edit: Change) {
-    if (!enabled || busy) return false;
+    if (
+      !enabled ||
+      busy ||
+      (!canCapture && (edit.action === "overwrite" || edit.action === "save"))
+    )
+      return false;
     const ticket = generation.current;
     warn("");
     let body;
     if ("target" in edit) {
       const { id, name } = edit.target;
       const overwrite = edit.action === "overwrite";
+      const preview = picture.current;
       const accepted = overwrite
         ? await ask(
             "Overwrite “" + name + "”?",
@@ -530,14 +551,20 @@ export function usePresetEdits(cam: Cam, enabled: boolean, saved: PresetSaved) {
           )
         : await ask(
             "Delete “" + name + "”?",
-            "This removes the preset from KamiruCho. Viewers will lose access to this position. The camera will stay where it is.",
+            "Remove this preset for " +
+              cam.name +
+              " from KamiruCho. Viewers and apps will lose access to this position. The camera stays still and your recordings are kept.",
             "Delete preset",
           );
       if (!accepted || ticket !== generation.current) return false;
+      if (overwrite && preview !== picture.current) {
+        warn("The live view changed. Check the picture before overwriting.");
+        return false;
+      }
       body = {
         action: edit.action,
         id,
-        name: overwrite ? name : undefined,
+        name,
         confirm: true,
       };
     } else body = edit;
@@ -545,7 +572,7 @@ export function usePresetEdits(cam: Cam, enabled: boolean, saved: PresetSaved) {
     try {
       const result = await api("positions/" + cam.id, body);
       if (ticket !== generation.current) return false;
-      saved(result, edit.action);
+      saved(result, edit);
       return true;
     } catch (e) {
       if (ticket === generation.current) warn((e as Error).message);
@@ -673,13 +700,23 @@ export function PresetForm({
   const match =
     !rename &&
     positions.find((p) => p.name.toLowerCase() === clean.toLowerCase());
+  const duplicate =
+    rename &&
+    positions.some(
+      (p) => p.id !== rename.id && p.name.toLowerCase() === clean.toLowerCase(),
+    );
   const { busy, error } = actions;
   async function apply(e: React.FormEvent) {
     e.preventDefault();
-    if (busy || disabled || !clean) return;
+    if (busy || disabled || !clean || duplicate) return;
     const ok = await actions.apply(
       rename
-        ? { action: "rename", id: rename.id, name: clean }
+        ? {
+            action: "rename",
+            id: rename.id,
+            previous: rename.name,
+            name: clean,
+          }
         : match
           ? { action: "overwrite", target: match }
           : { action: "save", name: clean },
@@ -712,12 +749,17 @@ export function PresetForm({
             : "KamiruCho saves the camera’s direction. Digital zoom is excluded."}
         </small>
       )}
+      {duplicate && (
+        <small role="alert">
+          That name is already in use. Choose another name.
+        </small>
+      )}
       {error && <PresetError message={error} />}
       <div className="row">
         <button
           className="primary"
           type="submit"
-          disabled={busy || disabled || !clean}
+          disabled={busy || disabled || !clean || duplicate}
         >
           {busy ? "Working…" : match ? "Overwrite" : "Save"}
         </button>

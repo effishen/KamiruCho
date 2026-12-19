@@ -53,6 +53,8 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 - Right-click or touch and hold the picture for camera actions. With the tile focused you can also press Shift+F10. **Manage camera** opens its settings for administrators. **Presets** lists the positions you may use directly from KamiruCho. Opening the list requires no camera position query. Select a position to move. Tap outside to stop.
 - **Save a new preset.** Let the camera stop. As an administrator, right-click the picture and choose **Presets → Save current as preset**. Enter a name and choose **Save**. If you enter an existing name, KamiruCho offers to overwrite it and asks for confirmation.
 - **Update a preset.** Adjust the camera, let it stop, then open **Presets** and choose **Overwrite** beside the name. Check the camera and preset in the confirmation and choose **Overwrite preset**. The name and list order stay the same. Clicking the preset’s name instead moves the camera back to that saved position.
+- **Manage saved presets.** Right-click or touch and hold the picture and choose **Presets → Manage presets**. As an administrator you can use the up and down arrows to change the order, choose **Rename → Save**, or choose **Delete → Delete preset**. The names in this panel are labels. Editing the list leaves the camera still and keeps recorded clips. Changes save immediately in KamiruCho. **Back to presets** returns to the recall menu.
+- Rename, reorder and delete work while the camera is offline if Core is reachable. **Overwrite** needs a live view and verified position support. If someone else changes the list while you edit it, use **Refresh presets** to review the current names before trying again.
 - **Adjust with the controls open.** Under **Pan and tilt → Movement options**, select a preset. Use the arrows to adjust the angle and choose **Overwrite preset**. Selecting a name here keeps the camera still until you choose **Go**. You can also save a new preset, rename one or delete one. Tap outside or press Escape to dismiss movement controls and stop an active move. When aiming, the next tap on the picture requests a step.
 - Presets use the camera's ONVIF position feedback and absolute movement. KamiruCho stores physical directions locally with the encrypted camera record. Digital zoom is separate. The preset list starts empty. Camera vendor presets stay on the device. Check the picture after a move because positioning accuracy varies.
 - If saving is unavailable, open **Presets → Check preset support**. KamiruCho checks the device identity, firmware, position ranges and current position without moving the camera. The check lasts until Core restarts. Saving a preset keeps the verified ranges with the encrypted record. After a firmware change, refresh the camera capabilities under **Manage camera**. If the position limits changed, check the view and save a new direction.
@@ -170,7 +172,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.35
+version=0.1.0-dev.36
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 
