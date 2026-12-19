@@ -232,11 +232,21 @@ export function CameraMenu({
         top +
         "px";
     };
+    // Clamp the newly populated menu before paint. Waiting for the size
+    // observer alone can briefly put a row beyond the mobile viewport.
     bound();
     const resize = new ResizeObserver(bound);
     resize.observe(menu);
     window.visualViewport?.addEventListener("resize", bound);
     window.visualViewport?.addEventListener("scroll", bound);
+    return () => {
+      resize.disconnect();
+      window.visualViewport?.removeEventListener("resize", bound);
+      window.visualViewport?.removeEventListener("scroll", bound);
+    };
+  }, [at, list, positions, editing, supported, canEdit]);
+  useLayoutEffect(() => {
+    const menu = ref.current!;
     const previous =
       returning.current &&
       menu.querySelector<HTMLButtonElement>(
@@ -246,11 +256,6 @@ export function CameraMenu({
     (
       previous || menu.querySelector<HTMLButtonElement>("button:enabled")
     )?.focus({ preventScroll: true });
-    return () => {
-      resize.disconnect();
-      window.visualViewport?.removeEventListener("resize", bound);
-      window.visualViewport?.removeEventListener("scroll", bound);
-    };
   }, [at, list]);
   useEffect(() => {
     if (!list || !cam.ptz) return;
@@ -275,10 +280,7 @@ export function CameraMenu({
   return createPortal(
     <div
       className={
-        "camera-menu" +
-        (list && canEdit && supported && positions?.length
-          ? " preset-actions"
-          : "")
+        "camera-menu" + (list && canEdit && supported ? " preset-actions" : "")
       }
       ref={ref}
       role="menu"
