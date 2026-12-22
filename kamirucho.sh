@@ -26,6 +26,7 @@ unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
 runtime="$workspace/runtime"
 settings="$workspace/config"
 certs="$workspace/certificates"
+log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 source "$PWD/packaging/service.sh"
 
 # Explain the default before doing any setup. Only a person at a terminal waits.
@@ -49,21 +50,22 @@ esac
 
 mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
 mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES" "$KAMIRU_ARCHIVE_ROOT"
-[[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] || exit 1
+[[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] ||
+    { log "archive path must be a real directory $KAMIRU_ARCHIVE_ROOT"; exit 1; }
 if [[ -s "$settings/archive" ]];then export KAMIRU_ARCHIVE="$(<"$settings/archive")";fi
 if [[ ! -e "$KAMIRU_CONFIG/tls.crt" && ! -L "$KAMIRU_CONFIG/tls.crt" ]];then
     ln -s "$(realpath --relative-to="$KAMIRU_CONFIG" "$certs")/tls.crt" "$KAMIRU_CONFIG/tls.crt"
 fi
 exec 9>"$runtime/launcher.lock"
 flock -n 9 || { echo "Another launcher is busy"; exit 1; }
-log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 bin="$CARGO_TARGET_DIR/debug/kamirucho"
 pidfile="$runtime/core.pid"
 events="$workspace/logs/core.log"
 address="$settings/address"
 if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address"; fi
 export KAMIRU_ADDR="$(<"$address")"
-[[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
+[[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] ||
+    { log "invalid IPv4 address or port in $address"; exit 1; }
 url="https://$KAMIRU_ADDR"
 running(){
     [[ -s "$pidfile" ]] && read -r pid stamp < "$pidfile" &&
@@ -76,19 +78,57 @@ source "$PWD/packaging/dependencies.sh"
 export KAMIRU_TMP="$runtime"
 if ! managed && [[ -s "$runtime/manual-release" ]];then
     release="$workspace/releases/$(<"$runtime/manual-release")"
-    verify_release "$release" || exit 1
+    verify_release "$release" || { log "manual release failed verification $release"; exit 1; }
     bin="$release/kamirucho"
     export KAMIRU_WEB="$release/web"
 fi
-ready(){ curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/ready"; }
+web_pem= web_issue=
+select_web(){
+    local info
+    url="https://$KAMIRU_ADDR"
+    web_pem= web_issue=
+    [[ -S "$KAMIRU_STATE/launcher.sock" ]] || return 0
+    if ! info=$(python3 -IB packaging/runtime.py web);then
+        web_issue="Cannot verify the web address from $KAMIRU_STATE/launcher.sock"
+        return 1
+    fi
+    [[ -n "$info" ]] || return 0
+    if [[ "$info" == '!'* ]];then web_issue=${info#!};return 1;fi
+    url="https://${info%%$'\n'*}"
+    if [[ "$info" == *$'\n'* ]];then web_pem=${info#*$'\n'};fi
+}
+web_cert(){
+    if [[ -n "$web_pem" ]];then printf '%s\n' "$web_pem";else openssl x509 -in "$KAMIRU_CONFIG/tls.crt" -outform PEM;fi
+}
+web_get(){
+    if [[ -n "$web_pem" ]];then
+        curl -q --noproxy '*' -fs --max-time 2 --cacert <(web_cert) "$@"
+    else
+        curl -q --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$@"
+    fi
+}
+ready(){ web_get "$url/ready"; }
+show_web(){
+    if [[ "$url" != "https://$KAMIRU_ADDR" ]];then log "LAN address changed. Using the current address.";fi
+    if [[ -n "$web_pem" ]];then
+        local fingerprint
+        fingerprint=$(web_cert | openssl x509 -noout -fingerprint -sha256) || return 1
+        log "verify the active HTTPS certificate before trusting it. $fingerprint"
+    fi
+    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+}
 status(){
     if managed;then service_status;return;fi
     if ! running; then log "core stopped";return 1;fi
     local version
-    if ! version=$(ready); then log "core running but not ready PID=$pid";return 1;fi
+    if ! select_web || ! version=$(ready); then
+        log "core running but not ready PID=$pid ${web_issue:-Check $address and $events.}"
+        activity
+        return 1
+    fi
     log "core ready version=$version mode=manual PID=$pid"
     activity
-    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+    show_web
 }
 stop(){
     activity
@@ -134,6 +174,7 @@ restart_core(){
 start(){
     if managed;then
         if ! systemctl is-active --quiet "$unit";then
+            log "starting $unit and waiting for HTTPS"
             service_privileges;sudo systemctl start "$unit"; service_ready
         fi
         service_status;return
@@ -147,8 +188,8 @@ start(){
     nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
     pid=$!
     printf '%s %s\n' "$pid" "$(awk '{print $22}' "/proc/$pid/stat")" > "$pidfile"
-    for _ in {1..80};do if running && ready >/dev/null;then status;return;fi;sleep .15;done
-    log "startup failed, inspect core.log";return 1
+    for _ in {1..80};do if running && select_web && ready >/dev/null;then status;return;fi;sleep .15;done
+    log "HTTPS is not ready. ${web_issue:-Check $events.}";activity;return 1
 }
 confirm(){
     local reply
@@ -234,6 +275,9 @@ case "$*" in
     --update) update_source prepare;;
     "--update --force-restart"|"--force-restart --update") update_source restart;;
     status) status;;
+    certificate)
+        select_web && ready >/dev/null || { log "${web_issue:-HTTPS is not ready.}" >&2;exit 1; }
+        web_cert;;
     stop) stop;;
     restart|--force-restart) restart_core;;
     --install-service) prerequisites build fix;service_install;;
@@ -259,10 +303,12 @@ case "$*" in
             gst-inspect-1.0 "$component" >/dev/null || { log "missing GStreamer component $component";exit 1; }
         done
         log "media components present"
-        openssl x509 -checkend 86400 -in "$KAMIRU_CONFIG/tls.crt" -noout >/dev/null
+        select_web || { log "$web_issue";exit 1; }
+        web_cert | openssl x509 -checkend 86400 -noout >/dev/null ||
+            { log "check the active HTTPS certificate and expiry date";exit 1; }
         log "local certificate valid for at least one day"
         if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|certificate|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac

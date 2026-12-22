@@ -1,8 +1,11 @@
 """Read aggregate status from the local service or check legacy rollback safety."""
+from ipaddress import IPv4Address, IPv4Network
 import json
 import os
 from pathlib import Path
+import re
 import socket
+import subprocess
 import sqlite3
 import sys
 import time
@@ -25,6 +28,54 @@ def read_status(root):
     if "confirmed" in result and result["confirmed"] > min(result["continuous"], result["recordings"]):
         raise ValueError("invalid confirmations")
     return result, fields
+
+
+# The service can bind a replacement IP before an operator logs in. Only
+# accept a single public leaf with the same key as the installed certificate.
+def web_endpoint(web):
+    if web is None:  # Older Cores use the configured URL and certificate.
+        return
+    if not web.get("address"):
+        reasons = {
+            "settling": "Waiting for the LAN address to settle.",
+            "unavailable": "Waiting for a private address on the saved LAN.",
+            "ambiguous": "Multiple LAN addresses match. Check the configured address.",
+            "inventory": "Cannot list LAN addresses. Check iproute2.",
+            "busy": "The HTTPS port is in use. Check the listening services.",
+            "bind": "Cannot open the HTTPS port. Check the address and port.",
+            "certificate": "Check the TLS certificate, its dates and its IP addresses.",
+            "settings": "Cannot save the web settings. Check the database and free space.",
+        }
+        print("!" + reasons.get(web.get("issue"), "Waiting for the web server."))
+        return
+    address, port = web["address"].split(":")
+    preferred, original_port = os.environ["KAMIRU_ADDR"].split(":")
+    ip = IPv4Address(address)
+    if port != original_port or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError("port")
+    if address != preferred and (IPv4Address(preferred).is_loopback or
+            not any(ip in IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
+        raise ValueError("address")
+    pem = web.get("pem")
+    if pem:
+        if not re.fullmatch(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n?", pem):
+            raise ValueError("public certificate")
+        def public_key(data):
+            return subprocess.check_output(
+                ["/usr/bin/openssl", "x509", "-noout", "-pubkey"],
+                input=data, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        original = Path(os.environ["KAMIRU_CONFIG"]) / "tls.crt"
+        if public_key(pem.encode("ascii")) != public_key(original.read_bytes()):
+            raise ValueError("TLS key")
+    print(f"{ip}:{port}")
+    if pem:
+        print(pem.rstrip())
+
+
+def web(root):
+    status, _ = read_status(root)
+    web_endpoint(status.get("web"))
 
 
 def activity(root):
@@ -124,7 +175,7 @@ def legacy(root):
 if __name__ == "__main__":
     try:
         commands = {
-            "activity": activity, "continuous": continuous, "confirm": confirm,
+            "web": web, "activity": activity, "continuous": continuous, "confirm": confirm,
             "legacy": legacy, "extensions": extensions, "camera": camera, "windows": windows,
         }
         commands[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))

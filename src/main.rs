@@ -13,6 +13,7 @@ mod host;
 mod launcher;
 mod layout;
 mod media;
+mod network;
 mod onvif;
 mod package;
 mod preferences;
@@ -142,7 +143,7 @@ struct App {
     frames: frames::Pool,
     recording: recording::Manager,
     host: host::Host,
-    public_cert: String,
+    endpoint: Mutex<network::Endpoint>,
     sessions: Mutex<HashMap<String, Session>>,
     controls: Controls,
     hash: String,
@@ -590,32 +591,24 @@ async fn main() {
     }
 }
 async fn run() -> Result<()> {
-    use axum_server::tls_openssl::OpenSSLConfig;
-    use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod, SslVersion};
     let root = PathBuf::from(std::env::var("KAMIRU_STATE")?);
     let conf = PathBuf::from(std::env::var("KAMIRU_CONFIG")?);
-    let addr: SocketAddr = std::env::var("KAMIRU_ADDR")?.parse()?;
-    if !matches!(addr.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {
-        return err("nonlocal");
-    }
+    let network = network::Network::load(&conf).inspect_err(|_| {
+        log(
+            "startup.https",
+            "check the private IPv4 address, port, certificate and TLS key",
+        );
+    })?;
     let lock = std::fs::File::create(root.join("instance.lock"))?;
     lock.try_lock()?;
     gstreamer::init()?;
-    let mut tls = SslAcceptor::mozilla_intermediate_v5(SslMethod::tls())?;
-    tls.set_min_proto_version(Some(SslVersion::TLS1_3))?;
-    tls.set_groups_list("X25519MLKEM768:X25519:P-256")?;
-    let leaf = openssl::x509::X509::from_pem(&std::fs::read(conf.join("tls.crt"))?)?;
-    tls.set_certificate(&leaf)?;
-    tls.set_private_key_file(conf.join("tls.key"), SslFiletype::PEM)?;
-    tls.check_private_key()?;
-    let config = OpenSSLConfig::from_acceptor(Arc::new(tls.build()));
     let db = store::Store::open(&root, &conf)?;
     db.cameras()?;
     audit::start(&root)?;
     let app = Arc::new(App {
         started: Instant::now(),
         host: Default::default(),
-        public_cert: String::from_utf8(leaf.to_pem()?)?,
+        endpoint: Default::default(),
         recording: recording::Manager::load(&db, &root),
         state: root,
         previews: Default::default(),
@@ -681,29 +674,20 @@ async fn run() -> Result<()> {
             }
             r
         })).with_state(app.clone());
-    let handle = axum_server::Handle::new();
-    let shutdown = handle.clone();
-    let stopping = app.clone();
-    tokio::spawn(async move {
-        let mut term =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}}
-        log("shutdown.requested", "core");
-        stopping.revision.send_replace(0);
-        shutdown.graceful_shutdown(Some(Duration::from_secs(4)));
-        stopping.controls.stop(None).await;
-    });
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     launcher::status(&app)?;
     app.host.boot(&app.db).await?;
     recording::boot(&app);
     host::kamiru_api::start(&app)?;
     host::vision::start(&app);
     host::automation::start(&app);
-    log("startup.bind", env!("CARGO_PKG_VERSION"));
-    axum_server::bind_openssl(addr, config)
-        .handle(handle)
-        .serve(router.into_make_service())
-        .await?;
+    network
+        .serve(&app, router, async {
+            tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+            log("shutdown.requested", "core");
+            app.revision.send_replace(0);
+        })
+        .await;
     app.controls.stop(None).await;
     app.host.shutdown().await;
     app.recording.shutdown().await;

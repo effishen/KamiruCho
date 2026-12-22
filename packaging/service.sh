@@ -15,12 +15,15 @@ service_ready(){
     local attempt expected=""
     if [[ -f "$appdir/current/VERSION" ]];then expected=$(<"$appdir/current/VERSION");fi
     for attempt in {1..80}; do
-        if systemctl is-active --quiet "$unit" && running_version=$(ready) && [[ -z "$expected" || "$running_version" == "$expected" ]] &&
-           curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/" -o /dev/null; then
+        if systemctl is-active --quiet "$unit" && select_web && running_version=$(ready) && [[ -z "$expected" || "$running_version" == "$expected" ]] &&
+           web_get "$url/" -o /dev/null; then
             return 0
         fi
         sleep .2
     done
+    log "HTTPS startup timed out. ${web_issue:-Check $settings/service.env and $address.}"
+    log "Check the service log with journalctl -u $unit -b -n 30 --no-pager"
+    activity
     return 1
 }
 activity(){
@@ -59,8 +62,10 @@ service_status(){
     active=$(systemctl show -p ActiveState --value "$unit")
     boot=$(systemctl is-enabled "$unit" 2>/dev/null || true)
     pid=$(systemctl show -p MainPID --value "$unit")
-    if [[ "$active" != active ]] || ! version=$(ready); then
+    if [[ "$active" != active ]] || ! select_web || ! version=$(ready); then
         log "service state=$active boot=$boot readiness=unavailable"
+        log "${web_issue:-Check $settings/service.env, $address and journalctl -u $unit -b -n 30 --no-pager}"
+        activity
         return 1
     fi
     log "core ready version=$version mode=systemd PID=$pid boot=$boot"
@@ -72,7 +77,7 @@ service_status(){
             log "prepared version=$(<"$appdir/$pending/VERSION") build=${pending:0:12}"
         fi
     fi
-    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+    show_web
 }
 # Prepare a self-contained binary and matching static assets without touching
 # the current release. Bind the candidate ID to all files, not a branch name.

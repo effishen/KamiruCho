@@ -26,7 +26,7 @@ The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` 
 
 ```sh
 ./kamirucho.sh status
-openssl x509 -in certificates/tls.crt -noout -fingerprint -sha256
+./kamirucho.sh certificate | openssl x509 -noout -fingerprint -sha256
 ```
 
 Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `secrets/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
@@ -139,6 +139,20 @@ For a consistent backup, stop Core first. Protect the backup like the live works
 
 Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registration. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
 
+### If you change the server address or hostname
+
+Keep the same workspace. Run `./kamirucho.sh status` on the server to see the current HTTPS address. The Ubuntu service can recover at boot without a terminal. The same check runs during manual operation.
+
+- Core keeps the configured port and uses the configured IPv4 address when available. A loopback installation stays on loopback.
+- If a LAN address disappears, Core looks for one primary private address on the saved interface. On the first upgrade, it uses the old subnet to identify the LAN. Secondary addresses are excluded from this search.
+- If there is no clear choice, the web server waits and checks again. Run `ip -4 addr` and `./kamirucho.sh status` to see the addresses and the reason for the wait. Camera workers continue to run. They still need network access to the cameras to save clips.
+
+The default certificate uses the existing TLS key. When Core replaces the certificate for a changed address or hostname, it saves the public certificate and LAN selection in the existing settings database. The original certificate and service files stay in place. The hostname must resolve on your network to work in a browser.
+
+Check the new fingerprint on the host before you trust it. Run `./kamirucho.sh certificate` for the active public certificate. Update clients that pin the old certificate. If you supplied a CA-issued certificate, make sure it covers the new IP address.
+
+After a network outage, check `continuous`, `confirmed` and `overdue` in the status output. Confirm that each continuous camera has saved a fresh clip.
+
 ## Operation
 
 ```sh
@@ -172,7 +186,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 **Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
 
 ```sh
-version=0.1.0-dev.37
+version=0.1.0-dev.38
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 

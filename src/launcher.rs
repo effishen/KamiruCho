@@ -65,6 +65,7 @@ pub fn snapshot(a: &App) -> Result<Value> {
         .count();
     Ok(json!({
         "version":env!("CARGO_PKG_VERSION"),"uptime":a.started.elapsed().as_secs(),
+        "web":a.endpoint.lock().unwrap().status(),
         "cameras":cams.len(),"users":users,"sessions":active,"subscriptions":subscribers,
         "apps":a.host.external_activity().0,"recordings":recording.recording,
         "continuous":recording.continuous,"confirmed":recording.confirmed,"overdue":recording.overdue,

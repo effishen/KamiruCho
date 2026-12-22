@@ -647,7 +647,7 @@ pub async fn admin(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Admin>
     let api = &a.host.kamiru_api;
     match req {
         Admin::State {} => Ok(Json(state(&a)?)),
-        Admin::Certificate {} => Ok(Json(json!({"pem":a.public_cert}))),
+        Admin::Certificate {} => Ok(Json(json!({"pem":a.endpoint.lock().unwrap().certificate}))),
         Admin::Configure { enabled, revision } => {
             let mut registry = api.0.lock().unwrap();
             if registry.revision != revision {

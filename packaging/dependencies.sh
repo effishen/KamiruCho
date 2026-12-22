@@ -12,6 +12,7 @@ prerequisites(){
         runtime) ;;
         *) return 2;;
     esac
+    if [[ "$profile" == build || "$profile" == runtime ]];then packages+=(iproute2);fi
     command -v dpkg-query >/dev/null || { log "Ubuntu package checks unavailable";return 1; }
     for name in "${packages[@]}";do
         if [[ "$(dpkg-query -W -f='${Status}' "$name" 2>/dev/null || true)" != "install ok installed" ]];then
