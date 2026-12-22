@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.38 · Development preview
+
+- Core follows a changed private LAN address at boot and during use. It keeps the camera workers running while it waits for the network.
+- Run `./kamirucho.sh status` for the current address and `./kamirucho.sh certificate` for the active HTTPS certificate. Check the fingerprint after an address or hostname change.
+- The launcher now explains startup timeouts, address conflicts and invalid local paths.
+
 ## 0.1.0-dev.37 · Development preview
 
 - Open **Save/Manage Presets** from the joystick’s centre settings button or from **Presets** on the camera’s right-click menu.

@@ -58,15 +58,6 @@ fn response(bytes: &[u8], source: Ipv4Addr, id: &str) -> Option<u16> {
     }
     None
 }
-fn local() -> Option<Ipv4Addr> {
-    if let SocketAddr::V4(addr) = std::env::var("KAMIRU_ADDR").ok()?.parse().ok()?
-        && addr.ip().is_private()
-    {
-        Some(*addr.ip())
-    } else {
-        None
-    }
-}
 pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Request>) -> Reply {
     session(&a, &h)?.require_admin()?;
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -89,7 +80,13 @@ pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Req
         r#"<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><s:Header><a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action><a:MessageID>{id}</a:MessageID><a:ReplyTo><a:Address>http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</a:Address></a:ReplyTo><a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To></s:Header><s:Body><d:Probe>{types}</d:Probe></s:Body></s:Envelope>"#
     );
     let bind = if req.multicast {
-        local().ok_or(BAD)?
+        *a.endpoint
+            .lock()
+            .unwrap()
+            .address
+            .filter(|addr| addr.ip().is_private())
+            .ok_or(BAD)?
+            .ip()
     } else {
         Ipv4Addr::UNSPECIFIED
     };
