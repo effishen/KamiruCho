@@ -26,6 +26,7 @@ unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
 runtime="$workspace/runtime"
 settings="$workspace/config"
 certs="$workspace/certificates"
+log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 source "$PWD/packaging/service.sh"
 
 # Explain the default before doing any setup. Only a person at a terminal waits.
@@ -42,11 +43,27 @@ manual_start_notice(){
         sleep 3
     fi
 }
+source "$PWD/packaging/recovery.sh"
+case "$*" in
+    --help|-h)
+        log "run $0 to start or manage Core. Use status, stop, restart or --update."
+        log "service options --install-service, --uninstall-service, --repair-service, --fresh-service"
+        log "use --repair-service and --fresh-service only for an incomplete installation";exit 0;;
+    ""|start|--no-update|--foreground|restart|--force-restart|--install-service|--repair-service|--fresh-service|--uninstall-service|status|doctor|"doctor --fix")
+        choose_recovery "$@";;
+esac
 case "$*" in
     ""|start|--no-update|--foreground|restart|--force-restart)
         if ! managed;then manual_start_notice "${1:-}";fi;;
 esac
 
+if [[ "$recovery" == cleanup ]];then
+    mkdir -p "$runtime"
+    exec 9>>"$runtime/launcher.lock"
+    flock -n 9 || { log "another launcher is busy";exit 1; }
+    remove_registration
+    exit 0
+fi
 mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
 mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES" "$KAMIRU_ARCHIVE_ROOT"
 [[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] || exit 1
@@ -56,11 +73,19 @@ if [[ ! -e "$KAMIRU_CONFIG/tls.crt" && ! -L "$KAMIRU_CONFIG/tls.crt" ]];then
 fi
 exec 9>"$runtime/launcher.lock"
 flock -n 9 || { echo "Another launcher is busy"; exit 1; }
-log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 bin="$CARGO_TARGET_DIR/debug/kamirucho"
 pidfile="$runtime/core.pid"
 events="$workspace/logs/core.log"
 address="$settings/address"
+if [[ -n "$recovery" ]];then
+    recovery_check
+    recovery_addr="$KAMIRU_ADDR"
+    # A truncated operator file must not block an address chosen for recovery.
+    if [[ -e "$address" && ! "$(<"$address")" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]];then
+        log "restore the selected address in $address"
+        printf '%s\n' "$recovery_addr" > "$address"
+    fi
+fi
 if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address"; fi
 export KAMIRU_ADDR="$(<"$address")"
 [[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
@@ -101,6 +126,9 @@ stop(){
 build(){
     prerequisites build fix
     if managed;then prepare_service;return;fi
+    build_manual
+}
+build_manual(){
     log "building Core"
     cargo build --locked -j 2 --quiet
     log "building web interface"
@@ -196,6 +224,25 @@ update_source(){
     fi
     if [[ "$mode" == restart ]];then restart_core;fi
 }
+if [[ -n "$recovery" ]];then
+    if running;then log "manual Core is running. Stop it before service recovery.";exit 1;fi
+    export KAMIRU_ADDR="$recovery_addr"
+    url="https://$KAMIRU_ADDR"
+    case "$recovery" in
+        repair) repair_service;;
+        fresh)
+            prerequisites build fix
+            # Do not discard the registration if this checkout cannot build.
+            build_manual
+            fresh_workspace
+            remove_registration
+            log "write $address and initialise new accounts and keys in $KAMIRU_CONFIG"
+            printf '%s\n' "$KAMIRU_ADDR" > "$address"
+            start start
+            service_install;;
+    esac
+    exit 0
+fi
 if [[ "${1:-}" == --verify && $# == 2 ]];then
     file=$(realpath -e -- "$invocation/$2" 2>/dev/null || true)
     if [[ "$2" == /* ]];then file=$2;fi
