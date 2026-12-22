@@ -89,9 +89,19 @@ prepare_service(){
     "$stage/kamirucho" --check-state
     (cd "$stage"; sha256sum kamirucho VERSION web/index.html web/assets/* > SHA256SUMS)
     sum=$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)
+    if [[ -L "$appdir/$sum" ]];then log "unexpected release link at $appdir/$sum";return 1;fi
     if [[ ! -d "$appdir/$sum" ]];then
         mv -T "$stage" "$appdir/$sum"
     else
+        if [[ "${recovery:-}" == repair ]];then
+            recovery_check
+            # A build can have exactly the same ID as the incomplete release.
+            # Fill gaps only. The checks below still reject changed files.
+            [[ -z "$(find "$appdir/$sum" -type l -print -quit)" ]] ||
+                { log "unexpected links in $appdir/$sum";return 1; }
+            log "copy missing files from $stage to $appdir/$sum"
+            cp -Rn "$stage/." "$appdir/$sum/"
+        fi
         (cd "$appdir/$sum"; sha256sum --quiet -c SHA256SUMS)
         # Remove only generated duplicate files from this build.
         unlink "$stage/VERSION";unlink "$stage/kamirucho"; unlink "$stage/SHA256SUMS"; unlink "$stage/web/index.html"

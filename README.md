@@ -127,6 +127,21 @@ Start in manual mode once to initialise the configuration. Run the launcher from
 
 The launcher builds an optimised release and enables a non-root systemd service. Manual and service modes share the same database and keys. The service only sees selected workspace directories through temporary mounts. Startup works without a build, GitHub or a user session. Linux manages the service registration, service account, transient runtime mounts and journal.
 
+### Recover an incomplete service
+
+If you clone KamiruCho again at the same path, systemd can still have the old registration. Run `./kamirucho.sh` as the usual operator. When a required file is missing, the launcher shows its path and offers these choices.
+
+| Key | Action | Direct command |
+|---|---|---|
+| R | Repair the generated service settings or rebuild the missing release. Keep the existing database, accounts and keys. | `./kamirucho.sh --repair-service` |
+| C | Disable and remove the service registration. Keep the workspace files. | `./kamirucho.sh --uninstall-service` |
+| F | Start a new installation in an empty workspace. Initialise Core, then install the service and enable it at boot. | `./kamirucho.sh --fresh-service` |
+| Q or Enter | Quit without changes. | |
+
+For **F**, enter the private IPv4 address and port of the server or press Enter to accept the displayed address. The default for a new checkout is `127.0.0.1:8443`. For the direct command, set `KAMIRU_ADDR` first to use a LAN address. Fresh installation stops if it finds data, keys, certificates, releases or recordings. It never clears those files.
+
+The launcher checks that the registration belongs to this workspace. It can stop a pending automatic restart when no process is running. If the service is running, check `systemctl status kamirucho.service` before you stop it. Without a terminal, a normal start reports the missing file and exits. Use an explicit command to select a recovery action.
+
 | Workspace path | Contents |
 |---|---|
 | `config/`, `certificates/`, `secrets/` | Local settings, public certificate, keys and administrator credentials |
