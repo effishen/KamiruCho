@@ -26,7 +26,12 @@ select_folders(){
             log "reconnect $preferred before starting. This host already has a portable installation."
             return 1
         fi
-        if [[ -s "$checkout/data/core.sqlite" || -e "$checkout/secrets/vault.key" ||
+        # An old PID file or empty recording folder can survive Fresh.
+        if [[ -s "$home/data/core.sqlite" && -f "$registration" &&
+              ! -s "$checkout/data/core.sqlite" && ! -e "$checkout/secrets/vault.key" ]] &&
+           grep -Fqx "# KamiruCho workspace $home" "$registration";then
+            workspace="$home"
+        elif [[ -s "$checkout/data/core.sqlite" || -e "$checkout/secrets/vault.key" ||
               -e "$checkout/runtime/core.pid" || -e "$checkout/releases/current" ||
               -d "$checkout/media/recordings" || -d "$checkout/media/archive" || -d "$checkout/data/recordings" ]] || managed;then
             if [[ -s "$home/data/core.sqlite" ]];then

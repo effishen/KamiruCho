@@ -74,25 +74,33 @@ service_status(){
 }
 # Prepare a self-contained binary and matching static assets without touching
 # the current release. Bind the candidate ID to all files, not a branch name.
-prepare_service(){
-    local stage sum
-    log "building optimised Core and web bundle"
+build_service_bundle(){
+    local stage=$1
+    log "building optimised Core and web bundle in $stage"
     cargo build --release --locked --quiet -j 2
-    mkdir -p "$appdir"
-    stage=$(mktemp -d "$runtime/stage.XXXXXXXX")
     (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund
       corepack npm@11.12.0 run build -- --outDir "$stage/web")
     install -m 0700 "$CARGO_TARGET_DIR/release/kamirucho" "$stage/kamirucho"
     "$stage/kamirucho" --version > "$stage/VERSION"
     "$stage/kamirucho" --check-state
     (cd "$stage"; sha256sum kamirucho VERSION web/index.html web/assets/* > SHA256SUMS)
+    log "build complete. Verify $stage/SHA256SUMS"
+    (cd "$stage"; sha256sum --quiet -c SHA256SUMS)
+}
+prepare_service(){
+    local stage=${1:-} sum
+    if [[ -z "$stage" ]];then
+        stage=$(mktemp -d "$runtime/stage.XXXXXXXX")
+        build_service_bundle "$stage"
+    fi
+    mkdir -p "$appdir"
     sum=$(sha256sum "$stage/SHA256SUMS" | cut -d' ' -f1)
     if [[ -L "$appdir/$sum" ]];then log "unexpected release link at $appdir/$sum";return 1;fi
     if [[ ! -d "$appdir/$sum" ]];then
         mv -T "$stage" "$appdir/$sum"
     else
         if [[ "${recovery:-}" == repair ]];then
-            recovery_check
+            recovery_check confirmed
             # A build can have exactly the same ID as the incomplete release.
             # Fill gaps only. The checks below still reject changed files.
             [[ -z "$(find "$appdir/$sum" -type l -print -quit)" ]] ||
@@ -197,8 +205,14 @@ service_install(){
     elif [[ "$(getent passwd kamirucho | cut -d: -f7)" != /usr/sbin/nologin || "$(id -gn kamirucho)" != kamirucho ]];then
         log "existing account is not the service account";return 1
     fi
-    prepare_service
+    prepare_service "${1:-}"
     stage_release
+    if [[ -n "${1:-}" ]];then
+        # The first manual process is running the same bundle we just moved.
+        bin="$candidate/kamirucho"
+        export KAMIRU_WEB="$candidate/web"
+        printf '%s\n' "${candidate##*/}" > "$runtime/manual-release"
+    fi
     compatible_release "$candidate"
     register_service
 }

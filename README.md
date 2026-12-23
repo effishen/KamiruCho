@@ -156,7 +156,7 @@ The launcher builds an optimised release and enables a non-root systemd service.
 
 ### Recover an incomplete service
 
-A legacy installation can leave a registration tied to a deleted checkout. Clone the source again at the same path to recover it. Run `./kamirucho.sh` as the usual operator. When a required file is missing, the launcher shows its path and offers these choices.
+A legacy installation can leave a registration tied to a deleted checkout. Clone the source again at the same path to recover it. Run `./kamirucho.sh` as the usual operator. The launcher shows the missing file, checks the registered service and offers the actions available for your files.
 
 | Key | Action | Direct command |
 |---|---|---|
@@ -165,9 +165,11 @@ A legacy installation can leave a registration tied to a deleted checkout. Clone
 | F | Start a new installation in an empty workspace. Initialise Core, then install the service and enable it at boot. | `./kamirucho.sh --fresh-service` |
 | Q or Enter | Quit without changes. | |
 
-For **F**, enter the private IPv4 address and port of the server or press Enter to accept the displayed address. The default for a new checkout is `127.0.0.1:8443`. For the direct command, set `KAMIRU_ADDR` first to use a LAN address. Fresh installation stops if it finds data, keys, certificates, releases or recordings. It never clears those files.
+If the service is running, the launcher shows its process ID. After you choose an action, enter **y** to let the launcher stop that instance. Press Enter to cancel. Stopping interrupts recording and disconnects viewers. If you still need files from a deleted installation, cancel before stopping the process.
 
-The launcher checks that the registration belongs to this workspace. It can stop a pending automatic restart when no process is running. If the service is running, check `systemctl status kamirucho.service` before you stop it. Without a terminal, a normal start reports the missing file and exits. Use an explicit command to select a recovery action.
+For **F**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/.local/share/kamirucho` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
+
+For the direct Fresh command, set `KAMIRU_ADDR` first to use a LAN address. Unattended recovery cannot stop a running instance. If the service or registration changes during setup, run the launcher again to review its current state.
 
 Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registration. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
 

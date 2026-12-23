@@ -3,9 +3,16 @@
 recovery=
 missing=
 registration_id=
+recovery_root=
+recovery_instance=
+confirmed_instance=
 
 service_incomplete(){
+    # Fresh may be preparing a replacement outside the legacy checkout.
     local file
+    if [[ -n "$recovery_root" ]];then
+        local workspace="$recovery_root" settings="$recovery_root/config" appdir="$recovery_root/releases"
+    fi
     missing=
     for file in "$settings/service.env" "$settings/address" "$appdir/current/kamirucho" \
         "$appdir/current/web/index.html" "$appdir/current/SHA256SUMS" \
@@ -15,14 +22,15 @@ service_incomplete(){
     return 1
 }
 
-# Check the unit again under the launcher lock and before any privileged
-# change. A working instance, a different checkout and an unknown state
-# must never be treated as an abandoned registration.
+# Inspect the exact unit systemd loaded. The default check requires a stopped
+# service. Only the recovery menu can authorize a particular live invocation.
 recovery_check(){
-    local fragment state pid substate
+    local fragment state pid substate invocation
+    local workspace="${recovery_root:-$workspace}"
+    recovery_instance=
     if ! managed || [[ -L "$registration" ]] ||
         ! grep -Fqx 'User=kamirucho' "$registration" ||
-        ! grep -Fqx "EnvironmentFile=$settings/service.env" "$registration" ||
+        ! grep -Fqx "EnvironmentFile=$workspace/config/service.env" "$registration" ||
         ! grep -Fqx 'ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho' "$registration" ||
         [[ "$(sha256sum "$registration")" != "$registration_id" ]];then
         log "cannot verify the registration for $workspace at $registration"
@@ -35,35 +43,96 @@ recovery_check(){
         log "cannot verify $registration with systemd. Check systemctl status $unit"
         return 1
     fi
-    # Restart=on-failure can leave an incomplete unit waiting for another try.
-    if [[ "$pid" == 0 && "$state" == activating && "$substate" == auto-restart ]];then return 0;fi
-    if [[ "$pid" != 0 || ( "$state" != inactive && "$state" != failed ) ]];then
-        log "$unit is $state. Check systemctl status $unit and stop it before recovery."
+    if [[ "$pid" == 0 && ( "$state" == inactive || "$state" == failed ) ]];then return 0;fi
+    if [[ "$pid" == 0 && "$state" == activating && "$substate" == auto-restart && "${1:-}" != stopped ]];then
+        recovery_instance=retry
+        return 0
+    fi
+    if [[ "$state" == active && "$substate" == running && "$pid" =~ ^[1-9][0-9]*$ ]] &&
+        invocation=$(systemctl show -p InvocationID --value "$unit") &&
+        [[ "$invocation" =~ ^[[:xdigit:]]{32}$ ]];then
+        recovery_instance="$pid:$invocation"
+        case "${1:-}" in
+            inspect) log "$unit is running with PID=$pid";return 0;;
+            confirmed) if [[ "$recovery_instance" == "$confirmed_instance" ]];then return 0;fi;;
+        esac
+    fi
+    log "cannot verify a safe stop for $unit (state=$state, PID=$pid). Run $0 again to check the service."
+    return 1
+}
+
+confirm_recovery_stop(){
+    local answer
+    [[ -n "$recovery_instance" && "$recovery_instance" != retry ]] || return 0
+    if [[ ! -t 0 ]];then
+        log "$unit is running. Run $0 in a terminal to review the stop. No service changes made."
         return 1
+    fi
+    log "Stopping the service disconnects viewers and interrupts recording."
+    if [[ "$recovery" == fresh ]];then
+        log "Fresh creates new accounts and keys. If you need data from the old process, cancel now."
+    fi
+    log "ACTION REQUIRED Stop $unit (PID=${recovery_instance%%:*}) and continue with $recovery? Type y to continue or press Enter to cancel."
+    if ! read -r answer || [[ "$answer" != y && "$answer" != Y ]];then
+        log "recovery cancelled. The service is still running."
+        exit 0
+    fi
+    confirmed_instance=$recovery_instance
+}
+
+# Call under the launcher lock, after checking the data and any replacement
+# build. Approval for one process must never stop a replacement process.
+stop_for_recovery(){
+    recovery_check confirmed
+    if [[ -n "$recovery_instance" || "$recovery" == repair ]];then
+        log "stop $unit for $recovery and wait for shutdown"
+        sudo systemctl stop "$unit" || { log "could not stop $unit. Registration preserved.";return 1; }
+        recovery_check stopped
     fi
 }
 
-fresh_workspace(){
-    local dir entry
-    if [[ -e "$settings/archive" || -L "$settings/archive" ]];then
-        log "existing archive setting at $settings/archive. Use Repair or an empty workspace."
+empty_installation(){
+    local root=$1 dir entry
+    if [[ -e "$root/config/archive" || -L "$root/config/archive" ]];then
+        log "existing archive setting at $root/config/archive. Use Repair or an empty workspace."
         return 1
     fi
-    for dir in "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$certs" "$appdir" "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT";do
+    for dir in "$root"/{data,secrets,certificates,releases,media/recordings,media/archive};do
         if [[ -L "$dir" || ( -e "$dir" && ! -d "$dir" ) ]];then
             log "unexpected path $dir. Fresh installation cancelled."
             return 1
         fi
         [[ -d "$dir" ]] || continue
         # A failed first launch can leave just the link to a future certificate.
-        if [[ "$dir" == "$KAMIRU_CONFIG" && -L "$dir/tls.crt" && ! -e "$dir/tls.crt" &&
+        if [[ "$dir" == "$root/secrets" && -L "$dir/tls.crt" && ! -e "$dir/tls.crt" &&
             "$(readlink "$dir/tls.crt")" == ../certificates/tls.crt ]];then
             entry=$(find "$dir" -mindepth 1 -maxdepth 1 ! -name tls.crt -print -quit) || return 1
         else
             entry=$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit) || return 1
         fi
         if [[ -n "$entry" ]];then
-            log "existing files in $dir. Use Repair or an empty workspace. No files removed."
+            log "Fresh unavailable. Existing files in $dir will be kept."
+            return 1
+        fi
+    done
+}
+
+fresh_workspace(){
+    local original="${recovery_root:-$workspace}" installed="$HOME/.local/share/kamirucho"
+    empty_installation "$original" || return 1
+    if [[ "$original" != "$installed" ]];then empty_installation "$installed" || return 1;fi
+    if [[ -e "$installed/runtime/portable" || -L "$HOME/KamiruChoData" ||
+        -e "$HOME/KamiruChoData/config/portable.json" ]];then
+        log "portable data found. Run $0 again to check $HOME/KamiruChoData."
+        return 1
+    fi
+}
+
+repair_files(){
+    local file
+    for file in "$KAMIRU_STATE/core.sqlite" "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt";do
+        if [[ ! -f "$file" || ! -s "$file" ]];then
+            log "Repair unavailable. Missing or empty file $file."
             return 1
         fi
     done
@@ -105,8 +174,24 @@ PY
     export KAMIRU_ADDR="$addr"
 }
 
+recovery_paths(){
+    local root=$1 path
+    for path in "$root" "$root"/{runtime,config,media,releases,data,secrets,certificates};do
+        if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]];then
+            log "expected a real directory at $path. Recovery cancelled."
+            return 1
+        fi
+    done
+    for path in "$root/runtime/launcher.lock" "$root/config"/{address,service.env,"$unit"};do
+        if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]];then
+            log "unexpected file at $path. Recovery cancelled."
+            return 1
+        fi
+    done
+}
+
 choose_recovery(){
-    local key
+    local key repair_available=yes fresh_available=yes
     if ! managed || ! service_incomplete;then
         case "$*" in
             --repair-service|--fresh-service)
@@ -118,6 +203,9 @@ choose_recovery(){
     registration_id=$(sha256sum "$registration")
     log "existing $unit registration at $registration"
     log "installation file missing or empty $missing"
+    recovery_paths "$workspace"
+    if [[ "$host" != "$workspace" ]];then recovery_paths "$host";fi
+    recovery_check inspect
     case "$*" in
         --uninstall-service) recovery=cleanup;;
         --repair-service) recovery=repair;;
@@ -130,12 +218,14 @@ choose_recovery(){
                 log "run $0 in a terminal for recovery. No service changes made."
                 exit 1
             fi
+            if ! repair_files;then repair_available=no;fi
+            if ! fresh_workspace;then fresh_available=no;fi
             while :;do
-                log "[R] Repair service using existing accounts and camera settings"
+                if [[ "$repair_available" == yes ]];then log "[R] Repair service using existing accounts and camera settings";fi
                 log "[C] Clean up only the service registration"
-                log "[F] Fresh installation in an empty workspace and start at boot"
+                if [[ "$fresh_available" == yes ]];then log "[F] Fresh installation in an empty workspace and start at boot";fi
                 log "[Q] Quit without changes"
-                log "ACTION REQUIRED Choose R, C, F or Q. Press Enter to quit."
+                log "ACTION REQUIRED Choose an available action. Press Enter to quit."
                 read -r key || exit 0
                 case "$key" in
                     r|R) recovery=repair;break;;
@@ -146,42 +236,53 @@ choose_recovery(){
                 esac
             done;;
     esac
-    local path
-    for path in "$runtime" "$settings" "$workspace/media" "$appdir" "$workspace/data" "$workspace/secrets" "$certs";do
-        if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]];then
-            log "expected a real directory at $path. Recovery cancelled."
-            return 1
-        fi
-    done
-    for path in "$runtime/launcher.lock" "$settings/address" "$settings/service.env" "$settings/$unit";do
-        if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]];then
-            log "unexpected file at $path. Recovery cancelled."
-            return 1
-        fi
-    done
-    recovery_check
     if [[ "$recovery" != cleanup ]];then
         [[ "$KAMIRU_STATE" == "$workspace/data" && "$KAMIRU_CONFIG" == "$workspace/secrets" ]] ||
             { log "service recovery needs the default data and secrets paths in $workspace";return 1; }
         if [[ "$recovery" == fresh ]];then
+            recovery_paths "$HOME/.local/share/kamirucho"
             fresh_workspace
-        elif [[ ! -s "$KAMIRU_STATE/core.sqlite" ]];then
-            log "cannot repair without $KAMIRU_STATE/core.sqlite. Choose F for an empty checkout."
-            return 1
+        else
+            repair_files
         fi
-        recovery_address "${1:-}"
     fi
+    confirm_recovery_stop
+    if [[ "$recovery" != cleanup ]];then recovery_address "${1:-}";fi
+}
+
+# Keep the old unit identity for verification until removal. The fresh build
+# and initial state belong to the same home as an ordinary new installation.
+prepare_fresh_home(){
+    local installed="$HOME/.local/share/kamirucho"
+    if [[ "$workspace" == "$installed" ]];then return 0;fi
+    recovery_root="$workspace"
+    if [[ -d "$runtime" ]];then
+        exec 8>>"$runtime/launcher.lock"
+        flock -n 8 || { log "another launcher is busy";return 1; }
+    fi
+    log "prepare the replacement under $installed"
+    workspace="$installed"
+    host="$installed"
+    runtime="$host/runtime"
+    appdir="$host/releases"
+    prepared="$runtime/prepared"
+    unset KAMIRU_STATE KAMIRU_CONFIG
+    configure_paths
 }
 
 remove_registration(){
     log "check sudo access to manage $registration"
     service_privileges
-    recovery_check
+    service_incomplete || { log "installation changed. Run $0 status again."; return 1; }
+    if [[ "$recovery" == fresh ]];then fresh_workspace;fi
+    stop_for_recovery
+    if [[ "$recovery" == fresh ]];then fresh_workspace;fi
     service_incomplete || { log "installation changed. Run $0 status again."; return 1; }
     log "disable $unit and remove $registration"
-    sudo systemctl disable --now "$unit" || { log "cannot disable $unit. Check systemctl status $unit";return 1; }
-    [[ ! -L "$registration" && "$(sha256sum "$registration")" == "$registration_id" ]] ||
-        { log "registration changed. Check $registration before continuing.";return 1; }
+    # Do not use --now here. A different process may have started since the stop.
+    recovery_check stopped
+    sudo systemctl disable "$unit" || { log "cannot disable $unit. Check systemctl status $unit";return 1; }
+    recovery_check stopped
     sudo unlink "$registration"
     sudo systemctl daemon-reload
     log "removed $registration. Workspace files preserved."
@@ -190,13 +291,8 @@ remove_registration(){
 # Keep the existing unit and state. Only restore generated files. Never
 # regenerate a key or an account to make a damaged installation start.
 repair_service(){
-    local file current= rebuilt=no
-    for file in "$KAMIRU_STATE/core.sqlite" "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key,tls.crt};do
-        if [[ ! -f "$file" || ! -s "$file" ]];then
-            log "cannot repair without $file. Restore it from a backup."
-            return 1
-        fi
-    done
+    local current= rebuilt=no
+    repair_files
     if [[ -L "$appdir/current" ]];then
         current=$(readlink "$appdir/current")
         [[ "$current" =~ ^[a-f0-9]{64}$ && ! -L "$appdir/$current" ]] ||
@@ -218,10 +314,8 @@ repair_service(){
     compatible_release "$candidate"
     log "check sudo access to manage $registration"
     service_privileges
-    recovery_check
-    log "stop pending restarts for $unit"
-    sudo systemctl stop "$unit"
-    recovery_check
+    repair_files
+    stop_for_recovery
     if [[ "$rebuilt" == yes ]];then
         log "link $appdir/current to $candidate"
         link_release "$candidate" current
