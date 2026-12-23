@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.38 · Development preview
+
+- Open **Add Kamiru → Discover cameras** to search a separate private subnet or check known IPs. Results show device details when available and warn about conflicting addresses.
+- Run `./kamirucho.sh` and select **3 → 3** to update a running installation. The launcher checks the matching archive, reuses a prepared build and keeps an up-to-date recorder running.
+- The launcher can repair a stale service and move the installed program, settings and local recordings to your data folder. Review the paths before you confirm a move. External archives stay in place.
+- This release includes the changes since dev.37. Discovery across networks requires a route to the cameras. Some models ignore directed discovery.
+
 ## 0.1.0-dev.37 · Development preview
 
 - Open **Save/Manage Presets** from the joystick’s centre settings button or from **Presets** on the camera’s right-click menu.
