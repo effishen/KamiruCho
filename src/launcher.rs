@@ -22,6 +22,7 @@ pub fn check() -> Result<()> {
     preferences::check(&db)?;
     host::kamiru_api::check(&db)?;
     db.viewers()?;
+    db.cameras()?;
     let hash: Option<String> = db
         .db
         .query_row("SELECT v FROM settings WHERE k=?1", [account::KEY], |r| {

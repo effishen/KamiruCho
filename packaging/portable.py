@@ -1,0 +1,342 @@
+"""Local operator side of the portable data folder handover."""
+import fcntl
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+HOME = Path.home().resolve()
+DEFAULT = HOME / "KamiruChoData"
+HOST = HOME / ".local/share/kamirucho"
+KEY = "storage.pending.v1"
+PARTS = ("secrets", "certificates", "config", "data", "drivers", "plugins", "updates",
+         "cache/models", "media/recordings", "media/archive")
+MEDIA = ("media/recordings", "media/archive", "data/recordings")
+MARKER = "config/portable.json"
+
+
+def log(message):
+    print(f"[{int(time.time())}] {message}", file=sys.stderr, flush=True)
+
+
+def require(ok, problem):
+    if not ok:
+        raise ValueError(problem)
+
+
+def checked_root(root):
+    require(root.is_dir() and root.resolve() == root and root.stat().st_uid == os.getuid(),
+            f"Use a real folder owned by this operator at {root}")
+    for part in (*PARTS, "data/recordings"):
+        path = root / part
+        require(path.resolve() == path and (not path.exists() or path.is_dir()),
+                f"Unexpected link or file at {path}")
+    for part in ("data/core.sqlite", "secrets/admin.hash", "secrets/vault.key",
+                 "secrets/tls.key", "certificates/tls.crt", "config/address"):
+        path = root / part
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size,
+                f"Restore the missing or invalid file {path} before starting")
+    require((root / "secrets/vault.key").stat().st_size == 32, "Restore the original vault key")
+    for part in ("config/archive", "config/service.env", "config/kamirucho.service", "data/instance.lock",
+                 "config/portable.json"):
+        path = root / part
+        require(not path.is_symlink() and (not path.exists() or path.is_file()), f"Unexpected file at {path}")
+    link = root / "secrets/tls.crt"
+    require(not link.is_symlink() or link.readlink() == Path("../certificates/tls.crt"),
+            f"Unexpected certificate link at {link}")
+
+
+def request(root):
+    db = root / "data/core.sqlite"
+    with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as con:
+        row = con.execute("SELECT v FROM settings WHERE k=?", (KEY,)).fetchone()
+    require(row, "Select the data folder after signing in as admin")
+    return json.loads(row[0])
+
+
+def plan(root, checkout):
+    checked_root(root)
+    selection = request(root)
+    name = selection["path"]
+    require(re.fullmatch(r"(?:~)?/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*", name),
+            "Use ~/folder or an absolute server path without spaces or hidden components")
+    dest = Path(name).expanduser()
+    require(dest.resolve() == dest and dest.parent.is_dir(), f"Check the parent folder of {dest}")
+    require(not DEFAULT.is_symlink() and (not DEFAULT.exists() or
+            (dest == DEFAULT and DEFAULT.is_dir() and not any(DEFAULT.iterdir()))),
+            f"Check the existing data folder at {DEFAULT}. Nothing was overwritten.")
+    require(not dest.exists() or (dest.is_dir() and dest.stat().st_uid == os.getuid()
+            and not any(dest.iterdir())), f"Choose a new or empty folder at {dest}")
+    for other in (checkout, root, HOST):
+        require(not (dest.is_relative_to(other) or other.is_relative_to(dest)),
+                "Choose a folder outside the checkout and installed service")
+    if os.environ.get("KAMIRU_AUTO_MOVE"):
+        require(name.startswith("~/") and dest.is_relative_to(HOME), "Confirm this path on the server")
+        require(dest.parent.stat().st_uid == os.getuid() and not dest.parent.stat().st_mode & 0o022,
+                f"Use a private parent directory for {dest}")
+    require(os.access(dest if dest.exists() else dest.parent, os.W_OK | os.X_OK),
+            f"No write access to {dest}")
+    for part in MEDIA:
+        folder = root / part
+        require(not folder.is_mount(), f"Keep the external mount at {folder} separate from this transfer")
+        if not selection.get("media"):
+            require(not folder.is_dir() or not any(p.is_file() and p.name != ".kamirucho-volume"
+                    for p in folder.rglob("*")), "Local recordings appeared. Review the move in the browser again.")
+    return dest
+
+
+def rebase(root, previous, new):
+    """Only the built-in archive travels. Never rewrite an external mount."""
+    db = root / "data/core.sqlite"
+    with sqlite3.connect(db.as_uri() + "?mode=rw", uri=True) as con:
+        row = con.execute("SELECT v FROM settings WHERE k='plugin.archive.v1'").fetchone()
+        if row and row[0]:
+            loc = json.loads(row[0])
+            if loc and loc.get("kind") == "local":
+                path = Path(loc.get("path", ""))
+                old = previous / "media/archive"
+                if path.is_relative_to(old):
+                    loc["path"] = str(new / "media/archive" / path.relative_to(old))
+                    con.execute("UPDATE settings SET v=? WHERE k='plugin.archive.v1'", (json.dumps(loc),))
+        con.execute("DELETE FROM settings WHERE k=?", (KEY,))
+        require(con.execute("PRAGMA quick_check(1)").fetchone() == ("ok",), "Database check failed")
+    con.close()
+
+
+def check_binary(root, binary):
+    log(f"Verify {root}/data/core.sqlite and its keys with {binary}")
+    env = dict(os.environ, KAMIRU_STATE=str(root / "data"), KAMIRU_CONFIG=str(root / "secrets"))
+    subprocess.run([binary, "--check-state"], check=True, env=env, timeout=90, stdout=sys.stderr)
+
+
+def digest(path):
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").digest()
+
+
+def atomic_text(path, text):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def transfer(root, checkout, binary, planned):
+    dest = plan(root, checkout)
+    require(dest == planned, "Selection changed. Review the request again.")
+    lock = root / "data/instance.lock"
+    with os.fdopen(os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_CREAT, 0o600), "r+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check_binary(root, binary)
+        log(f"Prepare private data folder {dest}")
+        dest.mkdir(mode=0o700, exist_ok=True)
+        dest.chmod(0o700)
+        original = []
+        count = total = 0
+        # Source stays intact until all content checks and the publication succeed.
+        with tempfile.TemporaryDirectory(dir=dest) as tmp:
+            stage = Path(tmp)
+            for part in PARTS:
+                source = root / part
+                if not source.exists():
+                    continue
+                log(f"Transfer and verify {source} to {dest / part}")
+                (stage / part).mkdir(parents=True)
+                for folder, dirs, files in os.walk(source, onerror=fail_walk):
+                    parent = Path(folder)
+                    for name in dirs + files:
+                        path = parent / name
+                        rel = path.relative_to(root)
+                        if str(rel) in ("data/instance.lock", "data/launcher.sock", "config/kamirucho.service"):
+                            continue
+                        target = stage / rel
+                        info = path.lstat()
+                        if stat.S_ISLNK(info.st_mode):
+                            link = path.readlink()
+                            require(not rel.is_relative_to("data/recordings")
+                                    and not link.is_absolute() and path.resolve().is_relative_to(root)
+                                    and (stage / rel.parent / link).resolve().is_relative_to(stage),
+                                    f"Cannot transfer external link {path}")
+                            target.symlink_to(link)
+                        elif stat.S_ISDIR(info.st_mode):
+                            require(not path.is_mount(), f"External mount at {path}. Keep it separate.")
+                            target.mkdir()
+                            continue
+                        else:
+                            require(stat.S_ISREG(info.st_mode), f"Unsupported file {path}")
+                            # Hard-link closed local segments on the same disk. This saves
+                            # a second copy and does not change the recording contents.
+                            if (part in MEDIA or rel.is_relative_to("data/recordings")) and info.st_nlink == 1:
+                                try:
+                                    os.link(path, target, follow_symlinks=False)
+                                except OSError:
+                                    pass
+                            if not target.exists():
+                                shutil.copyfile(path, target)
+                                target.chmod(0o700 if info.st_mode & 0o100 else 0o600)
+                                require(digest(path) == digest(target), f"Verification failed for {path}")
+                            require(target.stat().st_size == info.st_size, f"Size changed for {path}")
+                            total += info.st_size
+                            count += 1
+                            if count % 500 == 0:
+                                log(f"Verified {count} files and {total} bytes")
+                        original.append((path, info))
+            # Older direct Core launches used the state directory as a media root.
+            previous = stage / "data/recordings"
+            if previous.exists():
+                current = stage / "media/recordings"
+                current.mkdir(exist_ok=True, parents=True)
+                for item in previous.iterdir():
+                    target = current / item.name
+                    require(not target.exists() and not target.is_symlink(),
+                            f"Recording name conflict at {item.name}. Both libraries remain in place.")
+                    item.rename(target)
+                previous.rmdir()
+            checked_root(stage)
+            rebase(stage, root, dest)
+            check_binary(stage, binary)
+            require(Path(request(root)["path"]).expanduser() == planned, "Selection changed. Try again.")
+            require(all(child == stage for child in dest.iterdir()), "Destination changed. Try again.")
+            marker = stage / MARKER
+            atomic_text(marker, json.dumps({"schema": 1, "root": str(dest),
+                "vault": digest(stage / "secrets/vault.key").hex()}) + "\n")
+            # Publish the manifest last so a partial destination cannot pass restore checks.
+            published = []
+            try:
+                for child in sorted(stage.iterdir(), key=lambda p: p.name == "config"):
+                    path = dest / child.name
+                    require(not path.exists() and not path.is_symlink(), "Destination changed during transfer")
+                    child.rename(path)
+                    published.append(path)
+                if dest != DEFAULT:
+                    DEFAULT.symlink_to(dest, target_is_directory=True)
+            except (OSError, ValueError):
+                for path in reversed(published):
+                    path.rename(stage / path.name)
+                raise
+        log(f"Verified {count} files and {total} bytes in {dest}")
+        # Remove only the exact transferred originals. Leave unknown or changed
+        # files alone. Do not traverse or remove the source directory itself.
+        for path, before in original:
+            try:
+                now = path.lstat()
+                if os.path.samestat(before, now) and before.st_size == now.st_size and before.st_mtime_ns == now.st_mtime_ns:
+                    path.unlink()
+                else:
+                    log(f"Source changed. Kept {path}")
+            except OSError:
+                log(f"Kept original at {path}. Check its permissions.")
+        log(f"Data folder ready at {dest}")
+
+
+def fail_walk(error):
+    raise error
+
+
+def host_address(root):
+    """Reconcile a copied install with the receiving host before the first bind."""
+    address = root / "config/address"
+    prior = address.read_text().strip()
+    if os.environ.get("KAMIRU_ADDR") == prior:
+        requested = None
+    else:
+        requested = os.environ.get("KAMIRU_ADDR")
+    old_ip, port = prior.split(":")
+    require(port.isdecimal() and 1 <= int(port) <= 65535, f"Check {address}")
+
+    def local(ip):
+        ip = ipaddress.IPv4Address(ip)
+        if not any(ip in ipaddress.ip_network(net) for net in
+                   ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+            return False
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind((str(ip), 0))
+            return True
+        except OSError:
+            return False
+
+    if requested:
+        ip, port = requested.split(":")
+        require(local(ip) and port.isdecimal() and 1 <= int(port) <= 65535,
+                "Choose a private address on this server and a valid port")
+    elif local(old_ip):
+        return
+    else:
+        candidates = set()
+        try:
+            rows = subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up"],
+                                           timeout=3, stderr=subprocess.DEVNULL)
+            for interface in json.loads(rows):
+                if "BROADCAST" not in interface["flags"]:
+                    continue
+                for addr in interface["addr_info"]:
+                    if not any(addr.get(k) for k in ("secondary", "deprecated", "tentative")) and local(addr["local"]):
+                        candidates.add(addr["local"])
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+            pass
+        ip = candidates.pop() if len(candidates) == 1 else "127.0.0.1"
+        log(f"Saved address unavailable. Use {ip}:{port} or set KAMIRU_ADDR on the server.")
+    if ip != old_ip:
+        crt = root / "certificates/tls.crt"
+        key = root / "secrets/tls.key"
+        subject = subprocess.check_output(["openssl", "x509", "-in", crt, "-noout", "-subject",
+                                           "-nameopt", "RFC2253"], text=True).strip()
+        require(subject == "subject=CN=KamiruCho", f"Check the custom certificate at {crt}")
+        log(f"Renew the local HTTPS certificate {crt} for {ip} using the existing key at {key}")
+        pem = subprocess.check_output(["openssl", "req", "-new", "-x509", "-key", key, "-days", "365",
+                                       "-subj", "/CN=KamiruCho", "-addext", f"subjectAltName=IP:{ip}",
+                                       "-addext", "basicConstraints=critical,CA:FALSE"], text=True)
+        atomic_text(crt, pem)
+        log("Verify the new HTTPS certificate fingerprint on this host before trusting it.")
+    log(f"Save {ip}:{port} in {address}")
+    atomic_text(address, f"{ip}:{port}\n")
+    env = root / "config/service.env"
+    if env.exists():
+        atomic_text(env, re.sub("^KAMIRU_ADDR=.*$", f"KAMIRU_ADDR={ip}:{port}", env.read_text(), flags=re.M))
+
+
+def restore(root):
+    checked_root(root)
+    marker = root / MARKER
+    require(marker.is_file() and not marker.is_symlink(), f"Missing portable data manifest at {marker}")
+    saved = json.loads(marker.read_text())
+    require(saved["schema"] == 1, "This data folder requires a different version")
+    require(saved.get("vault") == digest(root / "secrets/vault.key").hex(),
+            "The vault key does not belong to this data folder. Restore the matching key.")
+    previous = Path(saved["root"])
+    if previous != root:
+        log(f"Update local archive paths from {previous} to {root}")
+        rebase(root, previous, root)
+        saved["root"] = str(root)
+        atomic_text(marker, json.dumps(saved) + "\n")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        cmd, root, *arguments = sys.argv[1:]
+        if cmd == "address":
+            host_address(Path(root))
+        elif cmd == "plan":
+            print(plan(Path(root), Path(arguments[0])))
+        elif cmd == "move":
+            transfer(Path(root), *map(Path, arguments))
+        elif cmd == "restore":
+            restore(Path(root))
+        else:
+            raise ValueError("Unknown storage action")
+    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError, subprocess.SubprocessError) as e:
+        log(f"Data folder operation stopped. {e}")
+        sys.exit(1)

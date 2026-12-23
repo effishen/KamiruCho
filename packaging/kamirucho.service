@@ -1,7 +1,7 @@
 [Unit]
 Description=KamiruCho local camera manager
 After=network.target
-RequiresMountsFor=@ROOT@
+RequiresMountsFor=@ROOT@ @HOST@
 StartLimitIntervalSec=0
 
 [Service]
@@ -36,7 +36,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectHome=tmpfs
-BindReadOnlyPaths=@ROOT@/releases:/run/kamirucho/releases
+BindReadOnlyPaths=@HOST@/releases:/run/kamirucho/releases
 BindReadOnlyPaths=@ROOT@/secrets:/run/kamirucho/secrets
 BindReadOnlyPaths=@ROOT@/certificates:/run/kamirucho/certificates
 BindReadOnlyPaths=@ROOT@/updates:/run/kamirucho/updates
@@ -46,7 +46,7 @@ BindPaths=@ROOT@/media/archive:/run/kamirucho/local-archive
 ReadWritePaths=-/mnt -/media
 BindPaths=@ROOT@/media/recordings:/run/kamirucho/recordings
 BindPaths=@ROOT@/data:/run/kamirucho/data
-BindPaths=@ROOT@/cache/service:/run/kamirucho/cache
+BindPaths=@HOST@/cache/service:/run/kamirucho/cache
 ProtectSystem=strict
 ProtectControlGroups=yes
 ProtectKernelModules=yes

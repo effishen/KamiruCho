@@ -7,27 +7,32 @@ cd "$(dirname "$(realpath "$0")")"
 workspace="$PWD"
 # A sibling checkout workspace can expose this same entry point via a symlink.
 if [[ -L ../kamirucho.sh && ../kamirucho.sh -ef ./kamirucho.sh ]];then workspace=$(dirname "$PWD");fi
-export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/data}"
-export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$workspace/secrets}"
-export KAMIRU_WEB="$PWD/web/dist"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$workspace/build/rust}"
-export CARGO_HOME="${CARGO_HOME:-$workspace/tools/cargo}"
-export COREPACK_HOME="${COREPACK_HOME:-$workspace/cache/corepack}"
-export npm_config_cache="${npm_config_cache:-$workspace/cache/npm}"
-export XDG_CACHE_HOME="$workspace/cache"
-export KAMIRU_ARCHIVE_ROOT="$workspace/media/archive"
-export KAMIRU_ARCHIVE_LABEL="$KAMIRU_ARCHIVE_ROOT"
-export KAMIRU_RECORDINGS="$workspace/media/recordings"
-export KAMIRU_UPDATES="$workspace/updates"
-export KAMIRU_MODELS="$workspace/cache/models"
-unset KAMIRU_ARCHIVE
-export GST_DEBUG=0
-unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
-runtime="$workspace/runtime"
-settings="$workspace/config"
-certs="$workspace/certificates"
 log(){ printf '[%s] %s\n' "$(date +%s)" "$*"; }
 source "$PWD/packaging/service.sh"
+source "$PWD/packaging/portable.sh"
+if [[ "${1:-}" == --apply-data && -n "${KAMIRU_AUTO_MOVE:-}" ]];then sleep 1;fi
+select_folders
+configure_paths(){
+    export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/data}"
+    export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$workspace/secrets}"
+    export KAMIRU_WEB="$host/build/web"
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$host/build/rust}"
+    export CARGO_HOME="${CARGO_HOME:-$host/tools/cargo}"
+    export COREPACK_HOME="${COREPACK_HOME:-$host/cache/corepack}"
+    export npm_config_cache="${npm_config_cache:-$host/cache/npm}"
+    export XDG_CACHE_HOME="$host/cache"
+    export KAMIRU_ARCHIVE_ROOT="$workspace/media/archive"
+    export KAMIRU_ARCHIVE_LABEL="$KAMIRU_ARCHIVE_ROOT"
+    export KAMIRU_RECORDINGS="$workspace/media/recordings"
+    export KAMIRU_UPDATES="$workspace/updates"
+    export KAMIRU_MODELS="$workspace/cache/models"
+    unset KAMIRU_ARCHIVE
+    export GST_DEBUG=0
+    unset GST_DEBUG_FILE GST_DEBUG_DUMP_DOT_DIR SSLKEYLOGFILE
+    settings="$workspace/config"
+    certs="$workspace/certificates"
+}
+configure_paths
 
 # Explain the default before doing any setup. Only a person at a terminal waits.
 manual_start_notice(){
@@ -47,6 +52,7 @@ source "$PWD/packaging/recovery.sh"
 case "$*" in
     --help|-h)
         log "run $0 to start or manage Core. Use status, stop, restart or --update."
+        log "after choosing a data folder in the browser, use $0 --apply-data to transfer it"
         log "service options --install-service, --uninstall-service, --repair-service, --fresh-service"
         log "use --repair-service and --fresh-service only for an incomplete installation";exit 0;;
     ""|start|--no-update|--foreground|restart|--force-restart|--install-service|--repair-service|--fresh-service|--uninstall-service|status|doctor|"doctor --fix")
@@ -64,7 +70,7 @@ if [[ "$recovery" == cleanup ]];then
     remove_registration
     exit 0
 fi
-mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$workspace/logs" "$workspace/cache"
+mkdir -p "$KAMIRU_STATE" "$KAMIRU_CONFIG" "$settings" "$certs" "$runtime" "$host/logs" "$host/cache"
 mkdir -p "$KAMIRU_RECORDINGS" "$KAMIRU_UPDATES" "$KAMIRU_ARCHIVE_ROOT"
 [[ ! -L "$KAMIRU_ARCHIVE_ROOT" && "$(realpath -e "$KAMIRU_ARCHIVE_ROOT")" == "$KAMIRU_ARCHIVE_ROOT" ]] || exit 1
 if [[ -s "$settings/archive" ]];then export KAMIRU_ARCHIVE="$(<"$settings/archive")";fi
@@ -75,7 +81,23 @@ exec 9>"$runtime/launcher.lock"
 flock -n 9 || { echo "Another launcher is busy"; exit 1; }
 bin="$CARGO_TARGET_DIR/debug/kamirucho"
 pidfile="$runtime/core.pid"
-events="$workspace/logs/core.log"
+events="$host/logs/core.log"
+running(){
+    [[ -s "$pidfile" ]] && read -r pid stamp < "$pidfile" &&
+    [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] || return 1
+    local actual
+    actual=$(readlink "/proc/$pid/exe") || return 1
+    [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" == "$appdir"/*/kamirucho ]]
+}
+if [[ -n "${KAMIRU_PORTABLE:-}" ]];then
+    if ! managed && ! running;then
+        case "$*" in
+          ""|start|--no-update|--foreground|restart|--force-restart|--install-service)
+            python3 -IB packaging/portable.py address "$workspace";;
+        esac
+    fi
+    printf '%s\n' "$workspace" > "$runtime/portable"
+fi
 address="$settings/address"
 if [[ -n "$recovery" ]];then
     recovery_check
@@ -90,17 +112,10 @@ if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > 
 export KAMIRU_ADDR="$(<"$address")"
 [[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
 url="https://$KAMIRU_ADDR"
-running(){
-    [[ -s "$pidfile" ]] && read -r pid stamp < "$pidfile" &&
-    [[ "$pid" =~ ^[0-9]+$ && -e /proc/$pid/exe && "$(awk '{print $22}' "/proc/$pid/stat")" == "$stamp" ]] || return 1
-    local actual
-    actual=$(readlink "/proc/$pid/exe") || return 1
-    [[ "$actual" == "$bin" || "$actual" == "$bin (deleted)" || "$actual" == "$workspace"/releases/*/kamirucho ]]
-}
 source "$PWD/packaging/dependencies.sh"
 export KAMIRU_TMP="$runtime"
 if ! managed && [[ -s "$runtime/manual-release" ]];then
-    release="$workspace/releases/$(<"$runtime/manual-release")"
+    release="$host/releases/$(<"$runtime/manual-release")"
     verify_release "$release" || exit 1
     bin="$release/kamirucho"
     export KAMIRU_WEB="$release/web"
@@ -131,8 +146,8 @@ build(){
 build_manual(){
     log "building Core"
     cargo build --locked -j 2 --quiet
-    log "building web interface"
-    (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build -- --emptyOutDir false)
+    log "building web interface at $host/build/web"
+    (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund && corepack npm@11.12.0 run build -- --emptyOutDir false --outDir "$host/build/web")
     if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain)" ]]; then
         git rev-parse HEAD > "$runtime/built-revision"
     else
@@ -140,7 +155,7 @@ build_manual(){
     fi
     if [[ -f "$runtime/manual-release" ]];then unlink "$runtime/manual-release";fi
     bin="$CARGO_TARGET_DIR/debug/kamirucho"
-    export KAMIRU_WEB="$PWD/web/dist"
+    export KAMIRU_WEB="$host/build/web"
     "$bin" --check-state
     "$bin" --version > "$runtime/source.version"
     log "build complete"
@@ -171,7 +186,9 @@ start(){
     if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$certs/tls.crt" 2>/dev/null
     fi
+    if [[ -n "${KAMIRU_PORTABLE:-}" ]];then "$bin" --check-state;fi
     if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
+    if [[ -n "${KAMIRU_SETUP:-}" ]];then export KAMIRU_SETUP_LAUNCHER="$PWD/kamirucho.sh";fi
     nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
     pid=$!
     printf '%s %s\n' "$pid" "$(awk '{print $22}' "/proc/$pid/stat")" > "$pidfile"
@@ -209,6 +226,9 @@ update_source(){
         git merge --quiet --ff-only "$next"
         # Re-enter through the new launcher so changes to the build steps apply.
         exec 9>&-
+        if [[ -n "${KAMIRU_SETUP:-}${KAMIRU_PORTABLE:-}" ]];then
+            unset KAMIRU_CONFIG KAMIRU_STATE
+        fi
         if [[ "$mode" == restart ]];then
             ./kamirucho.sh build && exec ./kamirucho.sh --force-restart
         else
@@ -275,6 +295,7 @@ case "$*" in
                 r|R) if confirm "Restart and disconnect active viewers?";then restart_core;fi;;
             esac
         fi;;
+    --apply-data) apply_data;;
     build) build;;
     start|--foreground) start "$1";;
     --no-update) start start;;
@@ -311,5 +332,5 @@ case "$*" in
         if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|--apply-data|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac
