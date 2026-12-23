@@ -50,7 +50,7 @@ After a successful check, **3** shows the time and result of the last Git fetch 
 
 If the app is current, **3** then **3** shows `Already up to date. No restart required.` Viewing and recording continue. If **3** then **2** already prepared the matching build, **3** then **3** reuses it. To restart even when the app is current, choose **6** on the main menu.
 
-On a fresh clone, **3** then **1** updates the source only. Choose **1** on the main menu to install. If the source and installed versions differ after a pull, use **3** then **4**. A local build skips the Git pull. It can still need tools and dependencies. Source updates from the official repository require a matching release archive. If verification fails, the launcher keeps the current checkout and program.
+On a fresh clone, **3** then **1** updates the source only. Choose **1** on the main menu to install. If the source and installed versions differ after a pull, use **3** then **4**. A local build skips the Git pull. It can still need tools and dependencies. Source updates from the official repository require a matching release archive. While GitHub publishes a new archive, the launcher can report that it found no match. It keeps the current checkout and program. Wait for publication and choose **3 → 3** again if the app is running.
 
 ## Build on Ubuntu
 
@@ -262,10 +262,12 @@ git diff HEAD v0.1.0-dev.30
 
 After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh build` and `./kamirucho.sh --force-restart`. Confirm fresh saves before updating extensions. Later releases use the standard launcher update. Install Recording dev.11, Intelligence dev.6 and Tapo dev.4 or newer with Core dev.30 or later.
 
-**Publishing Core** requires Git and permission to upload a release. From the clean commit with the release version set in `Cargo.toml` and `Cargo.lock`, create the archive on any machine. Use the version without its leading `v`.
+**Publishing Core** is automatic for pushes to `main`, including Kido updates. The source workflow builds the archive from Git, checks its contents, publishes a GitHub prerelease and downloads the file again to verify it. If the development version already belongs to another commit, the workflow advances the development number in `Cargo.toml` and `Cargo.lock` with a fast-forward commit. It leaves old tags in place. To retry, run **Publish source release** on `main` in GitHub Actions.
+
+For a manual release, build the archive from the exact release commit with the version from `Cargo.toml`. Omit the leading `v`.
 
 ```sh
-version=0.1.0-dev.37
+version=0.1.0-dev.38
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 
