@@ -19,7 +19,7 @@ HOME = Path.home().resolve()
 DEFAULT = HOME / "KamiruChoData"
 HOST = HOME / ".local/share/kamirucho"
 KEY = "storage.pending.v1"
-PARTS = ("secrets", "certificates", "config", "data", "drivers", "plugins", "updates",
+PARTS = ("secrets", "certificates", "config", "data", "drivers", "plugins", "updates", "releases",
          "cache/models", "media/recordings", "media/archive")
 MEDIA = ("media/recordings", "media/archive", "data/recordings")
 MARKER = "config/portable.json"
@@ -64,15 +64,27 @@ def request(root):
     return json.loads(row[0])
 
 
-def plan(root, checkout):
+def plan(root, checkout, *, local_default=False):
     checked_root(root)
-    selection = request(root)
+    # The local operator can choose only the fixed default here. Browser
+    # requests still need the administrator's saved path and media consent.
+    if local_default:
+        require(not os.environ.get("KAMIRU_AUTO_MOVE"), "Confirm the move at the server terminal")
+        selection = {"path": "~/KamiruChoData", "media": True}
+    else:
+        selection = request(root)
     name = selection["path"]
     require(re.fullmatch(r"(?:~)?/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*", name),
             "Use ~/folder or an absolute server path without spaces or hidden components")
     dest = Path(name).expanduser()
     require(dest.resolve() == dest and dest.parent.is_dir(), f"Check the parent folder of {dest}")
-    require(not DEFAULT.is_symlink() and (not DEFAULT.exists() or
+    if root == DEFAULT:
+        require((root / "config/data.pending").is_file(), "This folder is already configured")
+        if dest == DEFAULT:
+            return dest
+        allowed = {p.split("/")[0] for p in PARTS}
+        require(all(p.name in allowed for p in root.iterdir()), f"Check unrelated files in {root}")
+    require(not DEFAULT.is_symlink() and (root == DEFAULT or not DEFAULT.exists() or
             (dest == DEFAULT and DEFAULT.is_dir() and not any(DEFAULT.iterdir()))),
             f"Check the existing data folder at {DEFAULT}. Nothing was overwritten.")
     require(not dest.exists() or (dest.is_dir() and dest.stat().st_uid == os.getuid()
@@ -121,7 +133,10 @@ def check_binary(root, binary):
 
 def digest(path):
     with path.open("rb") as data:
-        return hashlib.file_digest(data, "sha256").digest()
+        hasher = hashlib.sha256()
+        for chunk in iter(lambda: data.read(1024 * 1024), b""):
+            hasher.update(chunk)
+        return hasher.digest()
 
 
 def atomic_text(path, text):
@@ -132,19 +147,63 @@ def atomic_text(path, text):
     os.replace(f.name, path)
 
 
-def transfer(root, checkout, binary, planned):
-    dest = plan(root, checkout)
+def mark_ready(root, dest):
+    atomic_text(root / MARKER, json.dumps({"schema": 1, "root": str(dest),
+                "vault": digest(root / "secrets/vault.key").hex()}) + "\n")
+    (root / "config/data.pending").unlink(missing_ok=True)
+
+
+def move_program(root, binary, releases):
+    restore(root)
+    check_binary(root, binary)
+    target = root / "releases"
+    if releases == target:
+        return
+    require(releases == HOST / "releases" and releases.resolve() == releases and
+            not os.path.lexists(target), f"Check both {releases} and {target}. Nothing overwritten.")
+    for path in releases.rglob("*"):
+        if path.is_symlink():
+            require(path.parent == releases and path.name in ("current", "previous") and
+                    re.fullmatch("[a-f0-9]{64}", str(path.readlink())), f"Check release link {path}")
+        else:
+            require(path.is_file() or (path.is_dir() and not path.is_mount()), f"Check {path}")
+    log(f"Move installed releases from {releases} to {target}")
+    try:
+        releases.rename(target)
+    except OSError as e:
+        import errno
+        if e.errno != errno.EXDEV:
+            raise
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp) / "releases"
+            shutil.copytree(releases, stage, symlinks=True)
+            for path in releases.rglob("*"):
+                if path.is_file():
+                    require(digest(path) == digest(stage / path.relative_to(releases)), f"Check {path}")
+            require(not os.path.lexists(target), f"Destination changed at {target}")
+            stage.rename(target)
+        log(f"Verified {target}. Kept the original on the other disk at {releases}.")
+
+
+def transfer(root, checkout, binary, planned, *, local_default=False):
+    dest = plan(root, checkout, local_default=local_default)
     require(dest == planned, "Selection changed. Review the request again.")
     lock = root / "data/instance.lock"
     with os.fdopen(os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_CREAT, 0o600), "r+") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check_binary(root, binary)
+        if dest == root:
+            rebase(root, root, root)
+            mark_ready(root, dest)
+            log(f"Verified data and program in {dest}. No files need to move.")
+            return
         log(f"Prepare private data folder {dest}")
         dest.mkdir(mode=0o700, exist_ok=True)
         dest.chmod(0o700)
         original = []
         count = total = 0
         # Source stays intact until all content checks and the publication succeed.
+        original_root = root
         with tempfile.TemporaryDirectory(dir=dest) as tmp:
             stage = Path(tmp)
             for part in PARTS:
@@ -206,11 +265,10 @@ def transfer(root, checkout, binary, planned):
             checked_root(stage)
             rebase(stage, root, dest)
             check_binary(stage, binary)
-            require(Path(request(root)["path"]).expanduser() == planned, "Selection changed. Try again.")
+            if not local_default:
+                require(Path(request(root)["path"]).expanduser() == planned, "Selection changed. Try again.")
             require(all(child == stage for child in dest.iterdir()), "Destination changed. Try again.")
-            marker = stage / MARKER
-            atomic_text(marker, json.dumps({"schema": 1, "root": str(dest),
-                "vault": digest(stage / "secrets/vault.key").hex()}) + "\n")
+            mark_ready(stage, dest)
             # Publish the manifest last so a partial destination cannot pass restore checks.
             published = []
             try:
@@ -220,7 +278,15 @@ def transfer(root, checkout, binary, planned):
                     child.rename(path)
                     published.append(path)
                 if dest != DEFAULT:
-                    DEFAULT.symlink_to(dest, target_is_directory=True)
+                    if root == DEFAULT:
+                        original_root = Path(tempfile.mkdtemp(dir=HOME, prefix=".kamirucho-move-"))
+                        root.rename(original_root)
+                    try:
+                        DEFAULT.symlink_to(dest, target_is_directory=True)
+                    except OSError:
+                        if original_root != root:
+                            original_root.rename(root)
+                        raise
             except (OSError, ValueError):
                 for path in reversed(published):
                     path.rename(stage / path.name)
@@ -229,6 +295,7 @@ def transfer(root, checkout, binary, planned):
         # Remove only the exact transferred originals. Leave unknown or changed
         # files alone. Do not traverse or remove the source directory itself.
         for path, before in original:
+            path = original_root / path.relative_to(root)
             try:
                 now = path.lstat()
                 if os.path.samestat(before, now) and before.st_size == now.st_size and before.st_mtime_ns == now.st_mtime_ns:
@@ -237,6 +304,17 @@ def transfer(root, checkout, binary, planned):
                     log(f"Source changed. Kept {path}")
             except OSError:
                 log(f"Kept original at {path}. Check its permissions.")
+        # Only empty directories and known generated files can be removed.
+        # Unknown files always stay in place.
+        if original_root != root:
+            for part in ("data/instance.lock", "data/launcher.sock", "config/kamirucho.service"):
+                (original_root / part).unlink(missing_ok=True)
+        cleanup = original_root if original_root != root else original_root / "releases"
+        for folder, _, _ in os.walk(cleanup, topdown=False):
+            try:
+                Path(folder).rmdir()
+            except OSError:
+                log(f"Kept remaining files at {folder}")
         log(f"Data folder ready at {dest}")
 
 
@@ -329,10 +407,12 @@ if __name__ == "__main__":
         cmd, root, *arguments = sys.argv[1:]
         if cmd == "address":
             host_address(Path(root))
-        elif cmd == "plan":
-            print(plan(Path(root), Path(arguments[0])))
-        elif cmd == "move":
-            transfer(Path(root), *map(Path, arguments))
+        elif cmd in ("plan", "plan-default"):
+            print(plan(Path(root), Path(arguments[0]), local_default=cmd == "plan-default"))
+        elif cmd in ("move", "move-default"):
+            transfer(Path(root), *map(Path, arguments[:3]), local_default=cmd == "move-default")
+        elif cmd == "move-program":
+            move_program(Path(root), Path(arguments[1]), Path(arguments[3]))
         elif cmd == "restore":
             restore(Path(root))
         else:

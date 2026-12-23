@@ -75,15 +75,22 @@ service_status(){
 # Prepare a self-contained binary and matching static assets without touching
 # the current release. Bind the candidate ID to all files, not a branch name.
 build_service_bundle(){
-    local stage=$1
+    local stage=$1 source
+    source=$(./kamirucho.sh kido-source-id)
     log "building optimised Core and web bundle in $stage"
     cargo build --release --locked --quiet -j 2
     (cd web; corepack npm@11.12.0 ci --ignore-scripts --no-audit --no-fund
       corepack npm@11.12.0 run build -- --outDir "$stage/web")
     install -m 0700 "$CARGO_TARGET_DIR/release/kamirucho" "$stage/kamirucho"
+    [[ "$source" == "$(./kamirucho.sh kido-source-id)" ]] || { log "Source changed. Build again.";return 1; }
+    printf '%s\n' "$source" > "$stage/SOURCE"
+    finish_bundle "$stage"
+}
+finish_bundle(){
+    local stage=$1
     "$stage/kamirucho" --version > "$stage/VERSION"
     "$stage/kamirucho" --check-state
-    (cd "$stage"; sha256sum kamirucho VERSION web/index.html web/assets/* > SHA256SUMS)
+    (cd "$stage"; sha256sum kamirucho VERSION SOURCE web/index.html web/assets/* > SHA256SUMS)
     log "build complete. Verify $stage/SHA256SUMS"
     (cd "$stage"; sha256sum --quiet -c SHA256SUMS)
 }
@@ -110,11 +117,11 @@ prepare_service(){
         fi
         (cd "$appdir/$sum"; sha256sum --quiet -c SHA256SUMS)
         # Remove only generated duplicate files from this build.
-        unlink "$stage/VERSION";unlink "$stage/kamirucho"; unlink "$stage/SHA256SUMS"; unlink "$stage/web/index.html"
+        unlink "$stage/SOURCE";unlink "$stage/VERSION";unlink "$stage/kamirucho"; unlink "$stage/SHA256SUMS"; unlink "$stage/web/index.html"
         for asset in "$stage/web/assets/"*;do unlink "$asset";done
         rmdir "$stage/web/assets" "$stage/web" "$stage"
     fi
-    grant_release "$appdir/$sum"
+    if [[ "${2:-}" != manual ]];then grant_release "$appdir/$sum";fi
     printf '%s\n' "$sum" > "$prepared.tmp"
     mv -T "$prepared.tmp" "$prepared"
     if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z "$(git status --porcelain)" ]];then
@@ -165,6 +172,8 @@ activate(){
         next=$previous
     fi
     compatible_release "$next"
+    # A copied or migrated rollback build can lack this host's service ACL.
+    grant_release "$next"
     activity
     log "restarting service, active viewers will disconnect"
     sudo systemctl stop "$unit"
@@ -248,7 +257,7 @@ register_service(){
         if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
     done
     printf 'KAMIRU_ADDR=%s\n' "$KAMIRU_ADDR" > "$settings/service.env"
-    sed "s|@ROOT@|$workspace|g;s|@HOST@|$host|g" "packaging/$unit" > "$settings/$unit"
+    sed "s|@HOST@/releases|$appdir|g;s|@ROOT@|$workspace|g;s|@HOST@|$host|g" "packaging/$unit" > "$settings/$unit"
     if [[ -n "${KAMIRU_PORTABLE:-}" ]];then
         printf '\n[Service]\nEnvironment=KAMIRU_PORTABLE=1\n' >> "$settings/$unit"
     fi
@@ -284,12 +293,16 @@ register_service(){
     fi
     sudo install -o root -g root -m 0644 "$settings/$unit" "$registration"
     sudo systemctl daemon-reload
-    sudo systemctl enable --now "$unit"
-    service_ready
+    # A folder move replaces the same unit. Leave its boot links unchanged.
+    case "${2:-}" in
+        yes) sudo systemctl start "$unit";service_ready;;
+        no) log "KEEP $unit stopped after the data move.";;
+        *) sudo systemctl enable --now "$unit";service_ready;;
+    esac
     if [[ -n "$old" && "$old" != "$candidate" ]];then link_release "$old" previous;fi
     trap - ERR
     : > "$prepared"
-    service_status
+    if [[ "${2:-}" != no ]];then service_status;fi
 }
 service_rescue(){
     trap - ERR

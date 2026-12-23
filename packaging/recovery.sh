@@ -122,7 +122,7 @@ fresh_workspace(){
     empty_installation "$original" || return 1
     if [[ "$original" != "$installed" ]];then empty_installation "$installed" || return 1;fi
     if [[ -e "$installed/runtime/portable" || -L "$HOME/KamiruChoData" ||
-        -e "$HOME/KamiruChoData/config/portable.json" ]];then
+        ( -d "$HOME/KamiruChoData" && -n "$(find "$HOME/KamiruChoData" -mindepth 1 -maxdepth 1 -print -quit)" ) ]];then
         log "portable data found. Run $0 again to check $HOME/KamiruChoData."
         return 1
     fi

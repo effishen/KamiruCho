@@ -22,7 +22,19 @@ Use **2** to see exactly what will be removed. Keep your data unless you are sur
 
 The script includes Kido. You need Bash and Python 3.10 or later for the menu. Use `kido-version` for the launcher version and `kido-status` for the local installation summary. Use **3** to check for launcher updates separately. The scheduled Kido workflow checks the upstream development branch and tests an update before it can land here. Updating this repository does not restart your machine or its services. Prefer the application update path on a Git checkout. Replacing the launcher independently modifies a tracked file.
 
-Run `./kamirucho.sh`. On a fresh clone choose **1** to install. Use **4** to start an existing installation. After login, follow the data setup prompt. Kido uses the existing installed builds, service and data locations. It records your service preference in `config/kido-service.json` inside the data folder when you manage the service from the menu. On another machine select **7** then **5** if offered. This builds a local registration from the checkout.
+On a fresh installation choose **1**. Use **4** to start an installed program. Run `./kamirucho.sh` as the same Ubuntu account after you replace the checkout. The installed program and your settings stay in `~/KamiruChoData`. You can delete the checkout after the move. Keep the data folder.
+
+### Move an existing installation
+
+If the menu shows data in the checkout or `~/.local/share/kamirucho`, use **8** then **3**. The same action is available under **1** then **4** or as `./kamirucho.sh --move-data`. You can do this while the service is running.
+
+1. Check the paths. The terminal action uses `~/KamiruChoData`. Use the administrator screen for a different destination.
+2. Enter **y** to move the installed program, settings, accounts, keys and local media. Press Enter to cancel. A service change needs sudo. Viewing and recording pause while the program restarts. The boot setting stays the same. External archives stay on their disks.
+3. Check the new **Executable** and **Data** paths. Sign in and play an old clip. Keep the old installation until you verify the move. If the data already uses a portable folder, the launcher can move just the program.
+
+The menu compares **Source version** with **Installed version**. The short ID beside each version identifies the Rust and web files used for that build. Two builds can have the same version number and different IDs. A new clone of the same files keeps the same ID. Older installations can have no ID.
+
+Choose **3** then **6** to rebuild from the current checkout. Review the plan before you confirm. A running app restarts. A stopped app stays stopped. Use **3** then **2** if you also want to fetch an application update and restart.
 
 ## Build on Ubuntu
 
@@ -47,10 +59,10 @@ The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` 
 ```sh
 ./kamirucho.sh status
 # New installation, before the first sign-in
-openssl x509 -in ~/.local/share/kamirucho/certificates/tls.crt -noout -fingerprint -sha256
+openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256
 ```
 
-Open the URL from the status command. For a new installation, use a trusted editor to read the initial administrator password from `~/.local/share/kamirucho/secrets/admin.initial`. Save it in a password manager and remove the plaintext copy. The server uses the Argon2id hash. Earlier installations keep their files in the original workspace until you complete the move.
+Open the URL from the status command. For a new installation, use a trusted editor to read the initial administrator password from `~/KamiruChoData/secrets/admin.initial`. Save it in a password manager and remove the plaintext copy. The server uses the Argon2id hash. Earlier installations keep their files in the original workspace until you complete the move.
 
 ## Choose the data folder
 
@@ -59,7 +71,7 @@ Open the URL from the status command. For a new installation, use a trusted edit
 3. Manual background mode can complete a move under your home folder automatically. For a service, a foreground process or an absolute path, follow the prompt. Stop a foreground process first. Run `./kamirucho.sh --apply-data` in the checkout as the usual operator. Check the destination and confirm. A service move needs sudo.
 4. Recording pauses during the transfer. The launcher checks the database, keys and transferred files before it removes originals. It refuses to overwrite a library. Sign in again after the restart. Check your cameras and play an old clip before you remove the old checkout.
 
-When you upgrade an existing installation, build and restart the updated Core and web interface first. Use `./kamirucho.sh build` and then `./kamirucho.sh --force-restart` from the updated checkout. Back up the old workspace with Core stopped before moving the data.
+Back up the old installation with Core stopped before moving the data. New installations use the default folder from the first start. Confirm that location at sign-in or choose another. Reinstalling alone keeps an older installation in place.
 
 | Location after setup | Contents |
 |---|---|
@@ -67,7 +79,8 @@ When you upgrade an existing installation, build and restart the updated Core an
 | `~/KamiruChoData/data` | Accounts, camera records, saved views, themes, policies, installed extensions, search index and optional AI accounts |
 | `~/KamiruChoData/media` | Local recordings and built-in archive |
 | `~/KamiruChoData/cache/models`, `updates`, `drivers`, `plugins` | Models, update packages and local extension files |
-| `~/.local/share/kamirucho/` | Installed builds, runtime files, logs, tools and build caches |
+| `~/KamiruChoData/releases` | Installed executable, web files, current version and rollback builds |
+| `~/.local/share/kamirucho/` | Runtime files, logs, tools and temporary build files |
 
 After setup you can replace the source checkout. The service starts from the installed build. Use the same Ubuntu account to run the launcher from a new checkout. Explicit low-level `KAMIRU_STATE` or `KAMIRU_CONFIG` overrides keep their existing paths and bypass the folder prompt.
 
@@ -75,8 +88,8 @@ After setup you can replace the source checkout. The service starts from the ins
 
 1. Stop the original with `./kamirucho.sh stop`. Keep it stopped while you copy. Use an account that can read all service-owned files. Keep the original until you verify the copy.
 2. Copy the **whole data directory** to `~/KamiruChoData` on the new server before the first start. For a custom location, copy the directory that `readlink -f ~/KamiruChoData` identifies. A copy of the outer link alone has no data. Preserve internal links, permissions and executable bits. Make the receiving operator the owner. Protect the folder and backups. Anyone with the database and vault key can read camera credentials.
-3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout and select **1** to install. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
-4. Use the existing login. Verify live view and playback. Install optional host dependencies for enabled extensions. Run `./kamirucho.sh --install-service` to enable automatic startup on the new host. Systemd registration belongs to each host.
+3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout. Check the program path. If the CPU or system libraries differ, use **3** then **6** to rebuild. Choose **1** if the program is missing. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
+4. Use the existing login. Verify live view and playback. Install optional host dependencies for enabled extensions. Use **7** then **5** to restore a saved service preference, or **7** then **1** for a new service. Systemd registration belongs to each host.
 
 ## Find your way around
 
@@ -187,7 +200,7 @@ A legacy installation can leave a registration tied to a deleted checkout. Clone
 
 If the service is running, the launcher shows its process ID. After you choose an action, enter **y** to let the launcher stop that instance. Press Enter to cancel. Stopping interrupts recording and disconnects viewers. If you still need files from a deleted installation, cancel before stopping the process.
 
-For **9** then **5**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/.local/share/kamirucho` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
+For **9** then **5**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/KamiruChoData` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
 
 For the direct Fresh command, set `KAMIRU_ADDR` first to use a LAN address. Unattended recovery cannot stop a running instance. If the service or registration changes during setup, run the launcher again to review its current state.
 
