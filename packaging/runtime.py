@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import stat
 import sys
 import time
 
@@ -75,6 +76,33 @@ def confirm(root):
         time.sleep(min(1, remaining))
 
 
+def initial_login(root):
+    """Display only on the operator's terminal. Never return a password to the shell."""
+    if not all(os.isatty(fd) for fd in (0, 1, 2)):
+        return
+    initial = Path(os.environ["KAMIRU_CONFIG"]) / "admin.initial"
+    if not initial.is_file() or initial.is_symlink():
+        return
+    # Password changes supersede the original hash and leave this file in place.
+    path = root / "core.sqlite"
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5) as db:
+        if db.execute("SELECT 1 FROM settings WHERE k='auth.admin.v2'").fetchone():
+            return
+    with os.fdopen(os.open(initial, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            return
+        value = stream.read(33)
+    # Core generates a UUID in compact lowercase hex. Reject any other text.
+    if len(value) != 32 or any(b not in b"0123456789abcdef" for b in value):
+        return
+    now = int(time.time())
+    print(f"[{now}] Initial login from {initial}")
+    print(f"[{now}] Username  admin")
+    print(f"[{now}] Password  {value.decode('ascii')}")
+
+
 def extensions(root):
     path = root / "core.sqlite"
     if not path.is_file():
@@ -126,6 +154,7 @@ if __name__ == "__main__":
         commands = {
             "activity": activity, "continuous": continuous, "confirm": confirm,
             "legacy": legacy, "extensions": extensions, "camera": camera, "windows": windows,
+            "initial-login": initial_login,
         }
         commands[sys.argv[1]](Path(os.environ["KAMIRU_STATE"]))
     except Exception:

@@ -29,7 +29,9 @@ The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` 
 openssl x509 -in certificates/tls.crt -noout -fingerprint -sha256
 ```
 
-Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `secrets/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
+Run `./kamirucho.sh` in a private terminal. The launcher shows the URL, username `admin` and generated password. It stops showing the password after you change it or remove `secrets/admin.initial`. Use `./kamirucho.sh status` to check the server without displaying the password.
+
+Store the password securely, then remove the plaintext copy in `secrets/admin.initial`. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
 
 ## Find your way around
 
