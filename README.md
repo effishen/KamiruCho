@@ -6,7 +6,7 @@ KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. 
 
 ## Build on Ubuntu
 
-The checkout is the default workspace. To keep multiple checkouts together, put this checkout in a private parent directory and run `ln -s KamiruCho/kamirucho.sh kamirucho.sh` from that parent **before first use**. Launch from the parent thereafter. Both modes keep application files under one workspace. Keep that directory private. Never publish or share it as a whole.
+Use an ordinary Ubuntu account. Keep the source in `~/KamiruCho` or another folder that you can replace. After you sign in, [choose the data folder](#choose-the-data-folder). If you already have a backup, [restore it before the first start](#restore-on-another-ubuntu-server).
 
 On Ubuntu, run `./kamirucho.sh doctor --fix` to check build dependencies and offer to install missing packages. It needs a terminal and sudo for package installation. For a manual setup install Git, curl, Python 3.11 or later, Rust 1.93 or later with Cargo, Node.js 22.13 or later with Corepack, a C toolchain, pkg-config, OpenSSL 3.5 with headers, and GStreamer. On Ubuntu 26.04 the media dependencies are available as follows.
 
@@ -26,10 +26,37 @@ The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` 
 
 ```sh
 ./kamirucho.sh status
-openssl x509 -in certificates/tls.crt -noout -fingerprint -sha256
+# New installation, before the first sign-in
+openssl x509 -in ~/.local/share/kamirucho/certificates/tls.crt -noout -fingerprint -sha256
 ```
 
-Open the URL shown by interactive status. Retrieve the generated administrator password from the owner-only file `secrets/admin.initial` using a trusted local password manager or editor. Store it securely, then remove the plaintext copy. The server verifies the Argon2id hash independently. Keep the configuration directory and database protected. Losing `vault.key` makes stored camera credentials unrecoverable.
+Open the URL from the status command. For a new installation, use a trusted editor to read the initial administrator password from `~/.local/share/kamirucho/secrets/admin.initial`. Save it in a password manager and remove the plaintext copy. The server uses the Argon2id hash. Earlier installations keep their files in the original workspace until you complete the move.
+
+## Choose the data folder
+
+1. Sign in as an administrator. Accept **~/KamiruChoData** or enter a new or empty folder on the server. Use `~/folder` or an absolute path. The parent must exist. Use letters, numbers, dots, dashes and underscores. Keep the folder outside the source and installed software. For a custom location, the launcher links `~/KamiruChoData` to it.
+2. Check the number and total size of existing local files. Select **Move data and recordings** to include them. The check covers the recording buffer, the built-in archive and the older `data/recordings` folder. External archives stay on their disks. If there are no local files, select **Set up data folder**. **Later** defers the entire move. Keep the old workspace until the move is complete.
+3. Manual background mode can complete a move under your home folder automatically. For a service, a foreground process or an absolute path, follow the prompt. Stop a foreground process first. Run `./kamirucho.sh --apply-data` in the checkout as the usual operator. Check the destination and confirm. A service move needs sudo.
+4. Recording pauses during the transfer. The launcher checks the database, keys and transferred files before it removes originals. It refuses to overwrite a library. Sign in again after the restart. Check your cameras and play an old clip before you remove the old checkout.
+
+When you upgrade an existing installation, build and restart the updated Core and web interface first. Use `./kamirucho.sh build` and then `./kamirucho.sh --force-restart` from the updated checkout. Back up the old workspace with Core stopped before moving the data.
+
+| Location after setup | Contents |
+|---|---|
+| `~/KamiruChoData/config`, `certificates`, `secrets` | Server settings, certificate, keys and administrator credentials |
+| `~/KamiruChoData/data` | Accounts, camera records, saved views, themes, policies, installed extensions, search index and optional AI accounts |
+| `~/KamiruChoData/media` | Local recordings and built-in archive |
+| `~/KamiruChoData/cache/models`, `updates`, `drivers`, `plugins` | Models, update packages and local extension files |
+| `~/.local/share/kamirucho/` | Installed builds, runtime files, logs, tools and build caches |
+
+After setup you can replace the source checkout. The service starts from the installed build. Use the same Ubuntu account to run the launcher from a new checkout. Explicit low-level `KAMIRU_STATE` or `KAMIRU_CONFIG` overrides keep their existing paths and bypass the folder prompt.
+
+## Restore on another Ubuntu server
+
+1. Stop the original with `./kamirucho.sh stop`. Keep it stopped while you copy. Use an account that can read all service-owned files. Keep the original until you verify the copy.
+2. Copy the **whole data directory** to `~/KamiruChoData` on the new server before the first start. For a custom location, copy the directory that `readlink -f ~/KamiruChoData` identifies. A copy of the outer link alone has no data. Preserve internal links, permissions and executable bits. Make the receiving operator the owner. Protect the folder and backups. Anyone with the database and vault key can read camera credentials.
+3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
+4. Use the existing login. Verify live view and playback. Install optional host dependencies for enabled extensions. Run `./kamirucho.sh --install-service` to enable automatic startup on the new host. Systemd registration belongs to each host.
 
 ## Find your way around
 
@@ -117,7 +144,7 @@ Open **Settings → System health** as an administrator to check uptime, memory,
 
 ## Optional Ubuntu service
 
-Start in manual mode once to initialise the configuration. Run the launcher from the same checkout as the same ordinary operator. It asks for sudo only for privileged steps. The status command reports local activity and current counters. The subscription count includes tile and plugin consumers. Keep the workspace at a stable path on a filesystem available at boot. The service needs Linux file ACLs.
+Start in manual mode once to initialise the configuration. Run the launcher as the same ordinary operator. It requests sudo for privileged steps. The status command reports activity and counters. The subscription count includes tile and plugin consumers. Both the data and installed software folders must be available at boot. The service needs Linux file ACLs.
 
 ```sh
 ./kamirucho.sh --install-service
@@ -125,11 +152,11 @@ Start in manual mode once to initialise the configuration. Run the launcher from
 ./kamirucho.sh status
 ```
 
-The launcher builds an optimised release and enables a non-root systemd service. Manual and service modes share the same database and keys. The service only sees selected workspace directories through temporary mounts. Startup works without a build, GitHub or a user session. Linux manages the service registration, service account, transient runtime mounts and journal.
+The launcher builds an optimised release and enables a non-root systemd service. Manual and service modes share the same database and keys. The service sees selected data and release directories through temporary mounts. Startup works without a build, GitHub or a user session. Linux manages the service registration, service account, transient runtime mounts and journal.
 
 ### Recover an incomplete service
 
-If you clone KamiruCho again at the same path, systemd can still have the old registration. Run `./kamirucho.sh` as the usual operator. When a required file is missing, the launcher shows its path and offers these choices.
+A legacy installation can leave a registration tied to a deleted checkout. Clone the source again at the same path to recover it. Run `./kamirucho.sh` as the usual operator. When a required file is missing, the launcher shows its path and offers these choices.
 
 | Key | Action | Direct command |
 |---|---|---|
@@ -141,16 +168,6 @@ If you clone KamiruCho again at the same path, systemd can still have the old re
 For **F**, enter the private IPv4 address and port of the server or press Enter to accept the displayed address. The default for a new checkout is `127.0.0.1:8443`. For the direct command, set `KAMIRU_ADDR` first to use a LAN address. Fresh installation stops if it finds data, keys, certificates, releases or recordings. It never clears those files.
 
 The launcher checks that the registration belongs to this workspace. It can stop a pending automatic restart when no process is running. If the service is running, check `systemctl status kamirucho.service` before you stop it. Without a terminal, a normal start reports the missing file and exits. Use an explicit command to select a recovery action.
-
-| Workspace path | Contents |
-|---|---|
-| `config/`, `certificates/`, `secrets/` | Local settings, public certificate, keys and administrator credentials |
-| `data/` | SQLite database with encrypted camera credentials and saved views |
-| `data/ai/` | Optional CLI programs in `bin/` and separate private sign-in directories in `claude/` and `codex/` |
-| `releases/`, `runtime/`, `logs/` | Application builds, launcher state and manual logs |
-| `tools/`, `build/`, `cache/` | Build tools, output and caches |
-
-For a consistent backup, stop Core first. Protect the backup like the live workspace. To move the workspace, remove service registration first, move the entire directory with its permissions and symlinks, then reinstall from the new location.
 
 Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registration. Installed releases, protected configuration and data remain on disk. Run `./kamirucho.sh start` to resume manually.
 

@@ -22,6 +22,7 @@ import {
   PanelTop,
 } from "lucide-react";
 import { Logo } from "./brand";
+import { DataFolder } from "./data-folder";
 import { Tile, api, type Cam } from "./live";
 import { GroupMoves } from "./controls";
 import { Setup } from "./setup";
@@ -40,6 +41,8 @@ import { Users } from "./users";
 import { KamiruApi } from "./kamiru-api";
 import "./workspace.css";
 type Site = {
+  dataSetup?: boolean;
+  theme?: string;
   admin: boolean;
   history: HistoryCam[];
   username: string;
@@ -203,7 +206,7 @@ function Dashboard({ site }: { site: Site }) {
   const [focus, setFocus] = useState(-1),
     [dialog, open] = useState(""),
     [notice, notify] = useState(""),
-    [light, theme] = useState(localStorage.theme === "light");
+    [light, theme] = useState(site.theme === "light");
   const windows = useWindows(view, setView, focus, setFocus);
   const nav = useRoutes(
     site.admin,
@@ -353,9 +356,13 @@ function Dashboard({ site }: { site: Site }) {
             </button>
             <button
               title="Theme"
-              onClick={() => {
-                localStorage.theme = light ? "dark" : "light";
-                theme(!light);
+              onClick={async () => {
+                try {
+                  await api("theme", light ? "dark" : "light");
+                  theme(!light);
+                } catch {
+                  notify("Could not save the theme. Try again.");
+                }
               }}
             >
               {light ? <Moon /> : <Sun />}
@@ -665,10 +672,24 @@ function App() {
   const [site, set] = useState<Site | null>();
   const load = () => {
     api("site")
-      .then(set)
+      .then(async (site: Site) => {
+        // Import a previous browser-only preference once for this account.
+        if (!site.theme && ["dark", "light"].includes(localStorage.theme)) {
+          try {
+            const previous = localStorage.theme;
+            await api("theme", previous);
+            site.theme = previous;
+            localStorage.removeItem("theme");
+          } catch { /* Keep the old preference for the next sign-in. */ }
+        }
+        set(site);
+      })
       .catch(() => set(null));
   };
   useEffect(load, []);
+  if (site?.admin && site.dataSetup) {
+    return <DataFolder later={() => set({ ...site, dataSetup: false })} />;
+  }
   return site === undefined ? null : site ? (
     <Dashboard site={site} />
   ) : (

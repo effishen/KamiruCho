@@ -15,6 +15,7 @@ mod layout;
 mod media;
 mod onvif;
 mod package;
+mod portable;
 mod preferences;
 mod recording;
 mod rtp;
@@ -345,8 +346,9 @@ async fn list(State(a): State<Shared>, h: HeaderMap) -> Reply {
         }
     }
     let layout = layout::Layout::restore(&db.layout(&user.layout_key()), &user, &cameras);
+    let theme = db.layout(&format!("theme.{}", user.layout_key()));
     Ok(Json(
-        json!({"admin":user.admin(),"username":user.name,"history":historical,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
+        json!({"admin":user.admin(),"theme":theme,"dataSetup":user.admin() && portable::pending(),"username":user.name,"history":historical,"cameras":visible,"layout":layout,"version":env!("CARGO_PKG_VERSION")}),
     ))
 }
 #[derive(Deserialize)]
@@ -635,6 +637,8 @@ async fn run() -> Result<()> {
     let router=Router::new().route("/",get(move||async{Html(index)})).route("/assets/{name}",get(asset))
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
+        .route("/api/theme",post(account::theme))
+        .route("/api/data-folder",get(portable::info).post(portable::request).layer(DefaultBodyLimit::max(4096)))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
         .route("/api/kamiru",post(host::kamiru_api::admin).layer(DefaultBodyLimit::max(16384)))

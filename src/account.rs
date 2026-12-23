@@ -133,3 +133,15 @@ pub fn attempt(a: &App) -> std::result::Result<Instant, StatusCode> {
 pub fn accepted(a: &App, ticket: Instant) {
     a.throttle.lock().unwrap().retain(|t| *t != ticket);
 }
+
+pub async fn theme(State(a): State<Shared>, h: HeaderMap, Json(value): Json<String>) -> Reply {
+    let s = session(&a, &h)?;
+    if !matches!(value.as_str(), "light" | "dark") {
+        return Err(BAD);
+    }
+    a.db.lock()
+        .unwrap()
+        .save_layout(&format!("theme.{}", s.layout_key()), &value)
+        .map_err(|_| ERROR)?;
+    Ok(Json(json!({})))
+}

@@ -2,8 +2,6 @@
 # system management commands use sudo. Do not run a checkout build as root.
 unit=kamirucho.service
 registration=/etc/systemd/system/$unit
-appdir="$workspace/releases"
-prepared="$runtime/prepared"
 managed(){
     [[ -f "$registration" ]] && grep -Fqx "# KamiruCho workspace $workspace" "$registration"
 }
@@ -186,7 +184,7 @@ service_install(){
     if managed; then service_status; return;fi
     [[ "$KAMIRU_STATE" == "$workspace/data" && "$KAMIRU_CONFIG" == "$workspace/secrets" && ! -e "$registration" ]] ||
         { log "service installation needs the default workspace with no other registration"; return 1; }
-    [[ "$workspace" =~ ^/[a-zA-Z0-9._/-]+$ ]] ||
+    [[ "$workspace" =~ ^/[a-zA-Z0-9._/-]+$ && "$host" =~ ^/[a-zA-Z0-9._/-]+$ ]] ||
         { log "service workspace path must use letters, digits, dot, dash and underscore";return 1; }
     command -v setfacl >/dev/null || { log "install the acl package first";return 1; }
     for name in admin.hash vault.key tls.crt tls.key;do
@@ -202,7 +200,20 @@ service_install(){
     prepare_service
     stage_release
     compatible_release "$candidate"
-    mkdir -p "$workspace/cache/service" "$KAMIRU_MODELS"
+    register_service
+}
+
+# Batch permissions for large recording sets, including nested archives.
+grant_files(){
+    local rights=$1
+    local -a files
+    while mapfile -d '' -t -n 256 files && ((${#files[@]}));do
+        setfacl -m "u:kamirucho:$rights" -- "${files[@]}" || return 1
+    done
+}
+register_service(){
+    local dir
+    mkdir -p "$host/cache/service" "$KAMIRU_MODELS"
     [[ ! -L "$KAMIRU_MODELS" && "$(realpath -e "$KAMIRU_MODELS")" == "$KAMIRU_MODELS" ]] || return 1
     setfacl -m u:kamirucho:rx "$KAMIRU_MODELS"
     for file in "$KAMIRU_MODELS"/yolox_nano.onnx;do
@@ -210,18 +221,23 @@ service_install(){
     done
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
-    setfacl -m u:kamirucho:rwx "$workspace/cache/service"
+    setfacl -m u:kamirucho:rwx "$host/cache/service"
     /usr/bin/python3 -IB packaging/ai.py permissions managed
     setfacl -m "u:kamirucho:rwx,d:u:kamirucho:rwx,d:u:$(id -u):rwx,d:g::---,d:o::---" "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT"
     setfacl -m "u:kamirucho:rx,d:u:kamirucho:rx,d:g::---,d:o::---" "$KAMIRU_UPDATES"
-    for file in "$KAMIRU_ARCHIVE_ROOT"/* "$KAMIRU_ARCHIVE_ROOT"/.[!.]* "$KAMIRU_RECORDINGS"/* "$KAMIRU_RECORDINGS"/.[!.]*;do
-        if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
+    for dir in "$KAMIRU_ARCHIVE_ROOT" "$KAMIRU_RECORDINGS" "$KAMIRU_STATE/ai/codex" "$KAMIRU_STATE/ai/claude";do
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        find -P "$dir" -xdev -mindepth 1 -user "$(id -u)" -type d -print0 | grant_files rwx
+        find -P "$dir" -xdev -type f -user "$(id -u)" -links 1 -print0 | grant_files rw
     done
     for file in "$KAMIRU_UPDATES"/*.kcp;do
         if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
     done
     printf 'KAMIRU_ADDR=%s\n' "$KAMIRU_ADDR" > "$settings/service.env"
-    sed "s|@ROOT@|$workspace|g" "packaging/$unit" > "$settings/$unit"
+    sed "s|@ROOT@|$workspace|g;s|@HOST@|$host|g" "packaging/$unit" > "$settings/$unit"
+    if [[ -n "${KAMIRU_PORTABLE:-}" ]];then
+        printf '\n[Service]\nEnvironment=KAMIRU_PORTABLE=1\n' >> "$settings/$unit"
+    fi
     if [[ -n "${KAMIRU_ARCHIVE:-}" ]];then
         [[ "$KAMIRU_ARCHIVE" =~ ^/[a-zA-Z0-9._/-]+$ ]] || return 1
         printf '\n[Service]\nEnvironment=KAMIRU_ARCHIVE=/run/kamirucho/archive\nBindPaths=-%s:/run/kamirucho/archive\n' "$KAMIRU_ARCHIVE" >> "$settings/$unit"
@@ -245,6 +261,13 @@ service_install(){
         if [[ -f "$file" && -O "$file" ]];then setfacl -m u:kamirucho:rw "$file";fi
     done
     link_release "$candidate" current
+    # Keep the stopped unit registered until the replacement is ready.
+    if [[ -n "${1:-}" ]];then
+        [[ ! -L "$registration" && "$(sha256sum "$registration")" == "$1" &&
+           "$(systemctl show -p FragmentPath --value "$unit")" == "$registration" &&
+           "$(systemctl show -p MainPID --value "$unit")" == 0 ]] ||
+            { log "registration changed. Check $registration before continuing.";return 1; }
+    fi
     sudo install -o root -g root -m 0644 "$settings/$unit" "$registration"
     sudo systemctl daemon-reload
     sudo systemctl enable --now "$unit"
@@ -257,7 +280,7 @@ service_install(){
 service_rescue(){
     trap - ERR
     log "service handover failed, restoring manual operation"
-    if [[ -f "$registration" ]];then
+    if managed && [[ ! -L "$registration" ]];then
         sudo systemctl disable --now "$unit" || true
         sudo unlink "$registration"
         sudo systemctl daemon-reload
@@ -273,11 +296,25 @@ service_remove(){
     verify_release "$active_dir"
     printf '%s\n' "${active_dir##*/}" > "$runtime/manual-release"
     sudo systemctl stop "$unit"
+    restore_operator_access
+    sudo systemctl disable "$unit"
+    sudo unlink "$registration"
+    sudo systemctl daemon-reload
+    log "service removed, workspace and manual startup preserved"
+}
+
+restore_operator_access(){
     # Private segment files use mode 0600. Restore the operator's named
     # ACL only on service-owned files when handing back to manual mode.
-    if [[ -d "$KAMIRU_RECORDINGS" ]];then
-        sudo find "$KAMIRU_RECORDINGS" "$KAMIRU_ARCHIVE_ROOT" -maxdepth 1 -type f -user kamirucho -exec setfacl -m "u:$(id -u):rw" -- {} +
-    fi
+    local dir
+    for dir in "$KAMIRU_RECORDINGS" "$KAMIRU_STATE/recordings" "$KAMIRU_ARCHIVE_ROOT" "$KAMIRU_STATE/ai/codex" "$KAMIRU_STATE/ai/claude";do
+        [[ -d "$dir" && ! -L "$dir" && "$(realpath -e "$dir")" == "$dir" ]] || continue
+        sudo find -P "$dir" -xdev -type d -user kamirucho -exec setfacl -m "u:$(id -u):rwx" -- {} + || return 1
+        sudo find -P "$dir" -xdev -type f -user kamirucho -links 1 -exec setfacl -m "u:$(id -u):rw" -- {} + || return 1
+    done
+    sudo find -P "$KAMIRU_STATE" -maxdepth 1 -type f -user kamirucho -links 1 \
+        \( -name instance.lock -o -name core.sqlite -o -name core.sqlite-wal -o -name core.sqlite-shm \) \
+        -exec setfacl -m "u:$(id -u):rw" -- {} + || return 1
     # SQLite can create its index with a read-only ACL mask. Restore the
     # operator's write access after the service releases its locks.
     local dbdir="$KAMIRU_STATE/extensions"
@@ -286,8 +323,4 @@ service_remove(){
             \( -name observations.sqlite -o -name observations.sqlite-wal -o -name observations.sqlite-shm \) \
             -exec setfacl -m "u:$(id -u):rw" -- {} +
     fi
-    sudo systemctl disable "$unit"
-    sudo unlink "$registration"
-    sudo systemctl daemon-reload
-    log "service removed, workspace and manual startup preserved"
 }
