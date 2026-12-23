@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-dev.40 · Development preview
+
+- Each time you open `./kamirucho.sh`, option **3** starts as **Update**. A successful source or application update shows the result and time for that session. Quit to clear it.
+- Opening the menu, going back and refreshing the status leave the network alone. You can still see local version differences before you check for updates.
+
 ## 0.1.0-dev.39 · Development preview
 
 - **Add Kamiru** hides cameras you already added. It checks both the IP address and the ONVIF port.
