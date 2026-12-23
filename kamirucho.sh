@@ -16,10 +16,6 @@ configure_paths(){
     export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/data}"
     export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$workspace/secrets}"
     export KAMIRU_WEB="$host/build/web"
-    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$host/build/rust}"
-    export CARGO_HOME="${CARGO_HOME:-$host/tools/cargo}"
-    export COREPACK_HOME="${COREPACK_HOME:-$host/cache/corepack}"
-    export npm_config_cache="${npm_config_cache:-$host/cache/npm}"
     export XDG_CACHE_HOME="$host/cache"
     export KAMIRU_ARCHIVE_ROOT="$workspace/media/archive"
     export KAMIRU_ARCHIVE_LABEL="$KAMIRU_ARCHIVE_ROOT"
@@ -63,6 +59,11 @@ case "$*" in
         if ! managed;then manual_start_notice "${1:-}";fi;;
 esac
 
+if [[ "$recovery" == fresh ]];then prepare_fresh_home;fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$host/build/rust}"
+export CARGO_HOME="${CARGO_HOME:-$host/tools/cargo}"
+export COREPACK_HOME="${COREPACK_HOME:-$host/cache/corepack}"
+export npm_config_cache="${npm_config_cache:-$host/cache/npm}"
 if [[ "$recovery" == cleanup ]];then
     mkdir -p "$runtime"
     exec 9>>"$runtime/launcher.lock"
@@ -100,16 +101,11 @@ if [[ -n "${KAMIRU_PORTABLE:-}" ]];then
 fi
 address="$settings/address"
 if [[ -n "$recovery" ]];then
-    recovery_check
-    recovery_addr="$KAMIRU_ADDR"
-    # A truncated operator file must not block an address chosen for recovery.
-    if [[ -e "$address" && ! "$(<"$address")" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]];then
-        log "restore the selected address in $address"
-        printf '%s\n' "$recovery_addr" > "$address"
-    fi
+    recovery_check confirmed
+else
+    if [[ ! -e "$address" ]];then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address";fi
+    export KAMIRU_ADDR="$(<"$address")"
 fi
-if [[ ! -e "$address" ]]; then printf '%s\n' "${KAMIRU_ADDR:-127.0.0.1:8443}" > "$address"; fi
-export KAMIRU_ADDR="$(<"$address")"
 [[ "$KAMIRU_ADDR" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || exit 1
 url="https://$KAMIRU_ADDR"
 source "$PWD/packaging/dependencies.sh"
@@ -246,20 +242,22 @@ update_source(){
 }
 if [[ -n "$recovery" ]];then
     if running;then log "manual Core is running. Stop it before service recovery.";exit 1;fi
-    export KAMIRU_ADDR="$recovery_addr"
-    url="https://$KAMIRU_ADDR"
     case "$recovery" in
         repair) repair_service;;
         fresh)
             prerequisites build fix
-            # Do not discard the registration if this checkout cannot build.
-            build_manual
+            # Verify the exact service build before interrupting the old process.
+            fresh_stage=$(mktemp -d "$runtime/stage.XXXXXXXX")
+            build_service_bundle "$fresh_stage"
             fresh_workspace
             remove_registration
+            exec 8>&-
+            bin="$fresh_stage/kamirucho"
+            export KAMIRU_WEB="$fresh_stage/web"
             log "write $address and initialise new accounts and keys in $KAMIRU_CONFIG"
             printf '%s\n' "$KAMIRU_ADDR" > "$address"
             start start
-            service_install;;
+            service_install "$fresh_stage";;
     esac
     exit 0
 fi
