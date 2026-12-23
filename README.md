@@ -13,14 +13,14 @@ Run the script without arguments to open [Kido](https://github.com/effishen/Kido
 | 1 / 2 / 3 | Install / uninstall / update |
 | 4 / 5 / 6 | Start / stop / restart |
 | 7 | Service management |
-| 8 | Backup and restore |
+| 8 | Backup, restore or move an existing installation |
 | 9 | Diagnostics and repair |
 | L / R | View logs / refresh status |
 | B / Q | Back / quit without stopping the app |
 
-Use **2** to see exactly what will be removed. Keep your data unless you are sure you no longer need it. The launcher requires a typed confirmation to delete a verified default data directory. It treats linked or custom storage separately. Stop the app before **8**. Backups contain private data and are unencrypted. Restore requires an unused destination and no service registration.
+Use **2** to see exactly what will be removed. Keep your data unless you are sure you no longer need it. The launcher requires a typed confirmation to delete a verified default data directory. It treats linked or custom storage separately. Stop the app before a backup or restore. Backups contain private data and are unencrypted. Restore requires an unused destination and no service registration.
 
-The script includes Kido. You need Bash and Python 3.10 or later for the menu. Use `kido-version` for the launcher version and `kido-status` for the local installation summary. Use **3** to check for launcher updates separately. The scheduled Kido workflow checks the upstream development branch and tests an update before it can land here. Updating this repository does not restart your machine or its services. Prefer the application update path on a Git checkout. Replacing the launcher independently modifies a tracked file.
+The script includes Kido. You need Bash and Python 3.10 or later for the menu. Use `kido-version` for the launcher version and `kido-status` for the local installation summary. The repository tests and includes Kido updates. Maintainers can use `launcher-check` and `launcher-update` to manage the launcher separately. The latter edits a tracked file.
 
 On a fresh installation choose **1**. Use **4** to start an installed program. Run `./kamirucho.sh` as the same Ubuntu account after you replace the checkout. The installed program and your settings stay in `~/KamiruChoData`. You can delete the checkout after the move. Keep the data folder.
 
@@ -34,7 +34,19 @@ If the menu shows data in the checkout or `~/.local/share/kamirucho`, use **8** 
 
 The menu compares **Source version** with **Installed version**. The short ID beside each version identifies the Rust and web files used for that build. Two builds can have the same version number and different IDs. A new clone of the same files keeps the same ID. Older installations can have no ID.
 
-Choose **3** then **6** to rebuild from the current checkout. Review the plan before you confirm. A running app restarts. A stopped app stays stopped. Use **3** then **2** if you also want to fetch an application update and restart.
+### Update the application
+
+The menu shows only available actions. The numbers stay the same. Choose **3** for updates.
+
+| Key | Action |
+| --- | --- |
+| 1 | Update source code, including the launcher. Skip the build and leave the app alone. |
+| 2 | Update the source and build the app. Start or restart it later to load the new version. |
+| 3 | Update the source, build the app and restart it. This option needs a running app. |
+| 4 | Rebuild from local source. A running app restarts after a successful build. A stopped app stays stopped. |
+| 5 | Roll back and restart when a previous service build is available. |
+
+On a fresh clone, **3** then **1** updates the source only. Choose **1** on the main menu to install. If the source and installed versions differ after a pull, use **3** then **4**. A local build skips the Git pull. It can still need tools and dependencies. Source updates from the official repository require a matching release archive. If verification fails, the launcher keeps the current checkout and program.
 
 ## Build on Ubuntu
 
@@ -88,7 +100,7 @@ After setup you can replace the source checkout. The service starts from the ins
 
 1. Stop the original with `./kamirucho.sh stop`. Keep it stopped while you copy. Use an account that can read all service-owned files. Keep the original until you verify the copy.
 2. Copy the **whole data directory** to `~/KamiruChoData` on the new server before the first start. For a custom location, copy the directory that `readlink -f ~/KamiruChoData` identifies. A copy of the outer link alone has no data. Preserve internal links, permissions and executable bits. Make the receiving operator the owner. Protect the folder and backups. Anyone with the database and vault key can read camera credentials.
-3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout. Check the program path. If the CPU or system libraries differ, use **3** then **6** to rebuild. Choose **1** if the program is missing. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
+3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout. Check the program path. If the CPU or system libraries differ, use **3** then **4** to rebuild. Choose **1** if the program is missing. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
 4. Use the existing login. Verify live view and playback. Install optional host dependencies for enabled extensions. Use **7** then **5** to restore a saved service preference, or **7** then **1** for a new service. Systemd registration belongs to each host.
 
 ## Find your way around
