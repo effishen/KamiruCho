@@ -145,6 +145,12 @@ build_manual(){
     "$bin" --version > "$runtime/source.version"
     log "build complete"
 }
+show_initial_login(){
+    if [[ -t 0 && -t 1 && -t 2 ]];then
+        python3 -IB packaging/runtime.py initial-login ||
+            log "cannot verify the initial login. Check $KAMIRU_STATE/core.sqlite and $KAMIRU_CONFIG/admin.initial"
+    fi
+}
 restart_core(){
     local before
     before=$(python3 -IB packaging/runtime.py continuous) || before=unknown
@@ -171,7 +177,24 @@ start(){
     if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
         openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$certs/tls.crt" 2>/dev/null
     fi
-    if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
+    if [[ "$1" == --foreground ]];then
+        exec 9>&-
+        # The launcher becomes Core. Keep the terminal display separate from Core logs.
+        if [[ -t 0 && -t 1 && -t 2 ]];then
+            (
+                for _ in {1..80};do
+                    kill -0 "$$" 2>/dev/null || exit 0
+                    if [[ /proc/$$/exe -ef "$bin" ]] && ready >/dev/null;then
+                        printf '%s\n' "$url"
+                        show_initial_login
+                        exit 0
+                    fi
+                    sleep .15
+                done
+            ) <&0 &
+        fi
+        exec "$bin"
+    fi
     nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
     pid=$!
     printf '%s %s\n' "$pid" "$(awk '{print $22}' "/proc/$pid/stat")" > "$pidfile"
@@ -241,6 +264,7 @@ if [[ -n "$recovery" ]];then
             start start
             service_install;;
     esac
+    show_initial_login
     exit 0
 fi
 if [[ "${1:-}" == --verify && $# == 2 ]];then
@@ -267,7 +291,13 @@ if [[ "${1:-}" == --grant-archive && $# == 2 ]];then
 fi
 case "$*" in
     "")
-        if managed;then start start;elif ! running;then start start;exit;else status;fi
+        if ! managed && ! running;then
+            start start
+            show_initial_login
+            exit 0
+        fi
+        start start
+        show_initial_login
         if [[ -t 0 ]];then
             read -r -p "[U]pdate source, [R]estart, or Enter to keep running: " choice || exit 0
             case "$choice" in
@@ -276,14 +306,14 @@ case "$*" in
             esac
         fi;;
     build) build;;
-    start|--foreground) start "$1";;
-    --no-update) start start;;
+    start|--foreground) start "$1";show_initial_login;;
+    --no-update) start start;show_initial_login;;
     --update) update_source prepare;;
     "--update --force-restart"|"--force-restart --update") update_source restart;;
     status) status;;
     stop) stop;;
-    restart|--force-restart) restart_core;;
-    --install-service) prerequisites build fix;service_install;;
+    restart|--force-restart) restart_core;show_initial_login;;
+    --install-service) prerequisites build fix;service_install;show_initial_login;;
     "--prepare ai"|"--prepare codex"|"--prepare claude")
         prerequisites ai fix
         ownership=manual
