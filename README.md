@@ -4,6 +4,26 @@ KamiruCho is a self-hosted Linux camera manager. A physical camera is a Kamiru. 
 
 **Development preview** · Local administrator and per-camera viewer access. Use only on a trusted private network. Continuous, scheduled and event recording are available through an optional plugin.
 
+## Launcher menu
+
+Run the script without arguments to open [Kido](https://github.com/effishen/Kido). It reads local status without starting the app, installing packages or checking GitHub. Choose an action and review the changes before you confirm.
+
+| Key | Action |
+| --- | --- |
+| 1 / 2 / 3 | Install / uninstall / update |
+| 4 / 5 / 6 | Start / stop / restart |
+| 7 | Service management |
+| 8 | Backup and restore |
+| 9 | Diagnostics and repair |
+| L / R | View logs / refresh status |
+| B / Q | Back / quit without stopping the app |
+
+Use **2** to see exactly what will be removed. Keep your data unless you are sure you no longer need it. The launcher requires a typed confirmation to delete a verified default data directory. It treats linked or custom storage separately. Stop the app before **8**. Backups contain private data and are unencrypted. Restore requires an unused destination and no service registration.
+
+The script includes Kido. You need Bash and Python 3.10 or later for the menu. Use `kido-version` for the launcher version and `kido-status` for the local installation summary. Use **3** to check for launcher updates separately. The scheduled Kido workflow checks the upstream development branch and tests an update before it can land here. Updating this repository does not restart your machine or its services. Prefer the application update path on a Git checkout. Replacing the launcher independently modifies a tracked file.
+
+Run `./kamirucho.sh`. On a fresh clone choose **1** to install. Use **4** to start an existing installation. After login, follow the data setup prompt. Kido uses the existing installed builds, service and data locations. It records your service preference in `config/kido-service.json` inside the data folder when you manage the service from the menu. On another machine select **7** then **5** if offered. This builds a local registration from the checkout.
+
 ## Build on Ubuntu
 
 Use an ordinary Ubuntu account. Keep the source in `~/KamiruCho` or another folder that you can replace. After you sign in, [choose the data folder](#choose-the-data-folder). If you already have a backup, [restore it before the first start](#restore-on-another-ubuntu-server).
@@ -55,7 +75,7 @@ After setup you can replace the source checkout. The service starts from the ins
 
 1. Stop the original with `./kamirucho.sh stop`. Keep it stopped while you copy. Use an account that can read all service-owned files. Keep the original until you verify the copy.
 2. Copy the **whole data directory** to `~/KamiruChoData` on the new server before the first start. For a custom location, copy the directory that `readlink -f ~/KamiruChoData` identifies. A copy of the outer link alone has no data. Preserve internal links, permissions and executable bits. Make the receiving operator the owner. Protect the folder and backups. Anyone with the database and vault key can read camera credentials.
-3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
+3. Install the Ubuntu dependencies and remount external archives at the same paths. Run `./kamirucho.sh` from a fresh checkout and select **1** to install. The launcher checks the saved key and updates the built-in archive path. If the saved address is unavailable, it uses a single suitable LAN address or falls back to loopback. To select a specific private address, set `KAMIRU_ADDR` on the first launch. Verify any new certificate with `openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256`.
 4. Use the existing login. Verify live view and playback. Install optional host dependencies for enabled extensions. Run `./kamirucho.sh --install-service` to enable automatic startup on the new host. Systemd registration belongs to each host.
 
 ## Find your way around
@@ -156,18 +176,18 @@ The launcher builds an optimised release and enables a non-root systemd service.
 
 ### Recover an incomplete service
 
-A legacy installation can leave a registration tied to a deleted checkout. Clone the source again at the same path to recover it. Run `./kamirucho.sh` as the usual operator. The launcher shows the missing file, checks the registered service and offers the actions available for your files.
+A legacy installation can leave a registration tied to a deleted checkout. Clone the source again at the same path to recover it. Run `./kamirucho.sh` as the usual operator. Select **9** to review the available actions. The explicit `start` command also keeps the original service recovery prompts.
 
 | Key | Action | Direct command |
 |---|---|---|
-| R | Repair the generated service settings or rebuild the missing release. Keep the existing database, accounts and keys. | `./kamirucho.sh --repair-service` |
-| C | Disable and remove the service registration. Keep the workspace files. | `./kamirucho.sh --uninstall-service` |
-| F | Start a new installation in an empty workspace. Initialise Core, then install the service and enable it at boot. | `./kamirucho.sh --fresh-service` |
+| 9 then 3 | Repair the generated service settings or rebuild the missing release. Keep the existing database, accounts and keys. | `./kamirucho.sh --repair-service` |
+| 9 then 4 | Disable and remove the service registration. Keep the workspace files. | `./kamirucho.sh --uninstall-service` |
+| 9 then 5 | Start a new installation in an empty workspace. Initialise Core, then install the service and enable it at boot. | `./kamirucho.sh --fresh-service` |
 | Q or Enter | Quit without changes. | |
 
 If the service is running, the launcher shows its process ID. After you choose an action, enter **y** to let the launcher stop that instance. Press Enter to cancel. Stopping interrupts recording and disconnects viewers. If you still need files from a deleted installation, cancel before stopping the process.
 
-For **F**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/.local/share/kamirucho` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
+For **9** then **5**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/.local/share/kamirucho` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
 
 For the direct Fresh command, set `KAMIRU_ADDR` first to use a LAN address. Unattended recovery cannot stop a running instance. If the service or registration changes during setup, run the launcher again to review its current state.
 
@@ -183,7 +203,7 @@ Use `./kamirucho.sh --uninstall-service` to stop Core and remove service registr
 ./kamirucho.sh restart
 ```
 
-When Core is already running, start `./kamirucho.sh` in an interactive terminal and choose U to check for updates or R to restart. Press Enter to leave it running. When stopped, the launcher starts Core without checking GitHub.
+In `./kamirucho.sh`, press **3** for updates or **6** to restart. Press **R** to refresh or **Q** to leave the app as it is.
 
 Restarting briefly interrupts viewing and recording. After Core is ready, the launcher waits up to one minute for a new completed clip from each camera set to continuous recording. Scheduled and event recordings can be idle. If this check fails, the launcher returns exit code 2 and leaves Core running. Inspect **Recordings → Settings** before restarting again.
 
