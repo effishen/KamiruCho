@@ -1373,6 +1373,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "openssl",
+ "percent-encoding",
  "reqwest",
  "roxmltree",
  "rusqlite",

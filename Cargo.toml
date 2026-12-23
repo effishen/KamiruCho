@@ -24,6 +24,7 @@ uuid = { version = "1", features = ["v4"] }
 reqwest = { version = "0.12", default-features = false }
 time = { version = "0.3", features = ["formatting"] }
 roxmltree = "0.21"
+percent-encoding = "2"
 gstreamer = "0.24"
 gstreamer-app = "0.24"
 webrtc = "0.14"
