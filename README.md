@@ -119,7 +119,7 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 ## Live view
 
 1. Choose **Add Kamiru**. Enter the camera's private IPv4 address and ONVIF port, or use **Discover cameras**. Check the address, then enter a name and the camera's local account.
-2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. In an empty tile, select a camera you already added.
+2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. A message confirms the save. The remaining results stay open above a blank form. Select the next camera or close **Add Kamiru** to return to live view.
 3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
 5. On supported heads, open **Pan and tilt** and hold an arrow. Release to stop. A focused tile also accepts arrow keys. Open the centre button for speed, a joystick, local presets and supported home controls. To aim, choose **Move towards a point** and tap the picture. This is a short approximate step. Check the image after each move. Preset movement is time limited. **Override** lets an administrator stop an active controller. **Group movement** sends a small step to each selected camera. An acknowledgement confirms receipt only.
@@ -148,7 +148,9 @@ As an administrator, open **Add Kamiru → Discover cameras**. The server sends 
 - **Other subnet** sends a separate ONVIF discovery request to each address in one private IPv4 block. Enter a network address with a prefix from `/24` to `/30`. For example, `192.168.50.0/24` covers `.1` through `.254`. Check the range and confirm. Only search networks you manage. The server needs a route to the cameras and the firewall must allow UDP port 3702 and the replies.
 - **Known IPs** checks up to eight private addresses. The optional Tapo check also asks for device information on TCP port 2020. This can work when a camera ignores discovery. A login request alone cannot identify a camera. If you know the address, you can enter it and use **Test connection**.
 
-Results show the IP and ONVIF port. Some cameras also report a name, hardware, location, device type and profiles. The Tapo check can add the manufacturer, model and firmware if the camera allows it. A saved name indicates an address match only. When a reply advertises another private IP, check your router's device list. KamiruCho ignores that advertised address.
+After a search, **Other subnet** lists recent subnets with the most recent first. Select one to fill the field. Select **Search subnet** and confirm to search again. The bin button lets you forget one subnet. This keeps your cameras and recordings in place. KamiruCho stores the list in the encrypted database in your data folder.
+
+**Add Kamiru** hides results that match a saved IP and ONVIF port. A different port on the same IP can still appear. Some cameras also report a name, hardware, location, device type and profiles. The Tapo check can add the manufacturer, model and firmware if the camera allows it. When a reply advertises another private IP, check your router's device list. KamiruCho ignores that advertised address.
 
 Choose **Use address** to fill in the IP and port. Verify both before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Settings → Cameras → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
 
@@ -267,7 +269,7 @@ After review, run `git merge --ff-only v0.1.0-dev.30`, then `./kamirucho.sh buil
 For a manual release, build the archive from the exact release commit with the version from `Cargo.toml`. Omit the leading `v`.
 
 ```sh
-version=0.1.0-dev.38
+version=0.1.0-dev.39
 git archive --format=tar.gz --prefix="KamiruCho-$version/" -o "KamiruCho-$version.tar.gz" HEAD
 ```
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.39 · Development preview
+
+- **Add Kamiru** hides cameras you already added. It checks both the IP address and the ONVIF port.
+- **Other subnet** remembers completed searches from this version onward. Select a recent subnet to use it again or use the bin button to forget it.
+- **Save Kamiru** confirms the save and keeps the remaining results open. The form clears so you can add the next camera without a new search.
+
 ## 0.1.0-dev.38 · Development preview
 
 - Open **Add Kamiru → Discover cameras** to search a separate private subnet or check known IPs. Results show device details when available and warn about conflicting addresses.
