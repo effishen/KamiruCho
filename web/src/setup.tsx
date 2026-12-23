@@ -1,6 +1,6 @@
 import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CameraSettings } from "./preferences";
 import { CameraWifi } from "./wifi";
 import type { Orientation } from "./orientation";
@@ -17,83 +17,398 @@ import {
 import { api, Tile, type Cam } from "./live";
 
 type Address = { ip: string; port: number };
+type Result = Address & {
+  info: {
+    name?: string;
+    hardware?: string;
+    manufacturer?: string;
+    model?: string;
+    firmware?: string;
+    savedName?: string;
+    direct: boolean;
+    discovery: boolean;
+    locations: string[];
+    types: string[];
+    profiles: string[];
+  };
+};
+type SearchReport = {
+  devices: Result[];
+  conflicts: { ip: string; reported: string }[];
+  restricted: string[];
+  interface: string | null;
+  sent: number;
+  failed: number;
+};
 
-function Search({ choose }: { choose: (address: Address) => void }) {
-  const [busy, wait] = useState(false),
+function isPrivate(ip: string) {
+  const parts = ip.split(".");
+  if (
+    parts.length !== 4 ||
+    parts.some((v) => !/^(0|[1-9]\d{0,2})$/.test(v) || Number(v) > 255)
+  )
+    return false;
+  const [a, b] = parts.map(Number);
+  return (
+    a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+  );
+}
+
+function subnetRange(input: string) {
+  const m = /^([\d.]+)\/(2[4-9]|30)$/.exec(input.trim());
+  if (!m || !isPrivate(m[1])) return;
+  const group = m[1].slice(0, m[1].lastIndexOf(".") + 1);
+  const base = Number(m[1].slice(group.length));
+  const size = 2 ** (32 - Number(m[2]));
+  if (base % size) return;
+  return {
+    from: group + (base + 1),
+    to: group + (base + size - 2),
+    count: size - 2,
+  };
+}
+
+function CameraResult({
+  device,
+  choose,
+  disabled,
+}: {
+  device: Result;
+  disabled: boolean;
+  choose: (address: Address) => void;
+}) {
+  const { ip, port, info: d } = device;
+  const model = [d.manufacturer, d.model].filter(Boolean).join(" ");
+  const title = d.name || model || d.hardware || "ONVIF device";
+  const items = [
+    ["Model", model],
+    ["Hardware", d.hardware],
+    ["Firmware", d.firmware],
+    ["Location", d.locations.join(" · ")],
+    [
+      "Device type",
+      d.types
+        .map((t) => (t === "video_encoder" ? "Video encoder" : t))
+        .join(" · "),
+    ],
+    ["Profiles", d.profiles.join(" · ")],
+  ].filter(([, v]) => v && v !== title);
+  return (
+    <li className="camera-match">
+      <div className="camera-heading">
+        <KamiruIcon />
+        <div>
+          <bdi>{title}</bdi>
+          <code>
+            {ip}:{port}
+          </code>
+        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label={"Use address " + ip + ":" + port}
+          onClick={() => choose({ ip, port })}
+        >
+          Use address <ArrowRight />
+        </button>
+      </div>
+      {d.savedName && (
+        <p className="saved-match">
+          Address saved for <bdi>{d.savedName}</bdi>
+        </p>
+      )}
+      {items.length > 0 && (
+        <dl>
+          {items.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>
+                <bdi>{v}</bdi>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <small>
+        {d.discovery
+          ? d.direct
+            ? "Discovery reply and device information"
+            : "ONVIF discovery reply"
+          : "Direct ONVIF reply"}
+      </small>
+    </li>
+  );
+}
+
+const scopes = ["Local network", "Other subnet", "Known IPs"] as const;
+function Search({
+  choose,
+  disabled,
+}: {
+  choose: (address: Address) => void;
+  disabled: boolean;
+}) {
+  const { ask } = useNav();
+  const [mode, setMode] = useState<(typeof scopes)[number]>("Local network"),
+    [busy, wait] = useState(false),
     [note, message] = useState(""),
-    [found, show] = useState<Address[]>([]),
-    [targets, type] = useState("");
-  async function search(multicast: boolean) {
-    const list = targets.trim().split(/[\s,]+/);
-    if (!multicast && (!targets.trim() || list.length > 8)) {
-      message("Enter between one and eight private IPv4 addresses.");
-      return;
-    }
+    [report, show] = useState<SearchReport>(),
+    [targets, type] = useState(""),
+    [subnet, setSubnet] = useState(""),
+    [tapo, setTapo] = useState(true);
+  const local = mode === "Local network",
+    other = mode === "Other subnet";
+  const range = subnetRange(subnet);
+  const list = [
+    ...new Set(
+      targets
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    ),
+  ];
+  const valid =
+    local ||
+    (other
+      ? !!range
+      : list.length > 0 && list.length <= 8 && list.every(isPrivate));
+  const clear = () => {
+    show(undefined);
+    message("");
+  };
+  const missing =
+    report && !other && !local
+      ? list.filter(
+          (ip) =>
+            !report.devices.some((d) => d.ip === ip) &&
+            !report.conflicts.some((c) => c.ip === ip) &&
+            !report.restricted.includes(ip),
+        )
+      : [];
+  async function search() {
+    if (busy || disabled || !valid) return;
     if (
-      multicast &&
-      !confirm(
-        "Send one ONVIF discovery request to the local network? Other devices can see the request. No account details are sent.",
-      )
+      local &&
+      !(await ask(
+        "Discover nearby cameras?",
+        "Send one ONVIF multicast request on the server’s network. Other devices can see the request. No login details are sent.",
+        "Discover locally",
+      ))
+    )
+      return;
+    if (
+      other &&
+      range &&
+      !(await ask(
+        "Search this private subnet?",
+        "Send one ONVIF request to each of " +
+          range.count +
+          " addresses, from " +
+          range.from +
+          " to " +
+          range.to +
+          ". Only search networks you manage. No login details are sent.",
+        "Search subnet",
+      ))
     )
       return;
     wait(true);
-    message("");
-    show([]);
+    clear();
     try {
-      const result = await api(
-        "discover",
-        multicast ? { multicast } : { targets: list },
-      );
+      const scope = local
+        ? { multicast: true }
+        : other
+          ? { subnet: subnet.trim() }
+          : { targets: list, checkTapo: tapo };
+      const result: SearchReport = await api("discover", {
+        ...scope,
+        details: true,
+      });
       show(result);
-      message(
-        result.length
-          ? "Select an address. Check the device before entering credentials."
-          : multicast
-            ? "No local replies. If the camera is on another network, try Check addresses or enter its address below."
-            : "No discovery replies. Try the camera’s address and ONVIF port directly below.",
-      );
-    } catch {
-      message("Discovery failed. Check the addresses and network interface.");
+    } catch (e) {
+      message((e as Error).message);
     } finally {
       wait(false);
     }
   }
+  function switchMode(next: typeof mode) {
+    clear();
+    setMode(next);
+  }
   return (
-    <details className="finder">
+    <details className="finder camera-finder">
       <summary>Discover cameras</summary>
-      <p>
-        Discover locally sends a multicast request on this network. If your
-        camera is on a different Wi-Fi network, use Check addresses with up to
-        eight private IPv4 addresses separated by spaces or commas.
-      </p>
-      <label>
-        Addresses to check
-        <input
-          autoComplete="off"
-          maxLength={144}
-          value={targets}
-          onChange={(e) => type(e.target.value)}
-        />
-      </label>
-      <div className="device-actions">
-        <button
-          disabled={busy || !targets.trim()}
-          onClick={() => search(false)}
+      <fieldset disabled={busy || disabled}>
+        <div
+          className="search-options"
+          role="group"
+          aria-label="Where to search"
         >
-          Check addresses
-        </button>
-        <button disabled={busy} onClick={() => search(true)}>
-          <Radar /> Discover locally
-        </button>
-      </div>
-      <p role="status">{busy ? "Waiting for camera replies…" : note}</p>
-      <div className="device-actions">
-        {found.map((v) => (
-          <button key={v.ip + ":" + v.port} onClick={() => choose(v)}>
-            {v.ip}:{v.port}
+          {scopes.map((s) => (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={mode === s}
+              onClick={() => switchMode(s)}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+        {local ? (
+          <p>
+            Search the server’s network. For a separate IoT network, choose{" "}
+            <b>Other subnet</b> or <b>Known IPs</b>.
+          </p>
+        ) : other ? (
+          <>
+            <label>
+              Private subnet
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={18}
+                placeholder="192.168.50.0/24"
+                value={subnet}
+                onChange={(e) => {
+                  clear();
+                  setSubnet(e.target.value);
+                }}
+              />
+            </label>
+            <p>
+              {range
+                ? range.from +
+                  " – " +
+                  range.to +
+                  " · " +
+                  range.count +
+                  " addresses"
+                : "Enter a private network address with /24 to /30. For example, 192.168.50.0/24 covers .1 to .254."}
+            </p>
+          </>
+        ) : (
+          <>
+            <label>
+              Camera IP addresses
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                rows={2}
+                maxLength={144}
+                value={targets}
+                onChange={(e) => {
+                  clear();
+                  type(e.target.value);
+                }}
+                placeholder="192.168.50.8, 192.168.50.12"
+              />
+            </label>
+            <p>
+              Enter up to eight private IPv4 addresses. Use spaces, commas or
+              line breaks.
+            </p>
+            {targets.trim() && !valid && (
+              <p role="alert">Check the address format and count.</p>
+            )}
+            <label className="tapo-check">
+              <input
+                type="checkbox"
+                checked={tapo}
+                onChange={(e) => {
+                  clear();
+                  setTapo(e.target.checked);
+                }}
+              />{" "}
+              Also ask for Tapo device information on port 2020
+            </label>
+          </>
+        )}
+        <div className="search-go">
+          <button type="button" disabled={!valid} onClick={search}>
+            <Radar />
+            {local
+              ? "Discover locally"
+              : other
+                ? "Search subnet"
+                : "Check addresses"}
           </button>
-        ))}
+          <small>No login details sent</small>
+        </div>
+      </fieldset>
+      <div role="status" aria-live="polite">
+        {busy && (
+          <p>
+            {other
+              ? "Checking " + range?.count + " addresses. Allow a few seconds…"
+              : "Waiting for camera replies…"}
+          </p>
+        )}
+        {note && <p>{note}</p>}
+        {report && (
+          <>
+            <p>
+              {report.devices.length === 1
+                ? "1 device found"
+                : report.devices.length + " devices found"}
+              {" · "}
+              {report.interface
+                ? "Server interface " + report.interface
+                : report.sent +
+                  (report.sent === 1
+                    ? " address checked"
+                    : " addresses checked")}
+            </p>
+            {!!report.failed && (
+              <p>
+                Could not send {report.failed} discovery requests. Check the
+                server’s route.
+              </p>
+            )}
+            {report.conflicts.map((c) => (
+              <p className="address-warning" key={c.ip}>
+                Reply from {c.ip} advertised {c.reported}. Ignored that address.
+                Check the camera’s current IP on your router.
+              </p>
+            ))}
+            {!!report.restricted.length && (
+              <p>
+                Port 2020 requires login at {report.restricted.join(", ")}.
+                Verify the IP before using Test connection.
+              </p>
+            )}
+            {!!missing.length && (
+              <p>No usable reply from {missing.join(", ")}.</p>
+            )}
+            {!report.devices.length ? (
+              <p>
+                {local
+                  ? "Local discovery usually stops at the router. Try Other subnet for a separate network."
+                  : other
+                    ? "Check the route and UDP 3702 replies. Cameras that ignore discovery may still work through Known IPs."
+                    : "Verify the address and ONVIF port, then use Test connection below."}
+              </p>
+            ) : (
+              <p>
+                Check the address before entering credentials. Test connection
+                verifies the camera and reads its stream and PTZ capabilities.
+              </p>
+            )}
+          </>
+        )}
       </div>
+      {report && report.devices.length > 0 && (
+        <ul className="camera-results">
+          {report.devices.map((d) => (
+            <CameraResult
+              key={d.ip + ":" + d.port}
+              device={d}
+              disabled={disabled}
+              choose={choose}
+            />
+          ))}
+        </ul>
+      )}
     </details>
   );
 }
@@ -298,6 +613,7 @@ export function Setup({
   manage: boolean;
   initial?: Cam;
 }) {
+  const connectForm = useRef<HTMLFormElement>(null);
   const [revision, bump] = useState(0);
   const changed = () => bump((v) => v + 1);
   const [preview, setPreview] = useState<Cam>(),
@@ -309,7 +625,6 @@ export function Setup({
     ),
     [edit, setEdit] = useState<Cam | undefined>(initial),
     [name, rename] = useState(initial?.name || ""),
-    [address, setAddress] = useState<Address>(),
     [tip, notify] = useState("");
   function reset() {
     setPreview(undefined);
@@ -319,7 +634,6 @@ export function Setup({
   }
   function change(c?: Cam) {
     reset();
-    setAddress(undefined);
     setEdit(c);
     rename(c?.name || "");
     go(c ? "edit" : "connect");
@@ -367,7 +681,6 @@ export function Setup({
   }
   function reconnect() {
     reset();
-    setAddress(undefined);
     go("connect");
   }
   const title =
@@ -509,12 +822,27 @@ export function Setup({
                 : "Connect using the local ONVIF camera account."}
             </p>
             <Search
-              choose={(v) => {
+              disabled={busy}
+              choose={({ ip, port }) => {
+                const form = connectForm.current;
+                if (!form || busy) return;
+                const input = (field: string) =>
+                  form.elements.namedItem(field) as HTMLInputElement;
                 reset();
-                setAddress(v);
+                if (
+                  input("ip").value !== ip ||
+                  input("port").value !== String(port)
+                ) {
+                  input("user").value = "";
+                  input("secret").value = "";
+                }
+                input("ip").value = ip;
+                input("port").value = String(port);
+                input(input("name").value ? "user" : "name").focus();
               }}
             />
             <form
+              ref={connectForm}
               autoComplete="off"
               onChange={reset}
               onSubmit={async (e) => {
@@ -557,23 +885,16 @@ export function Setup({
                 </label>
                 <label>
                   Private IPv4 address
-                  <input
-                    key={address?.ip}
-                    name="ip"
-                    inputMode="decimal"
-                    defaultValue={address?.ip}
-                    required
-                  />
+                  <input name="ip" inputMode="decimal" required />
                 </label>
                 <label>
                   ONVIF port
                   <input
-                    key={address?.port}
                     name="port"
                     type="number"
                     min="1"
                     max="65535"
-                    defaultValue={address?.port || 2020}
+                    defaultValue={2020}
                     required
                   />
                 </label>

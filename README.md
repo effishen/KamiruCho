@@ -118,7 +118,7 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 
 ## Live view
 
-1. Choose **Add Kamiru** and enter a name, private IPv4 address and the camera's local account. If local discovery misses a camera on another Wi-Fi network, open **Discover cameras → Check addresses** with up to eight known private addresses. You can also enter the address and ONVIF port directly.
+1. Choose **Add Kamiru**. Enter the camera's private IPv4 address and ONVIF port, or use **Discover cameras**. Check the address, then enter a name and the camera's local account.
 2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. In an empty tile, select a camera you already added.
 3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
@@ -140,7 +140,17 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 - Install Recording 0.1.0-dev.5 or later for oriented capture. Changing orientation closes just that camera's current segment. There can be a short gap until the next usable video key frame. Use a player that supports MP4 display matrices.
 - Under **Image settings**, read the camera's supported controls. Applying an adjustment here changes the physical camera. Check the confirmation before leaving.
 
-**Discover cameras** can check selected private addresses or send one multicast request on the local network. Discovery is optional and can miss devices across subnets. Verify addresses before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Settings → Cameras → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
+### Find a camera
+
+As an administrator, open **Add Kamiru → Discover cameras**. The server sends the requests. Discovery sends no login details and does not add a camera.
+
+- **Local network** sends one ONVIF multicast request on the server's network. The server interface shown in the results is the sending address. Multicast usually stops at the router.
+- **Other subnet** sends a separate ONVIF discovery request to each address in one private IPv4 block. Enter a network address with a prefix from `/24` to `/30`. For example, `192.168.50.0/24` covers `.1` through `.254`. Check the range and confirm. Only search networks you manage. The server needs a route to the cameras and the firewall must allow UDP port 3702 and the replies.
+- **Known IPs** checks up to eight private addresses. The optional Tapo check also asks for device information on TCP port 2020. This can work when a camera ignores discovery. A login request alone cannot identify a camera. If you know the address, you can enter it and use **Test connection**.
+
+Results show the IP and ONVIF port. Some cameras also report a name, hardware, location, device type and profiles. The Tapo check can add the manufacturer, model and firmware if the camera allows it. A saved name indicates an address match only. When a reply advertises another private IP, check your router's device list. KamiruCho ignores that advertised address.
+
+Choose **Use address** to fill in the IP and port. Verify both before entering credentials. The ONVIF port defaults to 2020. Core checks device identity and reads same-device H.264 and HEVC RTSP profile addresses. Use **Settings → Cameras → Edit → Refresh capabilities** for cameras registered with an earlier version. The edit screen also supports renaming, testing new credentials and removal. Removing a camera disconnects it and retains history under the existing retention policy.
 
 Audio monitoring currently supports PCMA. Camera-side RTSP and ONVIF traffic is unencrypted. Keep cameras isolated and never forward camera ports to the internet.
 

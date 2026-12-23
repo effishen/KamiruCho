@@ -75,6 +75,21 @@ export async function api(path: string, body?: unknown) {
   }
   if (r.status === 401 && path !== "login" && path !== "site")
     location.reload();
+  if (!r.ok && path === "discover") {
+    if (r.status === 429)
+      throw new Error(
+        "Another camera search is in progress. Try again in a few seconds.",
+      );
+    if (r.status === 403)
+      throw new Error("Sign in as an administrator to discover cameras.");
+    if (body && typeof body === "object" && "multicast" in body)
+      throw new Error(
+        "Local discovery needs a private IPv4 address on the server. Try Known IPs or Other subnet.",
+      );
+    throw new Error(
+      "Could not send discovery requests. Check the addresses and the server’s route to the camera network.",
+    );
+  }
   if (r.status === 412 && (path === "plugins" || path.startsWith("device/")))
     throw new Error(
       "Update Recording to support this camera orientation, or remove the camera from Recording.",

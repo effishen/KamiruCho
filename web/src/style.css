@@ -1260,6 +1260,165 @@ footer .account-link {
 .finder input {
   background: var(--surface);
 }
+.camera-finder[open] > summary {
+  margin-bottom: 14px;
+}
+.camera-finder p,
+.camera-finder small {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 9px 0;
+}
+.camera-finder p[role="alert"],
+.camera-finder .address-warning {
+  color: inherit;
+  padding-left: 10px;
+  border-left: 3px solid #dc9637;
+}
+.camera-finder button {
+  min-height: 36px;
+  height: auto;
+  white-space: normal;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.search-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  background: var(--surface);
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+.search-options button {
+  color: var(--muted);
+  padding-inline: 4px;
+}
+.search-options button[aria-pressed="true"] {
+  background: var(--hover);
+  color: inherit;
+  box-shadow: inset 0 -2px var(--accent);
+}
+.camera-finder textarea,
+.camera-finder label input:not([type="checkbox"]) {
+  color: inherit;
+  font:
+    14px/1.5 ui-monospace,
+    monospace;
+}
+.camera-finder textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  resize: vertical;
+  min-height: 60px;
+  max-height: 180px;
+  field-sizing: content;
+}
+.tapo-check,
+.search-go,
+.camera-heading {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.tapo-check input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+.search-go {
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.search-go small {
+  margin: 0;
+}
+.search-go button,
+.camera-heading button {
+  background: var(--hover);
+}
+.search-go button:hover,
+.camera-heading button:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.camera-finder [role="status"]:not(:empty) {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 4px;
+}
+.camera-finder [role="status"] p:first-child {
+  color: inherit;
+  font-weight: 600;
+}
+.camera-results {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  max-height: min(440px, 54vh);
+  overflow: auto;
+}
+.camera-match {
+  padding: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.camera-heading {
+  flex-wrap: wrap;
+}
+.camera-heading > div {
+  min-width: 0;
+  flex: 1 1 140px;
+}
+.camera-heading bdi {
+  display: block;
+  font-weight: 650;
+}
+.camera-heading code {
+  font-size: 13px;
+}
+.camera-heading .kamiru-icon {
+  width: 34px;
+  height: 34px;
+}
+.camera-match dl {
+  margin: 10px 0 0;
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}
+.camera-match dl > div {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  gap: 7px;
+}
+.camera-match dd {
+  margin: 0;
+}
+.camera-match dt {
+  color: var(--muted);
+}
+.camera-match small {
+  display: block;
+  margin: 9px 0 0;
+  font-size: 12px;
+}
+.camera-match .saved-match {
+  color: inherit;
+  background: var(--base);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
 .device-actions {
   display: flex;
   gap: 8px;

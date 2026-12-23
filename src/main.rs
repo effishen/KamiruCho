@@ -657,7 +657,7 @@ async fn run() -> Result<()> {
         .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/transition/{known}",get(transition))
         .route("/api/site",get(list)).route("/api/cameras",post(register))
-        .route("/api/discover",post(discovery::discover))
+        .route("/api/discover",post(discovery::discover).layer(DefaultBodyLimit::max(2048)))
         .route("/api/device/{id}",post(cameras::manage))
         .route("/api/device/{id}/preferences",post(preferences::handle).layer(DefaultBodyLimit::max(2048)))
         .route("/api/device/{id}/wifi",post(wifi::handle).layer(DefaultBodyLimit::max(2048)))
