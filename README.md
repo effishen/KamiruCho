@@ -43,10 +43,12 @@ After a successful check, **3** shows the time and result of the last Git fetch 
 | Key | Action |
 | --- | --- |
 | 1 | Update source code, including the launcher. Skip the build and leave the app alone. |
-| 2 | Update the source and build the app. Start or restart it later to load the new version. |
-| 3 | Update the source, build the app and restart it. This option needs a running app. |
+| 2 | Update the source. Build only if needed. Leave the app running or stopped as it was. |
+| 3 | Update the source. Build only if needed. Restart the running app only if it needs to load a different build. |
 | 4 | Rebuild from local source. A running app restarts after a successful build. A stopped app stays stopped. |
 | 5 | Roll back and restart when a previous service build is available. |
+
+If the app is current, **3** then **3** shows `Already up to date. No restart required.` Viewing and recording continue. If **3** then **2** already prepared the matching build, **3** then **3** reuses it. To restart even when the app is current, choose **6** on the main menu.
 
 On a fresh clone, **3** then **1** updates the source only. Choose **1** on the main menu to install. If the source and installed versions differ after a pull, use **3** then **4**. A local build skips the Git pull. It can still need tools and dependencies. Source updates from the official repository require a matching release archive. If verification fails, the launcher keeps the current checkout and program.
 
@@ -236,7 +238,7 @@ Restarting briefly interrupts viewing and recording. After Core is ready, the la
 
 - In `./kamirucho.sh status`, **continuous** counts continuous assignments. **confirmed** counts those whose current writer has saved a clip within the last minute. **overdue** counts all active recording jobs without a completed clip for at least a minute.
 - `./kamirucho.sh --update` checks the tracked main branch, asks before fast-forwarding and prepares the build. For the project repository, the launcher checks that the release archive matches the fetched Git commit, including every tracked file and executable bit. Local development mirrors rely on the operator’s trust. Use a clean checkout. Non-interactive runs defer new commits.
-- `./kamirucho.sh --update --force-restart` restarts after successful preparation. The fast-forward still requires confirmation.
+- `./kamirucho.sh --update --force-restart` restarts a running app only if the update requires it. The fast-forward still requires confirmation. Use `./kamirucho.sh restart` for an unconditional restart.
 - `./kamirucho.sh --no-update` starts or reports status without a remote check.
 
 To check a downloaded archive, run `./kamirucho.sh --verify PATH_TO_ARCHIVE` in a trusted checkout that contains the release commit in its current history. It prints the matched revision and archive SHA-256. Core releases use no signing keys. The checks catch file damage or a mismatch between the release and Git. Anyone able to replace both on GitHub could supply a matching pair. Review the source before you approve an update.

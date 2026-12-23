@@ -52,21 +52,11 @@ update_source(){
         if [[ -n "${KAMIRU_SETUP:-}${KAMIRU_PORTABLE:-}" ]];then
             unset KAMIRU_CONFIG KAMIRU_STATE
         fi
-        if [[ "$mode" == restart ]];then
-            ./kamirucho.sh build && exec ./kamirucho.sh --force-restart
-        else
-            ./kamirucho.sh build && log "Update ready. Start or restart the app to load it."
-        fi
-        return
+        exec ./kamirucho.sh --finish-update "$mode" "$next"
     fi
     log "source is current"
     if [[ "$mode" == source ]];then return 0;fi
-    if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" || ! -f "$runtime/built-revision" ]] ||
-        [[ "$(<"$runtime/built-revision")" != "$current" ]]; then
-        build
-        log "Update ready. Start or restart the app to load it."
-    fi
-    if [[ "$mode" == restart ]];then restart_core;fi
+    apply_update "$mode"
 }
 
 # Source-only updates must not initialise data, keys, build tools or runtime files.
@@ -223,6 +213,83 @@ build(){
     if managed;then prepare_service;return;fi
     build_manual
 }
+# Match the same build inputs as the menu. A Git revision alone cannot
+# identify the installed release after a rollback or a checkout replacement.
+matches_source(){
+    local dir=$1
+    [[ -n "$dir" && -s "$dir/SOURCE" && -s "$dir/VERSION" &&
+       "$(<"$dir/SOURCE")" == "$2" && "$(<"$dir/VERSION")" == "$3" ]]
+}
+apply_update(){
+    local mode=$1 source version installed="" pending=no active=no live pid
+    log "CHECK Compare the source at $PWD with installed builds in $appdir."
+    source=$(./kamirucho.sh kido-source-id)
+    version=$(awk -F'"' '/^version[[:space:]]*=/{print $2;exit}' Cargo.toml)
+    [[ "$source" =~ ^[a-f0-9]{64}$ && -n "$version" ]] ||
+        { log "ERROR Cannot identify the source at $PWD. Check Cargo.toml.";return 1; }
+    if managed;then
+        installed=$(realpath -e "$appdir/current") || return 1
+        [[ "${installed%/*}" == "$appdir" && "${installed##*/}" =~ ^[a-f0-9]{64}$ ]] ||
+            { log "ERROR Check the installed program link at $appdir/current.";return 1; }
+        if [[ -L "$prepared" ]];then
+            log "ERROR Check the unexpected link at $prepared."
+            return 1
+        fi
+        if [[ -s "$prepared" ]];then
+            stage_release
+            if [[ "$candidate" != "$installed" ]] && matches_source "$candidate" "$source" "$version";then
+                log "USE Prepared build at $candidate."
+                pending=yes
+            fi
+        fi
+    elif [[ "$bin" == "$appdir/"*/kamirucho ]];then
+        # Manual startup already verified this release, including a manual override.
+        installed=${bin%/kamirucho}
+    fi
+    if [[ "$pending" == no ]] && ! matches_source "$installed" "$source" "$version";then
+        build
+        pending=yes
+    elif [[ "$pending" == no ]] && managed;then
+        verify_release "$installed" || { log "ERROR Check the installed files at $installed.";return 1; }
+        if [[ -s "$prepared" ]];then
+            log "CLEAR Outdated selection at $prepared. Keep all builds."
+            : > "$prepared"
+        fi
+    fi
+
+    # An earlier update may have installed a build without reloading the process.
+    if managed;then
+        if systemctl is-active --quiet "$unit";then
+            active=yes
+            pid=$(systemctl show -p MainPID --value "$unit")
+        fi
+    elif running;then
+        active=yes
+    fi
+    if [[ "$active" == yes && "$pending" == no ]];then
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] || { log "ERROR Cannot identify the running program. Check status.";return 1; }
+        if [[ -e "/proc/$pid/exe" ]];then
+            [[ "$installed/kamirucho" -ef "/proc/$pid/exe" ]] || pending=yes
+        elif managed;then
+            # The service user can hide /proc/PID/exe. The launcher switches
+            # the current link only while the unit is stopped.
+            live=$(ready) || { log "ERROR Cannot check $url/ready. Kept the service running.";return 1; }
+            [[ "$live" == "$version" ]] || pending=yes
+        else
+            log "ERROR The manual process changed. Check status before updating."
+            return 1
+        fi
+    fi
+    if [[ "$pending" == no ]];then
+        log "Already up to date. No restart required."
+    elif [[ "$active" == no ]];then
+        log "Update ready. The app is stopped. Start it to load the update."
+    elif [[ "$mode" == restart ]];then
+        restart_core
+    else
+        log "Update ready. Restart the app to load it."
+    fi
+}
 build_manual(){
     prepare_service "${1:-}" manual
     stage_release
@@ -354,6 +421,12 @@ case "$*" in
     --no-update) start start;;
     --update) update_source prepare;;
     "--update --force-restart"|"--force-restart --update") update_source restart;;
+    --finish-update\ *)
+        # Recheck after re-entering the new script and acquiring its lock.
+        [[ $# == 3 && "$2" == @(prepare|restart) && "$(git rev-parse HEAD)" == "$3" &&
+           -z "$(git status --porcelain)" ]] ||
+            { log "ERROR The checkout changed. Run Update again.";exit 1; }
+        apply_update "$2";;
     status) status;;
     stop) stop;;
     restart|--force-restart) restart_core;;
@@ -412,7 +485,7 @@ exec python3 -I -B /dev/fd/3 "$0" "$@" 4<<'KIDO_APP' 3<<'KIDO_ENGINE'
 }
 KIDO_APP
 # Kido engine API 1
-VERSION = "0.1.0-dev.5"
+VERSION = "0.1.0-dev.6"
 
 import argparse
 import contextlib
@@ -969,6 +1042,7 @@ class App:
         self.upstream = ""
         self.source_issue = ""
         self.update_note = ""
+        self.update_if_needed = False
         self.build_state = "Source up to date"
         self.missing = [cmd for cmd in settings.get("packages", {}) if not shutil.which(cmd)]
         self.timeout = settings.get("timeout", 15)
@@ -1443,7 +1517,10 @@ class App:
                 log("NOTICE Setup can install missing tools and packages. It may ask for sudo.")
         if action in ("stop", "restart", "uninstall", "purge", "service-remove", "service-install",
                       "rollback", "service-restore", "update-restart", "repair-service", "fresh-service") and self.running:
-            log(f"NOTICE This will interrupt {self.name}.")
+            if action == "update-restart" and self.update_if_needed:
+                log(f"NOTICE If a restart is needed, it will briefly interrupt {self.name}.")
+            else:
+                log(f"NOTICE This will interrupt {self.name}.")
         if action in ("service-install", "service-restore"):
             boot = action == "service-install" or self.saved_boot
             log(f"CREATE {self.unit_file}. Start the service. Start at boot will be " + ("enabled." if boot else "disabled."))
@@ -1480,6 +1557,12 @@ class App:
             log(f"PLAN Update {SRC} from {self.upstream}, including any launcher changes.")
             if action == "source-update":
                 log("KEEP Installed program, data and running state. Skip the build.")
+            elif self.update_if_needed:
+                log(f"PLAN Check {self.binary}. Build only if needed. Setup can install missing dependencies.")
+                if action == "update-restart":
+                    log("KEEP If the running program is current, leave it running.")
+                else:
+                    log("KEEP Leave the app running." if self.running else "KEEP Leave the app stopped.")
             else:
                 log(f"PLAN Build the update in {self.build_dir or self.binary.parent}. Setup can install dependencies.")
                 if action == "update":
@@ -1533,7 +1616,10 @@ class App:
                 "service-restore": "Restore service settings for", "install-start": "Install and start",
                 "rebuild-service": "Rebuild and start service for", "enable": "Enable start at boot for",
                 "disable": "Disable start at boot for"}.get(action, action.replace("-", " ").capitalize())
-        confirm(f"{name} {self.name}?", yes, f"DELETE {self.name}" if action == "purge" else None)
+        question = f"{name} {self.name}?"
+        if action == "update-restart" and self.update_if_needed:
+            question = f"Update {self.name} and restart if needed?"
+        confirm(question, yes, f"DELETE {self.name}" if action == "purge" else None)
         with lock(self.home):
             self.check_changes()
             if action in ("source-update", "update", "update-restart"):
@@ -1662,6 +1748,7 @@ def inspect_app(app):
     host = app.home / ".local/share/kamirucho"
     preferred = app.home / "KamiruChoData"
     app.system = True
+    app.update_if_needed = True
     app.required_upstream = ("main", "origin/main")
     app.ctl = ["systemctl"]
     app.unit_file = Path("/etc/systemd/system/kamirucho.service")
@@ -1886,7 +1973,7 @@ def menu_options(app):
     add("3", "1", "Update source code only", "source-update", tracked and "source-update" in app.hooks)
     add("3", "2", "Update application" + (" without restarting" if app.running else " and keep it stopped"),
         "update", tracked and installed and "update" in app.hooks)
-    add("3", "3", "Update application and restart", "update-restart",
+    add("3", "3", "Update application and restart" + (" if needed" if app.update_if_needed else ""), "update-restart",
         tracked and installed and app.running and "update-restart" in app.hooks)
     add("3", "4", "Rebuild from local source" + (" and restart" if app.running else ""),
         "rebuild", installed and "rebuild" in app.hooks)
