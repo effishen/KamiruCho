@@ -1,6 +1,6 @@
 import { KamiruIcon } from "./brand";
 import { useNav } from "./navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CameraSettings } from "./preferences";
 import { CameraWifi } from "./wifi";
 import type { Orientation } from "./orientation";
@@ -24,7 +24,6 @@ type Result = Address & {
     manufacturer?: string;
     model?: string;
     firmware?: string;
-    savedName?: string;
     direct: boolean;
     discovery: boolean;
     locations: string[];
@@ -34,6 +33,9 @@ type Result = Address & {
 };
 type SearchReport = {
   devices: Result[];
+  alreadyAdded: boolean;
+  missing: string[];
+  subnets: string[] | null;
   conflicts: { ip: string; reported: string }[];
   restricted: string[];
   interface: string | null;
@@ -112,11 +114,6 @@ function CameraResult({
           Use address <ArrowRight />
         </button>
       </div>
-      {d.savedName && (
-        <p className="saved-match">
-          Address saved for <bdi>{d.savedName}</bdi>
-        </p>
-      )}
       {items.length > 0 && (
         <dl>
           {items.map(([k, v]) => (
@@ -144,17 +141,25 @@ const scopes = ["Local network", "Other subnet", "Known IPs"] as const;
 function Search({
   choose,
   disabled,
+  added,
+  editing,
 }: {
   choose: (address: Address) => void;
   disabled: boolean;
+  added: Address[];
+  editing?: string;
 }) {
   const { ask } = useNav();
+  const finder = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState<(typeof scopes)[number]>("Local network"),
     [busy, wait] = useState(false),
     [note, message] = useState(""),
     [report, show] = useState<SearchReport>(),
     [targets, type] = useState(""),
     [subnet, setSubnet] = useState(""),
+    [recent, setRecent] = useState<string[]>([]),
+    [updating, setUpdating] = useState(false),
     [tapo, setTapo] = useState(true);
   const local = mode === "Local network",
     other = mode === "Other subnet";
@@ -176,15 +181,21 @@ function Search({
     show(undefined);
     message("");
   };
+  // Keep the current search open. A successful save does not need another scan.
+  const devices =
+    report?.devices.filter(
+      (d) => !added.some((a) => a.ip === d.ip && a.port === d.port),
+    ) ?? [];
+  const hidden =
+    report && (report.alreadyAdded || devices.length < report.devices.length);
   const missing =
-    report && !other && !local
-      ? list.filter(
-          (ip) =>
-            !report.devices.some((d) => d.ip === ip) &&
-            !report.conflicts.some((c) => c.ip === ip) &&
-            !report.restricted.includes(ip),
-        )
-      : [];
+    report?.missing.filter((ip) => !added.some((a) => a.ip === ip)) ?? [];
+  useEffect(() => {
+    if (!added.length || !finder.current || !summary.current) return;
+    finder.current.open = true;
+    summary.current.focus({ preventScroll: true });
+    summary.current.scrollIntoView({ block: "start" });
+  }, [added]);
   async function search() {
     if (busy || disabled || !valid) return;
     if (
@@ -223,22 +234,60 @@ function Search({
       const result: SearchReport = await api("discover", {
         ...scope,
         details: true,
+        editing,
       });
       show(result);
+      if (result.subnets) setRecent(result.subnets);
     } catch (e) {
       message((e as Error).message);
     } finally {
       wait(false);
     }
   }
-  function switchMode(next: typeof mode) {
+  async function switchMode(next: typeof mode) {
+    if (next === mode) return;
     clear();
     setMode(next);
+    if (next !== "Other subnet") return;
+    setUpdating(true);
+    try {
+      setRecent(await api("discover/subnets"));
+    } catch {
+      setRecent([]);
+      message(
+        "Could not load recent subnets. You can enter a subnet manually.",
+      );
+    } finally {
+      setUpdating(false);
+    }
+  }
+  async function forget(value: string) {
+    if (
+      !(await ask(
+        "Forget " + value + "?",
+        "Remove this subnet from recent searches. Your cameras and recordings will stay in place.",
+        "Forget subnet",
+      ))
+    )
+      return;
+    setUpdating(true);
+    try {
+      setRecent(await api("discover/subnets", { remove: value }));
+      message("");
+      if (subnet.trim() === value) {
+        setSubnet("");
+        show(undefined);
+      }
+    } catch {
+      message("Could not forget this subnet. Try again.");
+    } finally {
+      setUpdating(false);
+    }
   }
   return (
-    <details className="finder camera-finder">
+    <details className="finder camera-finder" ref={finder}>
       <summary>Discover cameras</summary>
-      <fieldset disabled={busy || disabled}>
+      <fieldset disabled={busy || disabled || updating}>
         <div
           className="search-options"
           role="group"
@@ -262,6 +311,36 @@ function Search({
           </p>
         ) : other ? (
           <>
+            {recent.length > 0 && (
+              <>
+                <p>Recent subnets</p>
+                <ul className="recent-subnets" aria-label="Recent subnets">
+                  {recent.map((value) => (
+                    <li key={value}>
+                      <button
+                        type="button"
+                        aria-label={"Use subnet " + value}
+                        aria-pressed={subnet.trim() === value}
+                        onClick={() => {
+                          if (subnet.trim() !== value) clear();
+                          setSubnet(value);
+                        }}
+                      >
+                        {value}
+                      </button>
+                      <button
+                        type="button"
+                        title={"Forget subnet " + value}
+                        aria-label={"Forget subnet " + value}
+                        onClick={() => forget(value)}
+                      >
+                        <Trash2 />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <label>
               Private subnet
               <input
@@ -347,10 +426,12 @@ function Search({
         {note && <p>{note}</p>}
         {report && (
           <>
-            <p>
-              {report.devices.length === 1
-                ? "1 device found"
-                : report.devices.length + " devices found"}
+            <p ref={summary} tabIndex={-1}>
+              {devices.length === 0 && hidden
+                ? "No new cameras found"
+                : devices.length === 1
+                  ? "1 device found"
+                  : devices.length + " devices found"}
               {" · "}
               {report.interface
                 ? "Server interface " + report.interface
@@ -380,7 +461,9 @@ function Search({
             {!!missing.length && (
               <p>No usable reply from {missing.join(", ")}.</p>
             )}
-            {!report.devices.length ? (
+            {!devices.length && hidden ? (
+              <p>KamiruCho hides cameras you already added.</p>
+            ) : !devices.length ? (
               <p>
                 {local
                   ? "Local discovery usually stops at the router. Try Other subnet for a separate network."
@@ -397,9 +480,9 @@ function Search({
           </>
         )}
       </div>
-      {report && report.devices.length > 0 && (
+      {devices.length > 0 && (
         <ul className="camera-results">
-          {report.devices.map((d) => (
+          {devices.map((d) => (
             <CameraResult
               key={d.ip + ":" + d.port}
               device={d}
@@ -614,6 +697,7 @@ export function Setup({
   initial?: Cam;
 }) {
   const connectForm = useRef<HTMLFormElement>(null);
+  const [added, setAdded] = useState<Address[]>([]);
   const [revision, bump] = useState(0);
   const changed = () => bump((v) => v + 1);
   const [preview, setPreview] = useState<Cam>(),
@@ -634,6 +718,7 @@ export function Setup({
   }
   function change(c?: Cam) {
     reset();
+    setAdded([]);
     setEdit(c);
     rename(c?.name || "");
     go(c ? "edit" : "connect");
@@ -823,6 +908,8 @@ export function Setup({
             </p>
             <Search
               disabled={busy}
+              added={added}
+              editing={edit?.id}
               choose={({ ip, port }) => {
                 const form = connectForm.current;
                 if (!form || busy) return;
@@ -861,7 +948,15 @@ export function Setup({
                   });
                   if (preview) {
                     saved(c);
-                    close();
+                    if (edit) close();
+                    else {
+                      connectForm.current?.reset();
+                      reset();
+                      setAdded((previous) => [
+                        ...previous,
+                        { ip: String(fields.ip), port: Number(fields.port) },
+                      ]);
+                    }
                   } else setPreview(c);
                 } catch (e) {
                   setError((e as Error).message);

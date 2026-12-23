@@ -14,9 +14,47 @@ pub struct Request {
     subnet: Option<String>,
     details: bool,
     check_tapo: bool,
+    editing: Option<String>,
 }
 
 const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 250);
+const SUBNETS: &str = "discovery.subnets.v1";
+
+fn recent(db: &store::Store) -> Result<Vec<String>> {
+    match db.unseal(SUBNETS)? {
+        Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        None => Ok(Vec::new()),
+    }
+}
+
+// Keep the read and write under one database lock, including across admin tabs.
+fn update_recent(db: &store::Store, subnet: &str, remember: bool) -> Result<Vec<String>> {
+    let mut entries = recent(db)?;
+    entries.retain(|s| s != subnet);
+    if remember {
+        entries.insert(0, subnet.to_owned());
+    }
+    db.seal(SUBNETS, &serde_json::to_vec(&entries)?)?;
+    Ok(entries)
+}
+
+pub async fn subnets(State(a): State<Shared>, h: HeaderMap) -> Reply {
+    session(&a, &h)?.require_admin()?;
+    let entries = recent(&a.db.lock().unwrap()).map_err(|_| ERROR)?;
+    Ok(Json(json!(entries)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Forget {
+    remove: String,
+}
+
+pub async fn forget(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Forget>) -> Reply {
+    session(&a, &h)?.require_admin()?;
+    let entries = update_recent(&a.db.lock().unwrap(), &input.remove, false).map_err(|_| ERROR)?;
+    Ok(Json(json!(entries)))
+}
 
 // One explicit scope per request. Never infer a range from the server's mask.
 fn destinations(req: &Request) -> Option<BTreeSet<Ipv4Addr>> {
@@ -27,10 +65,10 @@ fn destinations(req: &Request) -> Option<BTreeSet<Ipv4Addr>> {
         if req.multicast {
             return Some(BTreeSet::from([GROUP]));
         }
-        let (addr, bits) = req.subnet.as_deref()?.split_once('/')?;
+        let (addr, prefix) = req.subnet.as_deref()?.split_once('/')?;
         let net = addr.parse::<Ipv4Addr>().ok()?;
-        let bits = bits.parse::<u32>().ok()?;
-        if !net.is_private() || !(24..=30).contains(&bits) {
+        let bits = prefix.parse::<u32>().ok()?;
+        if !net.is_private() || !(24..=30).contains(&bits) || prefix != bits.to_string() {
             return None;
         }
         let first = u32::from(net);
@@ -60,7 +98,6 @@ struct Details {
     manufacturer: Option<String>,
     model: Option<String>,
     firmware: Option<String>,
-    saved_name: Option<String>,
     discovery: bool,
     direct: bool,
 }
@@ -392,7 +429,7 @@ pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Req
         }
         sent
     };
-    let (sent, (mut found, conflicts)) =
+    let (sent, (mut found, mut conflicts)) =
         tokio::join!(send, receive(&socket, bind, &targets, &id, until));
     let mut restricted = BTreeSet::new();
     while let Some(res) = reads.join_next().await {
@@ -428,6 +465,33 @@ pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Req
             conflicts.len()
         ),
     );
+    // Use the current inventory after the search. Keep the camera being edited
+    // selectable and allow separate ONVIF services at the same IP.
+    let (registered, subnets) = {
+        let db = a.db.lock().unwrap();
+        let registered = db
+            .cameras()
+            .map_err(|_| ERROR)?
+            .into_iter()
+            .filter(|c| req.editing.as_ref() != Some(&c.id))
+            .map(|c| (c.login.ip, c.login.port))
+            .collect::<BTreeSet<_>>();
+        let subnets = req
+            .subnet
+            .as_deref()
+            .map(|s| update_recent(&db, s, true))
+            .transpose()
+            .map_err(|_| ERROR)?;
+        (registered, subnets)
+    };
+    let registered_ips = registered
+        .iter()
+        .map(|&(ip, _)| ip)
+        .collect::<BTreeSet<_>>();
+    let before = found.len();
+    found.retain(|address, _| !registered.contains(address));
+    let already_added =
+        before > found.len() || req.targets.iter().any(|ip| registered_ips.contains(ip));
     if !req.details {
         return Ok(Json(json!(
             found
@@ -436,14 +500,19 @@ pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Req
                 .collect::<Vec<_>>()
         )));
     }
-    if !found.is_empty() {
-        // An address match is a hint only. Registration still checks identity.
-        for camera in a.db.lock().unwrap().cameras().map_err(|_| ERROR)? {
-            if let Some(info) = found.get_mut(&(camera.login.ip, camera.login.port)) {
-                info.saved_name = Some(camera.login.name);
-            }
-        }
-    }
+    conflicts.retain(|ip, _| !registered_ips.contains(ip));
+    restricted.retain(|ip| !registered.contains(&(*ip, onvif::default_port())));
+    let missing = req
+        .targets
+        .iter()
+        .copied()
+        .filter(|ip| {
+            !registered_ips.contains(ip)
+                && !found.keys().any(|(found_ip, _)| found_ip == ip)
+                && !restricted.contains(ip)
+                && !conflicts.contains_key(ip)
+        })
+        .collect::<BTreeSet<_>>();
     let devices = found
         .into_iter()
         .map(|((ip, port), info)| json!({"ip":ip,"port":port,"info":info}))
@@ -454,6 +523,7 @@ pub async fn discover(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Req
         .collect::<Vec<_>>();
     Ok(Json(json!({
         "devices":devices, "conflicts":conflicts, "restricted":restricted,
+        "alreadyAdded":already_added, "missing":missing, "subnets":subnets,
         "interface":req.multicast.then_some(bind),
         "sent":sent, "failed":targets.len()-sent
     })))

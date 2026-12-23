@@ -1299,6 +1299,39 @@ footer .account-link {
   color: inherit;
   box-shadow: inset 0 -2px var(--accent);
 }
+.recent-subnets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+  max-height: 136px;
+  overflow: auto;
+}
+.recent-subnets li {
+  display: flex;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+.recent-subnets button:first-child {
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.recent-subnets button[aria-pressed="true"] {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.recent-subnets button:last-child {
+  color: var(--muted);
+  border-left: 1px solid var(--line);
+}
+.camera-finder [role="status"] p {
+  scroll-margin-top: 12px;
+}
 .camera-finder textarea,
 .camera-finder label input:not([type="checkbox"]) {
   color: inherit;
@@ -1412,12 +1445,6 @@ footer .account-link {
   display: block;
   margin: 9px 0 0;
   font-size: 12px;
-}
-.camera-match .saved-match {
-  color: inherit;
-  background: var(--base);
-  border-radius: 6px;
-  padding: 5px 8px;
 }
 .device-actions {
   display: flex;

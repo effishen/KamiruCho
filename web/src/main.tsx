@@ -645,11 +645,11 @@ function Dashboard({ site }: { site: Site }) {
                   if (i >= 0 && !found) assign(i, c.id);
                   notify(
                     c.managed
-                      ? "Camera recognised. Checking " +
+                      ? "Kamiru saved. Checking " +
                           c.managed +
                           " saved device settings."
                       : c.recognized
-                        ? "Camera recognised. Preferences restored."
+                        ? "Kamiru saved. Preferences restored."
                         : "Kamiru saved",
                   );
                 }}
