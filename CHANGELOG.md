@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.42 · Development preview
+
+- Administrators can open **Settings → Terminal** to use a full terminal on this server. Select **Connect** and sign in separately with your regular Linux account.
+- The terminal uses the local OpenSSH service on port 22 with password or keyboard-interactive login. It supports resizing, an expanded view and touch controls. Leaving the page, signing out or 15 minutes without input closes the session.
+- KamiruCho keeps your SSH settings unchanged. Check the HTTPS certificate before you sign in. Key-only SSH accounts still need an external SSH client.
+
 ## 0.1.0-dev.41 · Development preview
 
 - Open the same KamiruCho installation from your LAN or Tailscale. Use either address from the launcher with your usual HTTPS port. Loopback installations stay local.

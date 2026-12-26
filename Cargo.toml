@@ -1,13 +1,13 @@
 [package]
 name = "kamirucho"
-version = "0.1.0-dev.41"
+version = "0.1.0-dev.42"
 edition = "2024"
 license = "GPL-3.0-only"
 rust-version = "1.93"
 
 [dependencies]
 libc = "0.2"
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 axum-server = { version = "0.8", features = ["tls-openssl"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }

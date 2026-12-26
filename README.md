@@ -120,7 +120,7 @@ After setup you can replace the source checkout. The service starts from the ins
 - **Live** shows your cameras. Right-click a picture or touch and hold it to manage that camera, recall a preset, review recordings, investigate activity or start a rule.
 - **Recordings** has clips, a synchronised timeline, incidents and recording settings. **Investigate** opens the selected camera and time in Intelligence.
 - **Intelligence** brings together search, visual search, rules, alerts, camera coverage and optional AI models. The bell opens Alerts.
-- **Settings** manages cameras, plugins, drivers, users, Kamiru API access and system health. The available pages depend on your role.
+- **Settings** manages cameras, plugins, drivers, users, Kamiru API access, system health and the server terminal. The available pages depend on your role.
 
 Switching pages keeps your layout, filters and draft rule in the same browser tab. Camera references, clip IDs and search text stay out of the page URL.
 
@@ -206,6 +206,19 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 ## Users and access
 
 Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. Deleting a preset or overwriting it with a different direction revokes movement grants for that target, even if the name stays the same. To approve the new direction for a restricted viewer, edit the viewer, expand **Move**, select the preset and choose **Save access**. For a paired app, grant the new direction when pairing again. Free movement permissions stay in effect. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
+
+## Server terminal
+
+1. Sign in to KamiruCho as **admin** over trusted HTTPS. Verify the server certificate before you enter a Linux password.
+2. Open **Settings → Terminal**. Enter your regular Linux username and select **Connect**.
+3. Enter your Linux password at the SSH prompt. The password stays hidden while you type. The session has the same permissions as that Linux account.
+4. Use **Disconnect** or type `exit` when you finish. Leaving the page, signing out, revoking the session or 15 minutes without keyboard input also disconnects the terminal.
+
+The terminal connects only to OpenSSH on `127.0.0.1:22` on the KamiruCho server. The browser uses the existing HTTPS port and a secure WebSocket. You do not need to expose port 22 to the LAN or Tailscale. Keep your firewall and SSH access rules in place. A reverse proxy must pass the original host and allow WebSocket upgrades.
+
+The server needs the OpenSSH client, a running SSH service with its standard Ed25519 public host key at `/etc/ssh/ssh_host_ed25519_key.pub`, and a local interactive account with UID 1000 or above. Direct root and service logins are blocked. The SSH service must allow password or keyboard-interactive login for this account from loopback. If the server requires SSH keys, keep that policy and use your usual SSH client. KamiruCho does not install or reconfigure the SSH server.
+
+Linux credentials and terminal data pass through the running KamiruCho server. KamiruCho records session events only. The Linux account's normal shell history, SSH logs and audit policy still apply. Commands can change the server or stop recording. Restarting KamiruCho also closes the terminal.
 
 ## System health
 

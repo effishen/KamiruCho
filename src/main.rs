@@ -21,6 +21,7 @@ mod recording;
 mod rtp;
 mod schedule;
 mod store;
+mod terminal;
 mod wifi;
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -148,6 +149,7 @@ struct App {
     controls: Controls,
     hash: String,
     throttle: Mutex<Vec<Instant>>,
+    terminals: terminal::Gate,
     web: PathBuf,
 }
 impl App {
@@ -180,6 +182,12 @@ fn session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
     if h.get("x-kamiru").and_then(|v| v.to_str().ok()) != Some("1") {
         return Err(DENIED);
     }
+    cookie_session(a, h)
+}
+
+// WebSocket handshakes cannot send X-Kamiru. The terminal additionally
+// requires a matching HTTPS origin and a one-use ticket from an admin POST.
+fn cookie_session(a: &App, h: &HeaderMap) -> std::result::Result<Session, StatusCode> {
     let key = h
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
@@ -638,6 +646,7 @@ async fn run() -> Result<()> {
         sessions: Default::default(),
         hash: admin(&conf)?,
         throttle: Default::default(),
+        terminals: Default::default(),
         web: PathBuf::from(std::env::var("KAMIRU_WEB")?),
     });
     let index = std::fs::read_to_string(app.web.join("index.html"))?;
@@ -648,6 +657,7 @@ async fn run() -> Result<()> {
         .route("/api/data-folder",get(portable::info).post(portable::request).layer(DefaultBodyLimit::max(4096)))
         .route("/api/account",get(account::list).post(account::change))
         .route("/api/logout",post(logout))
+        .route("/api/terminal",get(terminal::connect).post(terminal::prepare).layer(DefaultBodyLimit::max(512)))
         .route("/api/kamiru",post(host::kamiru_api::admin).layer(DefaultBodyLimit::max(16384)))
         .route("/api/kamiru/v1",post(host::kamiru_api::client).layer(DefaultBodyLimit::max(4096)))
         .route("/api/intelligence",post(host::intelligence::handle).layer(DefaultBodyLimit::max(800000)))
