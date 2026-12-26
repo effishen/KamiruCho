@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.44 · Development preview
+
+- As an administrator, open **Settings → Updates**. Check GitHub, read the release notes and select **Prepare update** to keep cameras running during the build. Choose **Restart now** when ready, or use **Update and restart** in one step.
+- A restart briefly interrupts viewing and recording and ends all web sessions. Sign in again to check the running version. Keep the official checkout on a clean `main` branch with the build tools available.
+- New service installs use your regular Linux account. Existing system services keep their account until you change it. To switch, update from an external terminal with `./kamirucho.sh` → **3 → 3**. Quit the menu and run `./kamirucho.sh --use-my-account` once as the installer. Review the account and paths before you confirm.
+- KamiruCho uses the same service and boot setting. The service can now write to the source checkout and installed builds. Keep the application and build tools in dedicated locations. There is no second updater service.
+
 ## 0.1.0-dev.43 · Development preview
 
 - In **Recordings → Timeline**, drag the tracks to the right to find earlier footage. Release to load it. Use **Earlier**, **Later**, the date and time field or **Latest clip** beside the tracks.

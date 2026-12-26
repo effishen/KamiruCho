@@ -22,6 +22,7 @@ mod rtp;
 mod schedule;
 mod store;
 mod terminal;
+mod updates;
 mod wifi;
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -150,6 +151,8 @@ struct App {
     hash: String,
     throttle: Mutex<Vec<Instant>>,
     terminals: terminal::Gate,
+    updates: updates::Manager,
+    web_restart: tokio::sync::Notify,
     web: PathBuf,
 }
 impl App {
@@ -647,6 +650,8 @@ async fn run() -> Result<()> {
         hash: admin(&conf)?,
         throttle: Default::default(),
         terminals: Default::default(),
+        updates: Default::default(),
+        web_restart: Default::default(),
         web: PathBuf::from(std::env::var("KAMIRU_WEB")?),
     });
     let index = std::fs::read_to_string(app.web.join("index.html"))?;
@@ -669,7 +674,8 @@ async fn run() -> Result<()> {
         .route("/api/recordings/{id}",get(recording::file))
         .route("/api/export",post(exports::download))
         .route("/api/health",get(health::report))
-        .route("/api/updates",post(launcher::releases))
+        .route("/api/updates",get(updates::status).post(updates::check).layer(DefaultBodyLimit::max(512)))
+        .route("/api/updates/apply",post(updates::apply).layer(DefaultBodyLimit::max(512)))
         .route("/api/audit",get(audit::list))
         .route("/api/users",get(access::accounts).post(access::edit))
         .route("/api/transition/{known}",get(transition))
@@ -706,10 +712,16 @@ async fn run() -> Result<()> {
     let handle = axum_server::Handle::new();
     let shutdown = handle.clone();
     let stopping = app.clone();
+    let switch = Arc::new(AtomicBool::new(false));
+    let switching = switch.clone();
     tokio::spawn(async move {
         let mut term =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-        tokio::select! {_=term.recv()=>{},_=tokio::signal::ctrl_c()=>{}}
+        tokio::select! {
+            _=term.recv()=>{},
+            _=tokio::signal::ctrl_c()=>{},
+            _=stopping.web_restart.notified()=>switching.store(true, Ordering::Release),
+        }
         log("shutdown.requested", "core");
         stopping.revision.send_replace(0);
         shutdown.graceful_shutdown(Some(Duration::from_secs(4)));
@@ -744,5 +756,8 @@ async fn run() -> Result<()> {
     launcher::remove(&app.state);
     log("shutdown.complete", "core");
     audit::finish();
+    if switch.load(Ordering::Acquire) {
+        std::process::exit(75);
+    }
     Ok(())
 }

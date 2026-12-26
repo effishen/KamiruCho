@@ -29,6 +29,7 @@ const paths = {
   plugins: "settings/plugins",
   drivers: "settings/drivers",
   health: "settings/health",
+  updates: "settings/updates",
   terminal: "settings/terminal",
   users: "settings/users",
   api: "settings/api",

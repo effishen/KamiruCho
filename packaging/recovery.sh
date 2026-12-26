@@ -29,7 +29,7 @@ recovery_check(){
     local workspace="${recovery_root:-$workspace}"
     recovery_instance=
     if ! managed || [[ -L "$registration" ]] ||
-        ! grep -Fqx 'User=kamirucho' "$registration" ||
+        ! service_identity ||
         ! grep -Fqx "EnvironmentFile=$workspace/config/service.env" "$registration" ||
         ! grep -Fqx 'ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho' "$registration" ||
         [[ "$(sha256sum "$registration")" != "$registration_id" ]];then

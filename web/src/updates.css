@@ -1,0 +1,65 @@
+.core-updates {
+  max-width: 810px;
+  margin: 12px auto;
+  padding: clamp(16px, 3vw, 32px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.update-head, .update-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.update-head > button { margin-left: auto; flex: none; }
+.update-icon {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  width: 50px;
+  height: 50px;
+  flex: none;
+}
+.update-icon svg { width: 28px; height: 28px; }
+.core-updates h2, .core-updates h3 { margin: 0; letter-spacing: -.02em; }
+.core-updates h2 { font-size: 21px; line-height: 1.25; }
+.core-updates h3 { font-size: 17px; }
+.core-updates p, .core-updates dt { color: var(--muted); margin: 5px 0 0; }
+.core-updates button { min-height: 40px; height: auto; padding: 9px 14px; }
+.core-updates button:not(.primary) { border: 1px solid var(--line); }
+.update-versions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 26px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.update-versions dt { font-size: 13px; margin: 0; }
+.update-versions dd { margin: 6px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.update-versions a { color: var(--accent); text-decoration: none; }
+.update-versions a:hover { text-decoration: underline; }
+.update-versions svg { width: 14px; height: 14px; margin-left: 6px; vertical-align: -2px; }
+.update-note, .update-running, .core-updates p[role="alert"] {
+  padding-top: 20px;
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.update-note p { max-width: 65ch; }
+.update-actions { margin-top: 20px; flex-wrap: wrap; gap: 10px; }
+.update-running progress { accent-color: var(--accent); width: 100%; }
+.core-updates p[role="alert"] { color: inherit; }
+@media (max-width: 660px) {
+  .core-updates { margin: 0 auto; }
+  .update-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; }
+  .update-head > button { grid-column: 1/-1; }
+  .core-updates button { width: 100%; }
+  .core-updates h2 { font-size: 18px; }
+  .update-versions { grid-template-columns: 1fr; gap: 12px; margin-top: 18px; padding-top: 16px; }
+  .update-versions div { display: flex; justify-content: space-between; gap: 12px; }
+  .update-versions dt { flex: none; }
+  .update-versions dd { margin: 0; text-align: right; }
+}

@@ -84,7 +84,7 @@ pub fn status(app: &Shared) -> Result<()> {
         fs::remove_file(&path)?;
     }
     let listener = UnixListener::bind(&path)?;
-    if std::env::var_os("KAMIRU_SERVICE").is_some() {
+    if std::env::var("KAMIRU_SERVICE").as_deref() == Ok("1") {
         // systemd's umask initially masks the operator's inherited named ACL.
         // Restore that mask for this socket only. The data directory excludes others.
         use std::os::unix::fs::PermissionsExt;
@@ -112,46 +112,4 @@ pub fn remove(state: &DiskPath) {
     {
         let _ = fs::remove_file(path);
     }
-}
-
-/// Metadata is advisory. The launcher compares the archive with the fetched Git tree.
-pub async fn releases(State(a): State<Shared>, h: HeaderMap) -> Reply {
-    session(&a, &h)?.require_admin()?;
-    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-    let _permit = LIMIT
-        .try_acquire()
-        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    log("update.check", "github");
-    let data = package::public_get(
-        "https://api.github.com/repos/effishen/KamiruCho/releases?per_page=20",
-        1048576,
-    )
-    .await
-    .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let rows: Vec<Value> = serde_json::from_slice(&data).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let version = semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| ERROR)?;
-    let available = rows
-        .iter()
-        .filter_map(|item| {
-            if item["draft"] != false {
-                return None;
-            }
-            let tag = item["tag_name"].as_str()?.strip_prefix('v')?;
-            let v = semver::Version::parse(tag).ok()?;
-            if tag.len() > 64 || (!v.pre.is_empty() && version.pre.is_empty()) {
-                return None;
-            }
-            let assets = item["assets"].as_array()?;
-            let name = format!("KamiruCho-{tag}.tar.gz");
-            assets
-                .iter()
-                .any(|entry| entry["name"] == name)
-                .then_some(v)
-        })
-        .max()
-        .ok_or(StatusCode::NOT_FOUND)?;
-    log("update.checked", "core");
-    Ok(Json(
-        json!({"available":available.to_string(),"newer":available>version}),
-    ))
 }

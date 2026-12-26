@@ -99,6 +99,9 @@ review_default_move(){
         [[ "$confirmed_instance" != retry ]] ||
             { log "Repair the restarting service before moving the data.";return 1; }
         log "UPDATE $registration using sudo. Keep the current start-at-boot setting."
+        if legacy_service;then
+            log "NOTICE The replacement service will run as $(id -un) and can update the KamiruCho checkout."
+        fi
     fi
     log "NOTICE A running app will restart. Viewing and recording will pause. A stopped app will stay stopped."
     log "ACTION REQUIRED Move the data to $move_destination? Type y to continue or press Enter to cancel."
@@ -115,7 +118,7 @@ prepare_handover(){
     [[ ! -L "$registration" && "$destination" =~ ^/[a-zA-Z0-9._/-]+$ &&
         "$installed" =~ ^/[a-zA-Z0-9._/-]+$ &&
         "$(systemctl show -p FragmentPath --value "$unit")" == "$registration" ]] &&
-        grep -Fqx 'User=kamirucho' "$registration" &&
+        service_identity &&
         grep -Fqx "EnvironmentFile=$settings/service.env" "$registration" &&
         grep -Fqx 'ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho' "$registration" ||
         { log "cannot verify the service paths at $registration";return 1; }
@@ -128,7 +131,7 @@ prepare_handover(){
     local parent="$destination"
     if [[ ! -d "$parent" ]];then parent=$(dirname "$destination");fi
     probe=$(mktemp -d "$parent/.kamirucho-acl.XXXXXXXX")
-    if ! setfacl -m u:kamirucho:--- "$probe";then
+    if ! user_service && ! setfacl -m u:kamirucho:--- "$probe";then
         rmdir "$probe"
         log "the service needs Linux file ACLs at $destination"
         return 1

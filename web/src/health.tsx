@@ -1,6 +1,7 @@
 import { KamiruIcon } from "./brand";
 import { useEffect, useState } from "react";
 import { X, Download, Activity } from "lucide-react";
+import { useNav } from "./navigation";
 import { Audit } from "./account";
 import { api, type Cam } from "./live";
 
@@ -47,26 +48,7 @@ function duration(seconds: number) {
 export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
   const [data, set] = useState<Metrics>();
   const [stale, failed] = useState(false);
-  const [release, note] = useState(""),
-    [checking, check] = useState(false);
-  async function updates() {
-    check(true);
-    note("");
-    try {
-      const info = await api("updates", {});
-      note(
-        info.newer
-          ? "Release " +
-              info.available +
-              " is listed. Run ./kamirucho.sh --update on the host to verify and prepare it."
-          : "No newer release listed. Latest on GitHub · " + info.available,
-      );
-    } catch {
-      note("Could not check releases. Local operation continues.");
-    } finally {
-      check(false);
-    }
-  }
+  const { go } = useNav();
   useEffect(() => {
     let closed = false,
       timer = 0;
@@ -217,18 +199,9 @@ export function Health({ cams, close }: { cams: Cam[]; close: () => void }) {
                 </div>
               );
             })}
-            <details className="finder">
-              <summary>Core updates</summary>
-              <p>
-                This check contacts GitHub for public release information. The
-                launcher compares the source archive with the Git commit and
-                asks before updating. A Core restart closes active streams.
-              </p>
-              <button disabled={checking} onClick={updates}>
-                {checking ? "Checking…" : "Check Core releases"}
-              </button>
-              {release && <p role="status">{release}</p>}
-            </details>
+            <button onClick={() => go("updates")}>
+              <Download /> KamiruCho updates
+            </button>
             <Audit />
             <button className="primary" disabled={stale} onClick={download}>
               <Download />

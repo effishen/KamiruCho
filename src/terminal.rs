@@ -42,7 +42,7 @@ pub struct LoginName {
     user: String,
 }
 
-fn same_origin(h: &HeaderMap, uri: &Uri) -> std::result::Result<(), StatusCode> {
+pub(crate) fn same_origin(h: &HeaderMap, uri: &Uri) -> std::result::Result<(), StatusCode> {
     let host = uri
         .authority()
         .map(|v| v.as_str())
