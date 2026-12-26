@@ -36,11 +36,13 @@ export function resize(view: Layout, count: number, featured = false): Layout {
 type Saved = { name: string; view: Layout };
 export function Views({
   view,
+  cameras,
   use,
   close,
   notify,
 }: {
   view: Layout;
+  cameras: string[];
   use: (v: Layout) => void;
   close: () => void;
   notify: (msg: string) => void;
@@ -70,6 +72,20 @@ export function Views({
     use(v);
     close();
   };
+  // Use the smallest supported grid. Keep existing cameras in order, include
+  // each permitted camera once, and leave saved views alone.
+  const count = choices.find(([size]) => size >= cameras.length)?.[0];
+  function showAll() {
+    if (!count) return;
+    const ids = [
+      ...new Set([
+        ...view.slots.filter((id) => cameras.includes(id)),
+        ...cameras,
+      ]),
+    ];
+    const layout = resize(view, count);
+    apply({ ...layout, slots: layout.slots.map((_, i) => ids[i] ?? "") });
+  }
   const { ask } = useNav();
   async function save(remove?: string) {
     if (
@@ -173,7 +189,14 @@ export function Views({
             <Grid3x3 />
             Apply layout
           </button>
-          <small>Use Save view to make it your startup layout.</small>
+          {!!cameras.length && count && (
+            <button onClick={showAll}>All cameras</button>
+          )}
+          <small>
+            {count
+              ? "Use Save view to make it your startup layout."
+              : "Choose up to 36 cameras per live view."}
+          </small>
         </div>
         <label>
           View name

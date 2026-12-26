@@ -1,5 +1,13 @@
 import { KamiruIcon } from "./brand";
-import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  memo,
+  useEffectEvent,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
 import {
   Play,
   Pause,
@@ -14,6 +22,12 @@ import {
   Pin,
   Check,
   RotateCcw,
+  ArrowUpRight,
+  ChevronDown,
+  Grid2X2,
+  VideoOff,
+  Plus,
+  Minus,
 } from "lucide-react";
 import { api } from "./live";
 import {
@@ -30,6 +44,7 @@ import {
 const time = (ms: number, precise = false) =>
   new Date(ms).toLocaleTimeString([], {
     hour: "2-digit",
+    hourCycle: "h23",
     minute: "2-digit",
     second: "2-digit",
     ...(precise ? { fractionalSecondDigits: 3 } : {}),
@@ -354,6 +369,7 @@ function Tile({
   cam,
   clip,
   adjacent,
+  loading,
   buffering,
   profile,
   fallback,
@@ -370,6 +386,7 @@ function Tile({
   cam: HistoryCam;
   clip?: Clip;
   adjacent?: Clip;
+  loading: boolean;
   buffering: boolean;
   profile: PlaybackProfile;
   fallback: () => void;
@@ -384,6 +401,7 @@ function Tile({
   toggle: () => void;
 }) {
   const [zoom, scale] = useState(1);
+  const [tools, showTools] = useState(false);
   const [offset, move] = useState({ x: 0, y: 0 });
   const pan = useRef<number[]>([]);
   const screen = useRef<HTMLCanvasElement>(null);
@@ -424,7 +442,12 @@ function Tile({
     <article className="review-slot">
       <div
         className="review-screen"
-        onWheel={(e) => adjust(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
+        style={{ touchAction: zoom > 1 ? "none" : "pan-y" }}
+        onWheel={(e) => {
+          const grid = e.currentTarget.closest(".review-grid");
+          if (grid && grid.scrollHeight > grid.clientHeight) return;
+          adjust(zoom + (e.deltaY < 0 ? 0.25 : -0.25));
+        }}
         onPointerDown={(e) => {
           if (zoom <= 1) return;
           pan.current = [e.clientX, e.clientY, offset.x, offset.y];
@@ -474,7 +497,9 @@ function Tile({
           />
         ))}
         {!clip ? (
-          <small>No footage at this time</small>
+          <small>
+            {loading ? "Reading timeline…" : "No footage at this time"}
+          </small>
         ) : unavailable ? (
           <small role="alert">
             Footage unavailable <button onClick={() => fail("")}>Retry</button>
@@ -486,49 +511,158 @@ function Tile({
         ) : null}
       </div>
       <div className="review-controls">
-        <b>
+        <b title={cam.name}>
           <KamiruIcon /> {cam.name}
         </b>
-        {cam.listen && (
-          <button
-            title={"Listen to " + cam.name}
-            className={audio ? "active" : ""}
-            onClick={toggle}
-          >
-            {audio ? <Volume2 /> : <VolumeX />}
-          </button>
-        )}
         <button
-          title={"Zoom out " + cam.name}
-          disabled={zoom <= 1}
-          onClick={() => adjust(zoom - 0.5)}
+          className="tile-tools"
+          aria-label={"Controls for " + cam.name}
+          aria-expanded={tools}
+          onClick={() => showTools(!tools)}
         >
-          <ZoomOut />
+          <span>{cam.name}</span>
+          <ChevronDown />
         </button>
-        <button
-          title={"Zoom in " + cam.name}
-          disabled={zoom >= 6}
-          onClick={() => adjust(zoom + 0.5)}
-        >
-          <ZoomIn />
-        </button>
-        {admin && (
+        <div className={"tile-actions" + (tools ? " expanded" : "")}>
+          {cam.listen && (
+            <button
+              title={"Listen to " + cam.name}
+              className={audio ? "active" : ""}
+              onClick={toggle}
+            >
+              {audio ? <Volume2 /> : <VolumeX />}
+            </button>
+          )}
           <button
-            title={"Select clip for " + cam.name}
-            aria-pressed={selected}
-            className={selected ? "active" : ""}
-            disabled={!clip}
-            onClick={() => clip && select(clip)}
+            title={"Zoom out " + cam.name}
+            disabled={zoom <= 1}
+            onClick={() => adjust(zoom - 0.5)}
           >
-            {selected ? <Check /> : <Pin />}
+            <ZoomOut />
           </button>
-        )}
+          <button
+            title={"Zoom in " + cam.name}
+            disabled={zoom >= 6}
+            onClick={() => adjust(zoom + 0.5)}
+          >
+            <ZoomIn />
+          </button>
+          {admin && (
+            <button
+              title={"Select clip for " + cam.name}
+              aria-pressed={selected}
+              className={selected ? "active" : ""}
+              disabled={!clip}
+              onClick={() => clip && select(clip)}
+            >
+              {selected ? <Check /> : <Pin />}
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );
 }
 
 type Row = { cam: HistoryCam; clips: Clip[] };
+const ranges = [1, 5, 15, 60, 360, 1440].map((m) => m * 60000);
+const duration = (span: number) =>
+  span < 3600000 ? span / 60000 + " min" : span / 3600000 + " h";
+
+// Maximise the 16:9 picture area while leaving room for each tile's controls.
+// On a small screen scroll the pictures independently of the time controls.
+function useGrid(count: number) {
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = grid.current;
+    if (!el || !count) return;
+    const size = () => {
+      const width = el.clientWidth,
+        height = el.clientHeight;
+      const minimum = width < 480 && count >= 4 ? 145 : 198;
+      const max = Math.min(
+        count,
+        Math.max(1, Math.floor((width + 8) / (minimum + 8))),
+      );
+      let best = 0,
+        columns = 1;
+      for (let cols = 1; cols <= max; cols++) {
+        const lines = Math.ceil(count / cols);
+        const w = (width + 8) / cols - 8;
+        const h = (height + 8) / lines - 8;
+        const picture = Math.min((w * 9) / 16, h - (w <= 218 ? 30 : 36));
+        if (picture > best) {
+          columns = cols;
+          best = picture;
+        }
+      }
+      if (best < 68) columns = max;
+      const lines = Math.ceil(count / columns);
+      el.style.gridTemplateColumns = "repeat(" + columns + ", minmax(0, 1fr))";
+      const rowHeight = Math.floor((height + 8) / lines) - 8;
+      el.style.gridAutoRows = Math.max(104, rowHeight) + "px";
+    };
+    const observer = new ResizeObserver(size);
+    observer.observe(el);
+    size();
+    return () => observer.disconnect();
+  }, [count]);
+  return grid;
+}
+
+// The shared clock ticks up to 25 times per second. Rebuild the clip markers
+// only for a new interval or selection. Merge touching markers on dense days.
+const Markers = memo(function Markers({
+  rows,
+  left,
+  span,
+}: {
+  rows: Row[];
+  left: number;
+  span: number;
+}) {
+  return rows.map(({ cam, clips }) => {
+    const bars: { from: number; to: number; kind: string }[] = [];
+    for (const clip of clips) {
+      const from = Math.max(left, start(clip));
+      const to = Math.min(left + span, end(clip));
+      if (to <= from) continue;
+      const kind = clip.fault
+        ? "fault"
+        : clip.pinned || clip.held
+          ? "protected"
+          : "";
+      const last = bars.at(-1);
+      if (clips.length > 300 && last?.kind === kind && last.to >= from)
+        last.to = Math.max(last.to, to);
+      else bars.push({ from, to, kind });
+    }
+    return (
+      <div className="time-lane" key={cam.id} title={cam.name}>
+        {bars.map(({ from, to, kind }, i) => (
+          <i
+            key={i}
+            className={kind}
+            style={{
+              left: (100 * (from - left)) / span + "%",
+              width: (100 * (to - from)) / span + "%",
+            }}
+          />
+        ))}
+      </div>
+    );
+  });
+});
+
+type Gesture = {
+  id: number;
+  x: number;
+  width: number;
+  origin: number;
+  scrub: boolean;
+  moved: boolean;
+};
+
 export function Timeline({
   cams,
   anchor,
@@ -546,12 +680,15 @@ export function Timeline({
   select: (c: Clip) => void;
   openClip: (clip: Clip, stamp: number) => void;
 }) {
-  const [focus, setFocus] = useState(
-    () => stamp ?? (anchor ? start(anchor) : Date.now() - 60 * 1000),
-  );
   const [span, zoom] = useState(15 * 60 * 1000);
-  const [at, seek] = useState(focus),
-    [playing, play] = useState(false),
+  const [at, seek] = useState(
+    () => stamp ?? (anchor ? start(anchor) : Date.now() - 60000),
+  );
+  // On first open show the last 15 minutes. Keep explicit clip jumps centred.
+  const [focus, setFocus] = useState(() =>
+    stamp !== undefined || anchor ? at : at + 60000 - span / 2,
+  );
+  const [playing, play] = useState(false),
     [rate, speed] = useState(1);
   const [skip, gaps] = useState(true),
     [audio, listen] = useState("");
@@ -567,36 +704,96 @@ export function Timeline({
       active = false;
     };
   }, []);
-  const [list, include] = useState(() => {
+  const [list, include] = useState<string[] | null>(() => {
     const first = anchor && cams.find((c) => matchCamera(c, anchor));
     return (first ? [first, ...cams.filter((c) => c.id !== first.id)] : cams)
       .slice(0, 4)
       .map((c) => c.id);
   });
+  const [picker, showPicker] = useState(false);
+  const pickerPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!picker) return;
+    function outside(e: Event) {
+      if (!pickerPanel.current?.contains(e.target as Node)) showPicker(false);
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") showPicker(false);
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [picker]);
   const [data, set] = useState<Clip[]>([]),
-    [busy, wait] = useState(false),
+    [busy, wait] = useState(true),
     [error, fail] = useState(""),
     [rev, reload] = useState(0);
-  const isDragging = useRef(false);
+  const axis = useRef<HTMLDivElement>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const [offset, preview] = useState(0);
+  const latestRequest = useRef(0);
   // React preserves the timeline position across workspaces. Resume paused.
   useLayoutEffect(() => {
     play(false);
+    preview(0);
+    showPicker(false);
+    return () => {
+      gesture.current = null;
+      latestRequest.current++;
+    };
   }, []);
   const left = focus - span / 2,
     right = focus + span / 2;
-  const rows = useMemo<Row[]>(
-    () =>
-      list
-        .map((id) => cams.find((c) => c.id === id))
-        .filter((c): c is HistoryCam => c !== undefined)
-        .map((cam) => ({
-          cam,
-          clips: data
-            .filter((c) => matchCamera(cam, c))
-            .sort((a, b) => start(a) - start(b)),
-        })),
-    [cams, list, data],
-  );
+  const byCamera = useMemo(() => {
+    const map = new Map<string, Clip[]>();
+    for (const clip of data) {
+      const clips = map.get(clip.camera);
+      if (clips) clips.push(clip);
+      else map.set(clip.camera, [clip]);
+    }
+    for (const clips of map.values()) clips.sort((a, b) => start(a) - start(b));
+    return map;
+  }, [data]);
+  const rows = useMemo<Row[]>(() => {
+    // Restrict every refresh to cameras this account can still review.
+    const allowed = new Map(cams.map((c) => [c.id, c]));
+    const chosen =
+      list === null
+        ? cams
+        : list.map((id) => allowed.get(id)).filter((c): c is HistoryCam => !!c);
+    return (chosen.length ? chosen : cams.slice(0, 1)).map((cam) => ({
+      cam,
+      clips: byCamera.get(cam.id.replaceAll("-", "")) ?? [],
+    }));
+  }, [cams, list, byCamera]);
+  const tracks = useRef<HTMLDivElement>(null);
+  const [overflow, pageTracks] = useState(false);
+  useLayoutEffect(() => {
+    const el = tracks.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() =>
+      pageTracks(el.scrollHeight > el.clientHeight + 1),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rows.length]);
+  function scrollTracks(direction: number) {
+    const el = tracks.current;
+    if (el) el.scrollBy(0, direction * (el.clientHeight - 31));
+  }
+  const grid = useGrid(rows.length);
+  const shown = rows.map((r) => r.cam.id);
+  const allSelected = shown.length === cams.length;
+  function choose(ids: string[] | null) {
+    latestRequest.current++;
+    include(ids);
+    if (ids && !ids.includes(audio)) listen("");
+  }
   const all = useMemo(() => rows.flatMap((r) => r.clips), [rows]);
   useEffect(() => {
     let alive = true;
@@ -624,15 +821,21 @@ export function Timeline({
           fail("Too many clips to display. Choose a shorter time range.");
       }
     }
-    load()
-      .catch(() => {
-        if (alive) fail("Could not read the timeline.");
-      })
-      .finally(() => {
-        if (alive) wait(false);
-      });
+    // Coalesce consecutive date edits and rapid changes of scale.
+    const timer = setTimeout(
+      () =>
+        load()
+          .catch(() => {
+            if (alive) fail("Could not read the timeline.");
+          })
+          .finally(() => {
+            if (alive) wait(false);
+          }),
+      90,
+    );
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [left, right, rev]);
   const indices = rows.map(({ clips }) =>
@@ -651,9 +854,10 @@ export function Timeline({
     Math.abs(rate) <= 8 &&
     active.some((clip, i) => clip && ready[rows[i].cam.id] !== clip.id);
   const jump = (at: number) => {
+    latestRequest.current++;
     play(false);
     seek(at);
-    if (at < left || at >= right) setFocus(at);
+    if (at < left || at >= right) setFocus(Math.max(at, span / 2));
   };
   function adjacent(target: number, reverse: boolean) {
     let point = reverse ? -Infinity : Infinity;
@@ -704,12 +908,67 @@ export function Timeline({
   useEffect(() => {
     if ((rate > 0 && at >= right) || (rate < 0 && at <= left)) play(false);
   }, [at, left, right, rate]);
-  const move = (e: React.PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    seek(left + bound((e.clientX - rect.left) / rect.width, 0, 1) * span);
-  };
+  function pan(delta: number) {
+    latestRequest.current++;
+    play(false);
+    const shift = Math.max(-left, delta);
+    setFocus(focus + shift);
+    seek(at + shift);
+  }
+  function resize(next: number) {
+    if (!next || next === span || gesture.current) return;
+    latestRequest.current++;
+    play(false);
+    // Keep the same instant under the playhead when changing scale.
+    setFocus(Math.max(next / 2, at + ((focus - at) * next) / span));
+    zoom(next);
+  }
+  const range = ranges.indexOf(span);
+  const scrollZoom = useEffectEvent((direction: number) =>
+    resize(ranges[range + direction]),
+  );
+  const haveCameras = cams.length > 0;
+  useEffect(() => {
+    const el = axis.current;
+    if (!el) return;
+    let last = -Infinity;
+    function wheel(event: WheelEvent) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY)
+        return;
+      event.preventDefault();
+      const now = performance.now();
+      if (now - last < 130) return;
+      last = now;
+      scrollZoom(Math.sign(event.deltaY));
+    }
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [haveCameras]);
+  function move(e: React.PointerEvent<HTMLDivElement>, finish = false) {
+    const drag = gesture.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    const distance = e.clientX - drag.x;
+    if (Math.abs(distance) > 4) drag.moved = true;
+    if (finish) {
+      gesture.current = null;
+      preview(0);
+    }
+    if (drag.scrub || (!drag.moved && finish)) {
+      // Dragging the handle scrubs. A simple tap seeks on any camera lane.
+      if (drag.scrub && !drag.moved && !finish) return;
+      seek(left + bound((e.clientX - drag.origin) / drag.width, 0, 1) * span);
+    } else if (drag.moved) {
+      // Move the tracks under the fixed playhead. Fetch only on release.
+      const shift = Math.max(
+        -left,
+        Math.round((-distance * span) / drag.width),
+      );
+      if (finish) pan(shift);
+      else preview(shift);
+    }
+  }
   function step(sign: number) {
-    const t = at + (sign * 1000) / (current?.fps || 15);
+    const t = Math.max(0, at + (sign * 1000) / (current?.fps || 15));
     if (skip && !all.some((c) => start(c) <= t && end(c) > t)) {
       const next = adjacent(t, sign < 0);
       if (Number.isFinite(next)) {
@@ -719,13 +978,15 @@ export function Timeline({
     }
     jump(t);
   }
-  function shift(n: number) {
-    const next = Math.max(span / 2, focus + n * span);
-    play(false);
-    setFocus(next);
-    seek(next);
+  function goToDate(value: string) {
+    const t = new Date(value).getTime();
+    if (Number.isFinite(t) && t > 0) {
+      setFocus(t);
+      jump(t);
+    }
   }
   async function latest() {
+    const request = ++latestRequest.current;
     play(false);
     try {
       const r = await api("recordings", { op: "list" });
@@ -734,6 +995,7 @@ export function Timeline({
       );
       if (!newest && r.more) {
         for (const { cam } of rows) {
+          if (request !== latestRequest.current) return;
           const result = await api("recordings", {
             op: "list",
             camera: cam.id,
@@ -742,19 +1004,23 @@ export function Timeline({
           if (clip && (!newest || start(clip) > start(newest))) newest = clip;
         }
       }
+      if (request !== latestRequest.current) return;
       if (!newest) {
         fail("No clips for the selected cameras.");
         return;
       }
       const target = start(newest);
-      setFocus(target);
-      jump(target);
+      const tail = Math.min(span / 2, Math.max(60000, end(newest) - target));
+      setFocus(Math.max(span / 2, target - span / 2 + tail));
+      seek(target);
       reload((x) => x + 1);
     } catch {
-      fail("Could not read recent clips.");
+      if (request === latestRequest.current)
+        fail("Could not read recent clips.");
     }
   }
   function transport(direction: 1 | -1) {
+    latestRequest.current++;
     if (playing && Math.sign(rate) === direction) {
       play(false);
       return;
@@ -769,205 +1035,348 @@ export function Timeline({
       {r}×
     </option>
   ));
+  if (!cams.length)
+    return (
+      <div className="blank">
+        <VideoOff />
+        <h2>No cameras to review</h2>
+        <p>
+          Recordings appear here when you have access to a camera’s history.
+        </p>
+      </div>
+    );
   return (
     <div className="timeline">
-      <div className="filters">
-        <button title="Previous interval" onClick={() => shift(-1)}>
-          <ChevronLeft />
-        </button>
-        <input
-          aria-label="Timeline date and time"
-          type="datetime-local"
-          value={inputDate(focus)}
-          onChange={(e) => {
-            const t = new Date(e.target.value).getTime();
-            if (Number.isFinite(t) && t > 0) {
-              setFocus(t);
-              jump(t);
-            }
-          }}
-        />
-        <button title="Next interval" onClick={() => shift(1)}>
-          <ChevronRight />
-        </button>
-        <select
-          aria-label="Timeline range"
-          value={span}
-          onChange={(e) => {
-            play(false);
-            setFocus(at);
-            zoom(Number(e.target.value));
-          }}
+      <div className="review-stage">
+        <aside
+          ref={pickerPanel}
+          className="cam-pick"
+          aria-label="Timeline cameras"
         >
-          {[1, 5, 15, 60, 360, 1440].map((m) => (
-            <option key={m} value={m * 60000}>
-              {m < 60 ? m + " min" : m / 60 + " h"}
-            </option>
-          ))}
-        </select>
-        <button onClick={latest}>
-          <RotateCcw />
-          Latest clip
-        </button>
-      </div>
-      <div className="filters cam-pick">
-        {cams.map((c) => (
+          <div className="cam-heading">
+            <b>Cameras</b>
+            <button
+              aria-expanded={picker}
+              aria-controls="timeline-cameras"
+              onClick={() => showPicker(!picker)}
+            >
+              Cameras <ChevronDown />
+            </button>
+            <small>
+              {rows.length} of {cams.length}
+            </small>
+          </div>
           <button
-            key={c.id}
-            className={list.includes(c.id) ? "active" : ""}
-            aria-pressed={list.includes(c.id)}
-            disabled={list.includes(c.id) ? list.length <= 1 : list.length >= 6}
-            onClick={() =>
-              include((ids) =>
-                ids.includes(c.id)
-                  ? ids.filter((id) => id !== c.id)
-                  : [...ids, c.id],
-              )
-            }
+            className={"pick-all" + (allSelected ? " active" : "")}
+            aria-pressed={allSelected}
+            onClick={() => {
+              choose(null);
+              showPicker(false);
+            }}
           >
-            <KamiruIcon /> {c.name}
+            <Grid2X2 /> All cameras
           </button>
-        ))}
+          <div
+            id="timeline-cameras"
+            className={"cam-list" + (picker ? " expanded" : "")}
+          >
+            {cams.map((cam) => {
+              const checked = shown.includes(cam.id);
+              return (
+                <button
+                  key={cam.id}
+                  title={cam.name}
+                  aria-pressed={checked}
+                  disabled={checked && shown.length === 1}
+                  onClick={() =>
+                    choose(
+                      checked
+                        ? shown.filter((id) => id !== cam.id)
+                        : [...shown, cam.id],
+                    )
+                  }
+                >
+                  <i>{checked && <Check />}</i>
+                  <span>{cam.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+        <div className="review-grid" ref={grid}>
+          {rows.map(({ cam, clips }, i) => (
+            <Tile
+              key={cam.id}
+              cam={cam}
+              clip={active[i]}
+              loading={busy}
+              buffering={buffering}
+              profile={
+                rows.length > 1 && Math.abs(rate) >= 4
+                  ? native
+                    ? "timeline-native"
+                    : "timeline-fast"
+                  : "compatible"
+              }
+              fallback={() => preferNative(false)}
+              onReady={onReady}
+              adjacent={clips[indices[i] + (rate < 0 ? -1 : 1)]}
+              at={at}
+              playing={playing}
+              rate={rate}
+              audio={cam.id === audio}
+              toggle={() => listen(audio === cam.id ? "" : cam.id)}
+              admin={admin}
+              selected={selected.some((c) => c.id === active[i]?.id)}
+              select={select}
+            />
+          ))}
+        </div>
       </div>
-      {error && <p role="alert">{error}</p>}
-      <div className={"review-grid count-" + rows.length}>
-        {rows.map(({ cam, clips }, i) => (
-          <Tile
-            key={cam.id}
-            cam={cam}
-            clip={active[i]}
-            buffering={buffering}
-            profile={
-              rows.length > 1 && Math.abs(rate) >= 4
-                ? native
-                  ? "timeline-native"
-                  : "timeline-fast"
-                : "compatible"
-            }
-            fallback={() => preferNative(false)}
-            onReady={onReady}
-            adjacent={clips[indices[i] + (rate < 0 ? -1 : 1)]}
-            at={at}
-            playing={playing}
-            rate={rate}
-            audio={cam.id === audio}
-            toggle={() => listen(audio === cam.id ? "" : cam.id)}
-            admin={admin}
-            selected={selected.some((c) => c.id === active[i]?.id)}
-            select={select}
-          />
-        ))}
-      </div>
-      <div className="transport">
-        <span>
-          {day(at)} · {time(at, true)}
-          {buffering ? " · Buffering" : ""}
-        </span>
-        <button title="Previous frame" onClick={() => step(-1)}>
-          <SkipBack />
-        </button>
-        <button
-          title={reverse ? "Pause reverse playback" : "Reverse play"}
-          disabled={busy || !all.length}
-          className={reverse ? "active" : ""}
-          onClick={() => transport(-1)}
-        >
-          {reverse ? <Pause /> : <Play style={{ transform: "scaleX(-1)" }} />}
-        </button>
-        <button
-          title={forward ? "Pause timeline" : "Play timeline"}
-          disabled={busy || !all.length}
-          className={forward ? "active" : ""}
-          onClick={() => transport(1)}
-        >
-          {forward ? <Pause /> : <Play />}
-        </button>
-        <button title="Next frame" onClick={() => step(1)}>
-          <SkipForward />
-        </button>
-        <select
-          aria-label="Timeline speed"
-          value={Math.abs(rate)}
-          onChange={(e) => speed(Math.sign(rate) * Number(e.target.value))}
-        >
-          {rateOptions}
-        </select>
-        <label>
-          <input
-            type="checkbox"
-            checked={skip}
-            onChange={(e) => gaps(e.target.checked)}
-          />
-          Skip gaps
-        </label>
-        {current && (
-          <button onClick={() => openClip(current, at)}>Open clip</button>
-        )}
-      </div>
-      <div className="scale-row">
-        <small>{time(left)}</small>
-        <small>{time(focus)}</small>
-        <small>{time(right)}</small>
-      </div>
-      <div
-        className="time-axis"
-        aria-label="Shared playhead"
-        role="slider"
-        tabIndex={0}
-        aria-valuemin={Math.floor(left)}
-        aria-valuemax={Math.ceil(right)}
-        aria-valuenow={Math.floor(at)}
-        aria-valuetext={time(at, true)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-            e.preventDefault();
-            step(e.key === "ArrowLeft" ? -1 : 1);
-          } else if (e.key === " ") {
-            e.preventDefault();
-            play(!playing);
-          }
-        }}
-        onPointerDown={(e) => {
-          play(false);
-          isDragging.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          move(e);
-        }}
-        onPointerMove={(e) => {
-          if (isDragging.current) move(e);
-        }}
-        onLostPointerCapture={() => {
-          isDragging.current = false;
-        }}
-      >
-        {rows.map((r) => (
-          <div className="time-lane" key={r.cam.id} title={r.cam.name}>
-            {r.clips.map((c) => (
-              <i
-                key={c.id}
-                className={
-                  c.fault ? "fault" : c.pinned || c.held ? "protected" : ""
-                }
-                style={{
-                  left: (100 * (start(c) - left)) / span + "%",
-                  width: (100 * (end(c) - start(c))) / span + "%",
-                }}
+      <div className="review-dock">
+        <div className="transport">
+          <div className="review-clock">
+            <small>{day(at + offset)}</small>
+            <b>{time(at + offset, true)}</b>
+            {buffering && <small>Buffering</small>}
+          </div>
+          <div className="play-buttons">
+            <button title="Previous frame" onClick={() => step(-1)}>
+              <SkipBack />
+            </button>
+            <button
+              title={reverse ? "Pause reverse playback" : "Reverse play"}
+              disabled={busy || !all.length}
+              className={reverse ? "active" : ""}
+              onClick={() => transport(-1)}
+            >
+              {reverse ? (
+                <Pause />
+              ) : (
+                <Play style={{ transform: "scaleX(-1)" }} />
+              )}
+            </button>
+            <button
+              title={forward ? "Pause timeline" : "Play timeline"}
+              disabled={busy || !all.length}
+              className="primary"
+              onClick={() => transport(1)}
+            >
+              {forward ? <Pause /> : <Play />}
+            </button>
+            <button title="Next frame" onClick={() => step(1)}>
+              <SkipForward />
+            </button>
+            <select
+              aria-label="Timeline speed"
+              value={Math.abs(rate)}
+              onChange={(e) => speed(Math.sign(rate) * Number(e.target.value))}
+            >
+              {rateOptions}
+            </select>
+          </div>
+          <div className="play-options">
+            <label>
+              <input
+                type="checkbox"
+                checked={skip}
+                onChange={(e) => gaps(e.target.checked)}
               />
+              Skip gaps
+            </label>
+            <button
+              disabled={!current}
+              onClick={() => current && openClip(current, at)}
+            >
+              Open clip <ArrowUpRight />
+            </button>
+          </div>
+        </div>
+        <div className="time-controls">
+          <div className="time-shift">
+            <button
+              title="Previous interval"
+              onClick={() => pan(-span)}
+              disabled={left <= 0}
+            >
+              <ChevronLeft /> Earlier
+            </button>
+            <button title="Next interval" onClick={() => pan(span)}>
+              Later <ChevronRight />
+            </button>
+          </div>
+          <label className="time-entry">
+            <span>Go to</span>
+            <input
+              aria-label="Timeline date and time"
+              type="datetime-local"
+              value={inputDate(at)}
+              onChange={(e) => goToDate(e.target.value)}
+              onFocus={() => play(false)}
+            />
+          </label>
+          <button className="to-latest" onClick={latest}>
+            <RotateCcw /> Latest clip
+          </button>
+          <div className="time-zoom">
+            <button
+              title="Zoom out timeline"
+              disabled={range === ranges.length - 1}
+              onClick={() => resize(ranges[range + 1])}
+            >
+              <Minus />
+            </button>
+            <select
+              aria-label="Timeline range"
+              value={span}
+              onChange={(e) => resize(Number(e.target.value))}
+            >
+              {ranges.map((r) => (
+                <option key={r} value={r}>
+                  {duration(r)}
+                </option>
+              ))}
+            </select>
+            <button
+              title="Zoom in timeline"
+              disabled={range === 0}
+              onClick={() => resize(ranges[range - 1])}
+            >
+              <Plus />
+            </button>
+          </div>
+        </div>
+        {error && (
+          <p role="alert">
+            {error} <button onClick={() => reload((v) => v + 1)}>Retry</button>
+          </p>
+        )}
+        <div
+          ref={tracks}
+          className={"time-tracks" + (rows.length > 4 ? " dense" : "")}
+          aria-label="Recording tracks"
+          role="group"
+        >
+          <div className="track-names">
+            <div className="track-scroll">
+              {overflow && (
+                <>
+                  <button
+                    title="Previous camera tracks"
+                    onClick={() => scrollTracks(-1)}
+                  >
+                    <ChevronDown style={{ transform: "rotate(180deg)" }} />
+                  </button>
+                  <button
+                    title="More camera tracks"
+                    onClick={() => scrollTracks(1)}
+                  >
+                    <ChevronDown />
+                  </button>
+                  <small>{rows.length} tracks</small>
+                </>
+              )}
+            </div>
+            {rows.map(({ cam }) => (
+              <span key={cam.id} title={cam.name}>
+                {cam.name}
+              </span>
             ))}
           </div>
-        ))}
-        <div
-          className="playhead"
-          style={{ left: (100 * (at - left)) / span + "%" }}
-        />
+          <div
+            ref={axis}
+            className="time-axis"
+            aria-label="Shared playhead"
+            role="slider"
+            tabIndex={0}
+            aria-valuemin={Math.floor(left + offset)}
+            aria-valuemax={Math.ceil(right + offset)}
+            aria-valuenow={Math.floor(at + offset)}
+            aria-valuetext={day(at + offset) + " " + time(at + offset, true)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                step(e.key === "ArrowLeft" ? -1 : 1);
+              } else if (e.key === "PageUp" || e.key === "PageDown") {
+                e.preventDefault();
+                pan(e.key === "PageUp" ? -span : span);
+              } else if (e.key === " ") {
+                e.preventDefault();
+                if (!busy && all.length) play(!playing);
+              }
+            }}
+            onPointerDown={(e) => {
+              if (!e.isPrimary || e.button !== 0 || gesture.current) return;
+              latestRequest.current++;
+              play(false);
+              const { left: origin, width } =
+                e.currentTarget.getBoundingClientRect();
+              const x = e.clientX;
+              const scrub =
+                Math.abs(x - origin - ((at - left) * width) / span) <= 10;
+              gesture.current = {
+                id: e.pointerId,
+                x,
+                origin,
+                width,
+                scrub,
+                moved: false,
+              };
+              e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => move(e)}
+            onPointerUp={(e) => move(e, true)}
+            onLostPointerCapture={(e) => {
+              if (gesture.current?.id === e.pointerId) {
+                gesture.current = null;
+                preview(0);
+              }
+            }}
+          >
+            <div className="scale-row">
+              {[0, 1, 2, 3, 4].map((i) => {
+                const stamp = left + offset + (i * span) / 4;
+                const crossDay = day(left + offset) !== day(right + offset);
+                return (
+                  <small key={i}>
+                    {crossDay && (i === 0 || i === 4) ? day(stamp) + " · " : ""}
+                    {time(stamp)}
+                  </small>
+                );
+              })}
+            </div>
+            <div className="time-window">
+              <div
+                style={{
+                  transform: "translateX(" + (-100 * offset) / span + "%)",
+                }}
+              >
+                <Markers rows={rows} left={left} span={span} />
+              </div>
+            </div>
+            <div
+              className="playhead"
+              style={{ left: (100 * (at - left)) / span + "%" }}
+            />
+          </div>
+        </div>
+        <div className="timeline-guide">
+          <small role="status">
+            {offset
+              ? "Release to load the selected time."
+              : busy
+                ? "Reading timeline…"
+                : !all.length
+                  ? "No footage in this interval. Try Latest clip or choose a different time."
+                  : "Drag the tracks to move through time. Drag the playhead to scrub. Scroll to zoom."}
+          </small>
+          <div className="track-key">
+            <small>Recording</small>
+            <small>Protected</small>
+            <small>Fault</small>
+          </div>
+        </div>
       </div>
-      <small>
-        {busy
-          ? "Reading timeline…"
-          : !all.length
-            ? "No footage in this interval. Try Latest clip or choose a different time."
-            : "Drag to scrub all views. Gold marks protected clips. Blank areas have no footage."}
-      </small>
     </div>
   );
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-dev.43 · Development preview
+
+- In **Recordings → Timeline**, drag the tracks to the right to find earlier footage. Release to load it. Use **Earlier**, **Later**, the date and time field or **Latest clip** beside the tracks.
+- Drag the white playhead to scrub. Scroll over the tracks or use **−** and **+** to zoom in time. Each track now shows its camera name.
+- Select **All cameras** to review every camera you have History access to. The timeline still starts with up to four cameras. On smaller screens, scroll the pictures while the controls stay in view. More cameras can increase buffering.
+- In **Live → Layouts and saved views**, choose **All cameras** to fill a grid with up to 36 cameras. Select **Save view** if you want that layout on startup.
+
 ## 0.1.0-dev.42 · Development preview
 
 - Administrators can open **Settings → Terminal** to use a full terminal on this server. Select **Connect** and sign in separately with your regular Linux account.
