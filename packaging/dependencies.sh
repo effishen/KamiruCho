@@ -69,7 +69,7 @@ vision_model(){
         fi
         unlink "$stage"
     fi
-    if managed;then
+    if managed && ! user_service;then
         setfacl -m u:kamirucho:rx "$KAMIRU_MODELS"
         setfacl -m u:kamirucho:r "$dest"
         grep -q '^Environment=KAMIRU_MODELS=' "$registration" || log "reinstall the service through the launcher to expose the verified model"

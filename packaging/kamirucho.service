@@ -6,26 +6,36 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-User=kamirucho
-Group=kamirucho
+User=@USER@
+# KamiruCho operator @USER@
 # KamiruCho workspace @ROOT@
 WorkingDirectory=/run/kamirucho/data
 Environment=KAMIRU_CONFIG=/run/kamirucho/secrets
 Environment=KAMIRU_STATE=/run/kamirucho/data
 Environment=KAMIRU_WEB=/run/kamirucho/releases/current/web
-Environment=KAMIRU_SERVICE=1
+Environment=KAMIRU_SERVICE=operator
+Environment=KAMIRU_UPDATE_LAUNCHER=@CODE@/kamirucho.sh
+Environment=KAMIRU_UPDATE_ROOT=@ROOT@
+Environment=KAMIRU_UPDATE_HOST=@HOST@
+Environment=KAMIRU_UPDATE_RELEASES=@RELEASES@
+Environment=PATH=@HOME@/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=KAMIRU_ARCHIVE_ROOT=/run/kamirucho/local-archive
 Environment=KAMIRU_ARCHIVE_LABEL=@ROOT@/media/archive
 Environment=KAMIRU_RECORDINGS=/run/kamirucho/recordings
 Environment=KAMIRU_UPDATES=/run/kamirucho/updates
 Environment=KAMIRU_MODELS=/run/kamirucho/models
 Environment=GST_DEBUG=0
-Environment=HOME=/run/kamirucho/data
+Environment=HOME=@HOME@
 Environment=XDG_CACHE_HOME=/run/kamirucho/cache
 EnvironmentFile=@ROOT@/config/service.env
 ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho
 KillMode=mixed
+# A successful web handover finishes the writers before it returns 75.
+SuccessExitStatus=75
+RestartForceExitStatus=75
 Restart=on-failure
+ExecStartPost=/usr/bin/bash -c 'if /usr/bin/grep -qs "^web " @HOST@/runtime/prepared; then exec @CODE@/kamirucho.sh --web-health; fi'
+ExecStopPost=/usr/bin/bash -c 'if /usr/bin/grep -qs "^web " @HOST@/runtime/prepared; then exec @CODE@/kamirucho.sh --web-recover; fi'
 RestartSec=4
 TimeoutStopSec=30
 UMask=0077
@@ -36,7 +46,12 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectHome=tmpfs
-BindReadOnlyPaths=@HOST@/releases:/run/kamirucho/releases
+# Keep unrelated home files hidden. A missing checkout only disables updates.
+BindPaths=@HOST@ @ROOT@ -@CODE@
+ReadWritePaths=@HOST@ @ROOT@ -@CODE@
+BindReadOnlyPaths=-@HOME@/.rustup -@HOME@/.cargo/bin
+ReadOnlyPaths=@ROOT@/certificates @ROOT@/secrets
+BindReadOnlyPaths=@RELEASES@:/run/kamirucho/releases
 BindReadOnlyPaths=@ROOT@/secrets:/run/kamirucho/secrets
 BindReadOnlyPaths=@ROOT@/certificates:/run/kamirucho/certificates
 BindReadOnlyPaths=@ROOT@/updates:/run/kamirucho/updates

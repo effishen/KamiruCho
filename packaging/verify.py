@@ -111,7 +111,20 @@ def fetch(commit, work):
     return verify(work / name, commit)
 
 
+def web_source(commit, expected_version, expected_digest, work):
+    if not official() or version_of(commit) != expected_version:
+        raise ValueError("changed release")
+    revision, digest = fetch(commit, work)
+    if revision != commit or digest != expected_digest:
+        raise ValueError("changed package")
+    return revision, digest
+
+
 def main():
+    if sys.argv[1] == "official":
+        if not official():
+            raise ValueError("unsupported source")
+        return
     with tempfile.TemporaryDirectory(dir=os.environ.get("KAMIRU_TMP")) as folder:
         work = Path(folder)
         if sys.argv[1] == "source":
@@ -125,6 +138,8 @@ def main():
                 return
             else:
                 raise ValueError("unsupported source")
+        elif sys.argv[1] == "web":
+            revision, digest = web_source(*sys.argv[2:], work)
         elif sys.argv[1] == "archive":
             revision, digest = verify(Path(sys.argv[2]))
         else:

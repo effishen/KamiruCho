@@ -22,7 +22,7 @@ Use **2** to see exactly what will be removed. Keep your data unless you are sur
 
 The script includes Kido. You need Bash and Python 3.10 or later for the menu. Use `kido-version` for the launcher version and `kido-status` for the local installation summary. The repository tests and includes Kido updates. Maintainers can use `launcher-check` and `launcher-update` to manage the launcher separately. The latter edits a tracked file.
 
-On a fresh installation choose **1**. Use **4** to start an installed program. Run `./kamirucho.sh` as the same Ubuntu account after you replace the checkout. The installed program and your settings stay in `~/KamiruChoData`. You can delete the checkout after the move. Keep the data folder.
+On a fresh installation choose **1**. Use **4** to start an installed program. Run `./kamirucho.sh` as the same Ubuntu account after you replace the checkout. The installed program and your settings stay in `~/KamiruChoData`. Keep the checkout for web updates. The installed app can start without it. Keep the data folder.
 
 ### Move an existing installation
 
@@ -35,6 +35,21 @@ If the menu shows data in the checkout or `~/.local/share/kamirucho`, use **8** 
 The menu compares **Source version** with **Installed version**. The short ID beside each version identifies the Rust and web files used for that build. Two builds can have the same version number and different IDs. A new clone of the same files keeps the same ID. Older installations can have no ID.
 
 ### Update the application
+
+#### From the web
+
+1. Sign in as an administrator. Open **Settings → Updates**. The page shows the running version and the last check in this server session. Opening it does not contact GitHub.
+2. Select **Check for updates**. Follow the version link for release notes. Only published releases with a source archive and digest are eligible.
+3. Select **Prepare update** to build while the cameras run. You can leave the page. Return to **Updates** for progress. Select **Restart now** when ready. To do both in one step, select **Update and restart**. Confirm the interruption.
+4. Wait for the sign-in screen. A restart briefly interrupts viewing and recording. Sign in again. Check **Running** and confirm that each continuous camera has saved a new clip.
+
+The web controls use the installed launcher. They need an official Git checkout on `main` tracking `origin/main`, with no local changes. Use the HTTPS origin for a service. The checkout and executable launcher must belong to the installer and must not allow group or public writes. Keep the Ubuntu build tools available. The web update cannot install system packages. Run `./kamirucho.sh doctor --fix` from a server terminal if a dependency is missing.
+
+If **Enable web updates** still shows after the switch, run `ls -ld . kamirucho.sh` in the checkout. For a private checkout you own, `chmod go-w . kamirucho.sh` removes group and public write access to the directory and launcher. Refresh the page.
+
+The launcher checks the selected version, Git history, release digest, archive contents and saved settings before the switch. If the release changes, check again. Checks expire after 30 minutes. A build failure leaves the current app running. A failed startup triggers a check of the previous build before recovery. Keep a separate terminal available for recovery. The browser terminal closes when the app stops. Update plugins separately under **Settings → Plugins → Updates**.
+
+#### From the launcher
 
 The menu shows only available actions. The numbers stay the same. Choose **3** for updates.
 
@@ -222,11 +237,11 @@ Linux credentials and terminal data pass through the running KamiruCho server. K
 
 ## System health
 
-Open **Settings → System health** as an administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. **Input gaps** counts breaks in each incoming stream's packet sequence. **Preview drops** counts data lost while producing or sending browser video. If video timestamps advance by more than 500 ms between pictures, the panel shows the count and longest interval at the input and after parsing. A long interval can occur with consecutive packet numbers. A very low frame rate can also produce long intervals. An A/V offset compares the latest audio and video timestamps. It can change as packets arrive. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. **Core updates** checks GitHub only when requested. Use the host launcher to prepare and activate a build.
+Open **Settings → System health** as an administrator to check uptime, memory, free disk space, signed-in users and stream activity. A camera with no current consumer is idle. **Input gaps** counts breaks in each incoming stream's packet sequence. **Preview drops** counts data lost while producing or sending browser video. If video timestamps advance by more than 500 ms between pictures, the panel shows the count and longest interval at the input and after parsing. A long interval can occur with consecutive packet numbers. A very low frame rate can also produce long intervals. An A/V offset compares the latest audio and video timestamps. It can change as packets arrive. The diagnostics download includes aggregate counters and stream indices. It excludes camera names, addresses, footage and raw logs. The audit list keeps recent activity with logical camera identifiers. Select **KamiruCho updates** to open the administrator update page.
 
 ## Optional Ubuntu service
 
-Start in manual mode once to initialise the configuration. Run the launcher as the same ordinary operator. It requests sudo for privileged steps. The status command reports activity and counters. The subscription count includes tile and plugin consumers. Both the data and installed software folders must be available at boot. The service needs Linux file ACLs.
+Start in manual mode once to initialise the configuration. Run the launcher as the same ordinary operator. It requests sudo for privileged steps. The status command reports activity and counters. The subscription count includes tile and plugin consumers. Both the data and installed software folders must be available at boot. A move from the old service account uses Linux file ACLs.
 
 ```sh
 ./kamirucho.sh --install-service
@@ -234,7 +249,19 @@ Start in manual mode once to initialise the configuration. Run the launcher as t
 ./kamirucho.sh status
 ```
 
-The launcher builds an optimised release and enables a non-root systemd service. Manual and service modes share the same database and keys. The service sees selected data and release directories through temporary mounts. Startup works without a build, GitHub or a user session. Linux manages the service registration, service account, transient runtime mounts and journal.
+The launcher builds an optimised release. One system service at `/etc/systemd/system/kamirucho.service` runs under the ordinary Linux account that installed it. It can start at boot before you sign in. No separate update service is installed. Manual and service modes share the database and keys.
+
+The service can write to the KamiruCho checkout, build cache, installed releases and application data. Use dedicated folders. The service keeps its home directory restrictions, read-only key and certificate mounts, and the block on gaining new privileges. It can read the Rust tools under `~/.rustup` and `~/.cargo/bin` if present. The web process now has the same Linux identity as the installer. Limit administrator access to people you trust with updates.
+
+### Switch an existing service to your account
+
+Existing installations that use the separate `kamirucho` Linux account keep working. To enable web updates, open a separate server terminal as the original installer. Do this when a short recording gap is acceptable.
+
+1. Run `./kamirucho.sh` in your checkout. Choose **3 → 3** to install this version on a running server. Quit the menu.
+2. Run `./kamirucho.sh --use-my-account`. Check the account and checkout. Press Enter to cancel or enter **y** to continue. The launcher uses sudo for this change. It restores access to files owned by the old service and replaces the same registration. It keeps the old Linux account, data, keys and boot preference. A running service restarts. A stopped service stays stopped.
+3. Run `./kamirucho.sh status`. Sign in again and open **Settings → Updates**. If the service did not start, check the registration and previous build from the launcher.
+
+If you move the source checkout to a different path, run `./kamirucho.sh --use-my-account` from the new checkout to update the service path. For a manual installation, restart once from the new launcher. A foreground or custom low-level launch does not support web updates.
 
 ### Recover an incomplete service
 

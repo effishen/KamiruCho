@@ -19,25 +19,48 @@ confirm(){
     [[ -t 0 ]] || return 1
     read -r -p "$1 [y/N] " reply && [[ "$reply" == y || "$reply" == Y ]]
 }
+# The web request supplies only a checked release and a fixed action. Progress
+# uses a private descriptor. Build output is never returned to a browser.
+web_step(){
+    if [[ -n "${KAMIRU_JOB_PID:-}" ]];then printf 'KAMIRU_UPDATE %s\n' "$1" >&7;fi
+}
+if [[ "${1:-}" == --web-update ]];then
+    [[ $# == 6 && $EUID != 0 && "$2" == @(restart|prepare) && "$3" =~ ^[1-9][0-9]*$ &&
+       "$4" =~ ^[0-9A-Za-z.-]{1,64}$ && "$5" =~ ^[0-9a-f]{64}$ && "$6" == @(manual|user) ]] || exit 2
+    export KAMIRU_JOB_PID="$3" KAMIRU_JOB_VERSION="$4" KAMIRU_JOB_DIGEST="$5" KAMIRU_JOB_MODE="$6"
+    export KIDO_ACTION=update
+    exec 7>&1 >/dev/null
+    web_step source
+    python3 -IB packaging/verify.py official || { web_step checkout;exit 1; }
+elif [[ "${1:-}" != --finish-update ]];then
+    unset KAMIRU_JOB_PID KAMIRU_JOB_VERSION KAMIRU_JOB_DIGEST KAMIRU_JOB_MODE
+fi
 update_source(){
     local mode=$1 current next
     [[ "$(git branch --show-current)" == main && "$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)" == origin/main ]] ||
-        { log "update requires main tracking origin/main"; return 1; }
+        { web_step checkout;log "update requires main tracking origin/main"; return 1; }
     [[ -z "$(git status --porcelain)" ]] ||
-        { log "local changes detected, leaving the checkout untouched"; return 1; }
+        { web_step checkout;log "local changes detected, leaving the checkout untouched"; return 1; }
     log "checking origin/main for source updates"
     GIT_TERMINAL_PROMPT=0 timeout 30 git fetch --quiet --no-tags origin main 2>/dev/null ||
-        { log "update check failed, check Git access and connectivity"; return 1; }
+        { web_step network;log "update check failed, check Git access and connectivity"; return 1; }
     current=$(git rev-parse HEAD)
     next=$(git rev-parse FETCH_HEAD)
     git merge-base --is-ancestor "$current" "$next" ||
-        { log "cannot fast-forward, leaving local commits untouched"; return 1; }
+        { web_step checkout;log "cannot fast-forward, leaving local commits untouched"; return 1; }
+    if [[ -n "${KAMIRU_JOB_PID:-}" ]];then
+        web_step verify
+        python3 -IB packaging/verify.py web "$next" "$KAMIRU_JOB_VERSION" "$KAMIRU_JOB_DIGEST" ||
+            { web_step mismatch;return 1; }
+    fi
     if [[ "$current" != "$next" ]]; then
         log "available update ${current:0:12} to ${next:0:12}"
         git --no-pager diff --shortstat "$current" "$next"
         log "comparing the release archive with the fetched Git tree"
-        python3 -IB packaging/verify.py source "$next" ||
-            { log "no matching source archive, leaving current files and service unchanged";return 1; }
+        if [[ -z "${KAMIRU_JOB_PID:-}" ]];then
+            python3 -IB packaging/verify.py source "$next" ||
+                { log "no matching source archive, leaving current files and service unchanged";return 1; }
+        fi
         if [[ "${KIDO_ACTION:-}" != @(source-update|update|update-restart) ]];then
             local question="Fast-forward this checkout and prepare the build?"
             if [[ "$mode" == source ]];then question="Update only the source code at $PWD?";fi
@@ -64,9 +87,30 @@ if [[ "$*" == --update-source ]];then update_source source;exit 0;fi
 
 source "$PWD/packaging/service.sh"
 if [[ -n "${KIDO_ACTION:-}" ]];then activity(){ :; };fi
-source "$PWD/packaging/portable.sh"
+# Keep the saved address for certificate verification. On a wildcard listener,
+# reach this machine even if the original LAN address went away after boot.
+web_request(){
+    local -a flags=(--noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt")
+    if [[ "$KAMIRU_ADDR" != 127.* ]] && curl "${flags[@]}" --connect-to "::127.0.0.1:" "$@";then return 0;fi
+    curl "${flags[@]}" "$@"
+}
+ready(){ web_request "$url/ready"; }
+if [[ "$*" == --web-health || "$*" == --web-recover ]];then
+    web_handover "$1"
+    exit 0
+fi
 if [[ "${1:-}" == --apply-data && -n "${KAMIRU_AUTO_MOVE:-}" ]];then sleep 1;fi
-select_folders
+source "$PWD/packaging/portable.sh"
+if [[ "${KAMIRU_JOB_MODE:-}" == user ]];then
+    workspace=${KAMIRU_UPDATE_ROOT:?}
+    host=${KAMIRU_UPDATE_HOST:?}
+    appdir=${KAMIRU_UPDATE_RELEASES:?}
+    runtime="$host/runtime"
+    prepared="$runtime/prepared"
+    user_service && managed || { web_step changed;exit 1; }
+else
+    select_folders
+fi
 configure_paths(){
     export KAMIRU_STATE="${KAMIRU_STATE:-$workspace/data}"
     export KAMIRU_CONFIG="${KAMIRU_CONFIG:-$workspace/secrets}"
@@ -105,7 +149,7 @@ case "$*" in
         log "run $0 to start or manage Core. Use status, stop, restart or --update."
         log "move existing data and local recordings to $HOME/KamiruChoData with $0 --move-data"
         log "after choosing a data folder in the browser, use $0 --apply-data to transfer it"
-        log "service options --install-service, --uninstall-service, --repair-service, --fresh-service"
+        log "service options --install-service, --use-my-account, --uninstall-service, --repair-service, --fresh-service"
         log "use --repair-service and --fresh-service only for an incomplete installation";exit 0;;
     --move-data) review_default_move;;
     start|--no-update|--foreground|restart|--force-restart|--install-service|--repair-service|--fresh-service|--uninstall-service|status|doctor|"doctor --fix")
@@ -141,13 +185,16 @@ initialise_paths(){
         ln -s "$(realpath --relative-to="$KAMIRU_CONFIG" "$certs")/tls.crt" "$KAMIRU_CONFIG/tls.crt"
     fi
 }
-if [[ "$recovery" == fresh ]];then
+if [[ -n "${KAMIRU_JOB_PID:-}" ]];then
+    [[ -d "$runtime" && -s "$KAMIRU_STATE/core.sqlite" && -s "$settings/address" ]] || { web_step changed;exit 1; }
+    if [[ -s "$settings/archive" ]];then export KAMIRU_ARCHIVE="$(<"$settings/archive")";fi
+elif [[ "$recovery" == fresh ]];then
     mkdir -p "$runtime" "$host/logs" "$host/cache"
 else
     initialise_paths
 fi
 exec 9>"$runtime/launcher.lock"
-flock -n 9 || { echo "Another launcher is busy"; exit 1; }
+flock -n 9 || { web_step busy;echo "Another launcher is busy"; exit 1; }
 bin="$CARGO_TARGET_DIR/debug/kamirucho"
 pidfile="$runtime/core.pid"
 events="$host/logs/core.log"
@@ -196,14 +243,6 @@ web_urls(){
         python3 -IB packaging/portable.py urls "$KAMIRU_ADDR" || printf '%s\n' "$url"
     fi
 }
-# Keep the saved address for certificate verification. On a wildcard listener,
-# reach this machine even if the original LAN address went away after boot.
-web_request(){
-    local -a flags=(--noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt")
-    if [[ "$KAMIRU_ADDR" != 127.* ]] && curl "${flags[@]}" --connect-to "::127.0.0.1:" "$@";then return 0;fi
-    curl "${flags[@]}" "$@"
-}
-ready(){ web_request "$url/ready"; }
 status(){
     if managed;then service_status;return;fi
     if ! running; then log "core stopped";return 1;fi
@@ -222,7 +261,12 @@ stop(){
     log "shutdown timed out";return 1
 }
 build(){
-    prerequisites build fix
+    if [[ -n "${KAMIRU_JOB_PID:-}" ]];then
+        web_step build
+        prerequisites build check || { web_step dependencies;return 1; }
+    else
+        prerequisites build fix
+    fi
     if managed;then prepare_service;return;fi
     build_manual
 }
@@ -293,6 +337,10 @@ apply_update(){
             return 1
         fi
     fi
+    if [[ -n "${KAMIRU_JOB_PID:-}" ]];then
+        web_finish "$mode" "$source" "$version"
+        return
+    fi
     if [[ "$pending" == no ]];then
         log "Already up to date. No restart required."
     elif [[ "$active" == no ]];then
@@ -302,6 +350,73 @@ apply_update(){
     else
         log "Update ready. Restart the app to load it."
     fi
+}
+# A web update belongs to one running process, not to the next one that starts.
+web_instance(){
+    local pid actual
+    [[ -n "${KAMIRU_JOB_PID:-}" && $EUID != 0 && -O kamirucho.sh && -O . ]] || return 1
+    if [[ "$KAMIRU_JOB_MODE" == user ]];then
+        user_service && managed && [[ "$(systemctl show -p MainPID --value "$unit")" == "$KAMIRU_JOB_PID" &&
+            "$(systemctl show -p FragmentPath --value "$unit")" == "$registration" ]] || return 1
+    else
+        ! managed && running && [[ "$pid" == "$KAMIRU_JOB_PID" ]] || return 1
+    fi
+    actual=$(readlink -e "/proc/$KAMIRU_JOB_PID/exe") || return 1
+    if [[ "$KAMIRU_JOB_MODE" == user ]];then
+        [[ "$appdir/current/kamirucho" -ef "$actual" ]] || return 1
+    else
+        [[ "$actual" == "$appdir/"*/kamirucho ]] || return 1
+    fi
+    [[ "$actual" -ef "/proc/$KAMIRU_JOB_PID/exe" ]]
+}
+web_finish(){
+    local mode=$1 source=$2 version=$3 previous next before
+    web_step test
+    web_instance && [[ "$version" == "$KAMIRU_JOB_VERSION" && -z "$(git status --porcelain)" ]] ||
+        { web_step changed;return 1; }
+    if managed;then previous=$(realpath -e "$appdir/current")
+    else previous=$(dirname "$(readlink -e "/proc/$KAMIRU_JOB_PID/exe")");fi
+    [[ "${previous%/*}" == "$appdir" ]] && verify_release "$previous" || return 1
+    if managed;then
+        stage_release
+        next="$candidate"
+    else
+        next=${bin%/kamirucho}
+    fi
+    [[ "${next%/*}" == "$appdir" && "$next" != "$previous" ]] && matches_source "$next" "$source" "$version" ||
+        { web_step changed;return 1; }
+    compatible_release "$next"
+    if [[ "$mode" == prepare ]];then web_step prepared;return 0;fi
+    before=$(python3 -IB packaging/runtime.py continuous) || before=unknown
+    web_instance || { web_step changed;return 1; }
+    if managed;then
+        # The system manager launches the next version in the existing unit.
+        # Keep the old selection available until HTTPS answers for the new one.
+        link_release "$previous" previous
+        printf 'web %s %s %s\n' "${previous##*/}" "${next##*/}" "$before" > "$prepared.tmp"
+        mv -T "$prepared.tmp" "$prepared"
+        link_release "$next" current
+        web_step restart
+        return 0
+    fi
+    web_step restart
+    # Disconnect from the old process before asking it to stop. The launcher
+    # keeps its existing lock until the health and recording checks finish.
+    exec 7>&-
+    unset KAMIRU_JOB_PID KAMIRU_JOB_VERSION KAMIRU_JOB_DIGEST KAMIRU_JOB_MODE
+    stop
+    if ! start start || [[ "$(ready)" != "$version" ]];then
+        log "ERROR Restart failed. Restore $previous."
+        if running;then stop;fi
+        compatible_release "$previous"
+        link_release "$previous" current
+        bin="$previous/kamirucho"
+        export KAMIRU_WEB="$previous/web"
+        start start
+        return 1
+    fi
+    link_release "$previous" previous
+    python3 -IB packaging/runtime.py confirm "$before"
 }
 build_manual(){
     prepare_service "${1:-}" manual
@@ -353,11 +468,12 @@ start(){
     fi
     if running;then status;return;fi
     if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" ]];then build;fi
-    web_certificate
-    if [[ -n "${KAMIRU_PORTABLE:-}" ]];then "$bin" --check-state;fi
+    web_certificate || return 1
+    if [[ -n "${KAMIRU_PORTABLE:-}" ]];then "$bin" --check-state || return 1;fi
     if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
     if [[ -n "${KAMIRU_SETUP:-}" ]];then export KAMIRU_SETUP_LAUNCHER="$PWD/kamirucho.sh";fi
-    nohup setsid "$bin" 9>&- </dev/null >>"$events" 2>/dev/null &
+    export KAMIRU_UPDATE_LAUNCHER="$PWD/kamirucho.sh"
+    nohup setsid "$bin" 9>&- 7>&- </dev/null >>"$events" 2>/dev/null &
     pid=$!
     printf '%s %s\n' "$pid" "$(awk '{print $22}' "/proc/$pid/stat")" > "$pidfile"
     for _ in {1..80};do if running && ready >/dev/null;then status;return;fi;sleep .15;done
@@ -406,7 +522,7 @@ if [[ "${1:-}" == --grant-archive && $# == 2 ]];then
     confirm "Grant the recorder access to this local directory?" || exit 1
     if managed;then
         service_privileges
-        sudo -u kamirucho test -w "$archive" || { log "service account needs write access first";exit 1; }
+        if user_service;then test -w "$archive";else sudo -u kamirucho test -w "$archive";fi || { log "service account needs write access first";exit 1; }
     fi
     printf '%s\n' "$archive" > "$settings/archive"
     log "grant saved, reinstall service or restart manual mode to apply it"
@@ -431,6 +547,9 @@ case "$*" in
     build) build;;
     start|--foreground) start "$1";;
     --no-update) start start;;
+    --web-update\ *)
+        web_instance || { web_step changed;exit 1; }
+        update_source "$2";;
     --update) update_source prepare;;
     "--update --force-restart"|"--force-restart --update") update_source restart;;
     --finish-update\ *)
@@ -438,15 +557,17 @@ case "$*" in
         [[ $# == 3 && "$2" == @(prepare|restart) && "$(git rev-parse HEAD)" == "$3" &&
            -z "$(git status --porcelain)" ]] ||
             { log "ERROR The checkout changed. Run Update again.";exit 1; }
+        if [[ -n "${KAMIRU_JOB_PID:-}" ]];then web_instance || { web_step changed;exit 1; };fi
         apply_update "$2";;
     status) status;;
     stop) stop;;
     restart|--force-restart) restart_core;;
     --install-service) prerequisites build fix;service_install;;
+    --use-my-account) switch_account;;
     "--prepare ai"|"--prepare codex"|"--prepare claude")
         prerequisites ai fix
         ownership=manual
-        if managed;then ownership=managed;fi
+        if managed && ! user_service;then ownership=managed;fi
         /usr/bin/python3 -IB packaging/ai.py "$2" "$ownership";;
     "--prepare vision") prerequisites vision fix;vision_model;;
     "--prepare motion") prerequisites motion fix;;
@@ -470,7 +591,7 @@ case "$*" in
         if managed;then compatible_release "$(realpath "$appdir/current")";log "installed release checksums verified";fi
         status;;
     logs|"logs -f") exec 9>&-; if managed;then exec journalctl -u "$unit" -o cat --no-pager -n 60 "${@:2}";fi; tail -n 60 "${@:2}" "$events";;
-    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|--apply-data|--move-data|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
+    *) echo "Usage: ./kamirucho.sh [build|start|status|stop|restart|--apply-data|--move-data|doctor [--fix]|plugins|--prepare extensions|--prepare ai|--prepare codex|--prepare claude|--prepare motion|--prepare vision|--prepare recording|--verify ARCHIVE|--grant-archive DIR|--install-service|--use-my-account|--uninstall-service|--rollback|logs [-f]|--foreground|--no-update|--update [--force-restart]|--force-restart]";exit 2;;
 esac
 
 exit $?
@@ -1768,6 +1889,7 @@ def empty_for_recovery(root):
 
 
 def inspect_app(app):
+    import pwd
     root = SRC
     if (SRC.parent / "kamirucho.sh").is_symlink() and (SRC.parent / "kamirucho.sh").samefile(SCRIPT):
         root = SRC.parent
@@ -1781,7 +1903,9 @@ def inspect_app(app):
     unit = read_text(app.unit_file, 32768)
     work = re.search(r"^# KamiruCho workspace (.+)$", unit, re.MULTILINE)
     location = Path(work[1]) if work else None
-    if app.unit_file.exists() and (not work or "User=kamirucho" not in unit.splitlines() or
+    operator = pwd.getpwuid(os.getuid()).pw_name
+    owner_unit = f"# KamiruCho operator {operator}" in unit.splitlines() and f"User={operator}" in unit.splitlines()
+    if app.unit_file.exists() and (not work or not (owner_unit or "User=kamirucho" in unit.splitlines()) or
             f"EnvironmentFile={location}/config/service.env" not in unit.splitlines() or
             "ExecStart=/usr/bin/env /run/kamirucho/releases/current/kamirucho" not in unit.splitlines()):
         app.reason = f"Cannot verify ownership of {app.unit_file}."
@@ -1898,6 +2022,8 @@ def inspect_app(app):
         app.hooks["rebuild"] = ["--rebuild-local"]
         if pending:
             app.extra = "Confirm the data folder at administrator login."
+    if location and not owner_unit and not app.reason:
+        app.extra = (app.extra + " For web updates, run ./kamirucho.sh --use-my-account once.").strip()
     if app.url and not address.startswith("127."):
         app.extra = (app.extra + " LAN mode uses all IPv4 interfaces. Check your firewall.").strip()
 # END PROBE 1
