@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.46 · Development preview
+
+- In **Settings → Updates**, click or tap **ⓘ** beside an action or version to see what it means. Opening help does not start an update.
+- **Prepare update** keeps recording and waits for you to select **Restart now**. **Update and restart** restarts KamiruCho automatically when the new version is ready. A restart briefly pauses live view and recording and signs everyone out.
+- If web updates are disabled, the page now shows which launcher check failed and what to do next.
+
 ## 0.1.0-dev.45 · Development preview
 
 - The sign-in screen and app header now show the Linux hostname beside **KamiruCho**. The host stays the same when you use a LAN or Tailscale address. Anyone who can open the sign-in screen can see the hostname.
