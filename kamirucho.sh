@@ -190,7 +190,20 @@ if ! managed && [[ -s "$runtime/manual-release" || -L "$appdir/current" ]];then
     bin="$release/kamirucho"
     export KAMIRU_WEB="$release/web"
 fi
-ready(){ curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/ready"; }
+web_certificate(){ python3 -IB packaging/portable.py certificate "$workspace"; }
+web_urls(){
+    if [[ -t 1 ]];then
+        python3 -IB packaging/portable.py urls "$KAMIRU_ADDR" || printf '%s\n' "$url"
+    fi
+}
+# Keep the saved address for certificate verification. On a wildcard listener,
+# reach this machine even if the original LAN address went away after boot.
+web_request(){
+    local -a flags=(--noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt")
+    if [[ "$KAMIRU_ADDR" != 127.* ]] && curl "${flags[@]}" --connect-to "::127.0.0.1:" "$@";then return 0;fi
+    curl "${flags[@]}" "$@"
+}
+ready(){ web_request "$url/ready"; }
 status(){
     if managed;then service_status;return;fi
     if ! running; then log "core stopped";return 1;fi
@@ -198,7 +211,7 @@ status(){
     if ! version=$(ready); then log "core running but not ready PID=$pid";return 1;fi
     log "core ready version=$version mode=manual PID=$pid"
     activity
-    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+    web_urls
 }
 stop(){
     activity
@@ -333,15 +346,14 @@ start(){
                 activate restart
                 return
             fi
+            web_certificate
             sudo systemctl start "$unit"; service_ready
         fi
         service_status;return
     fi
     if running;then status;return;fi
     if [[ ! -x "$bin" || ! -s "$KAMIRU_WEB/index.html" ]];then build;fi
-    if [[ ! -e "$KAMIRU_CONFIG/tls.crt" ]];then
-        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj /CN=KamiruCho -addext "subjectAltName=IP:${KAMIRU_ADDR%:*}" -addext 'basicConstraints=critical,CA:FALSE' -keyout "$KAMIRU_CONFIG/tls.key" -out "$certs/tls.crt" 2>/dev/null
-    fi
+    web_certificate
     if [[ -n "${KAMIRU_PORTABLE:-}" ]];then "$bin" --check-state;fi
     if [[ "$1" == --foreground ]];then exec 9>&-; exec "$bin";fi
     if [[ -n "${KAMIRU_SETUP:-}" ]];then export KAMIRU_SETUP_LAUNCHER="$PWD/kamirucho.sh";fi
@@ -480,6 +492,7 @@ exec python3 -I -B /dev/fd/3 "$0" "$@" 4<<'KIDO_APP' 3<<'KIDO_ENGINE'
   "packages": {
     "curl": "curl",
     "openssl": "openssl",
+    "ip": "iproute2",
     "gst-inspect-1.0": "gstreamer1.0-tools"
   }
 }
@@ -1869,6 +1882,9 @@ def inspect_app(app):
     address = read_text(app.data / "config/address")
     if re.fullmatch(r"[0-9.]+:[0-9]+", address):
         app.url = "https://" + address
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            app.url = capture([sys.executable, "-IB", str(SRC / "packaging/portable.py"),
+                               "urls", address], timeout=3) or app.url
     app.version = read_text(release / "VERSION", 96) or read_text(runtime / "source.version", 96) or "Unknown"
     needs_move = (not (portable or pending) or releases != app.data / "releases" or app.binary == debug)
     if needs_move and not app.reason and (app.data / "data/core.sqlite").is_file():
@@ -1882,6 +1898,8 @@ def inspect_app(app):
         app.hooks["rebuild"] = ["--rebuild-local"]
         if pending:
             app.extra = "Confirm the data folder at administrator login."
+    if app.url and not address.startswith("127."):
+        app.extra = (app.extra + " LAN mode uses all IPv4 interfaces. Check your firewall.").strip()
 # END PROBE 1
 
 def transfer(app, action, archive, yes=False):

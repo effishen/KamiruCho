@@ -14,7 +14,7 @@ service_ready(){
     if [[ -f "$appdir/current/VERSION" ]];then expected=$(<"$appdir/current/VERSION");fi
     for attempt in {1..80}; do
         if systemctl is-active --quiet "$unit" && running_version=$(ready) && [[ -z "$expected" || "$running_version" == "$expected" ]] &&
-           curl --noproxy '*' -fs --max-time 2 --cacert "$KAMIRU_CONFIG/tls.crt" "$url/" -o /dev/null; then
+           web_request "$url/" -o /dev/null; then
             return 0
         fi
         sleep .2
@@ -70,7 +70,7 @@ service_status(){
             log "prepared version=$(<"$appdir/$pending/VERSION") build=${pending:0:12}"
         fi
     fi
-    if [[ -t 1 ]]; then printf '%s\n' "$url"; fi
+    web_urls
 }
 # Prepare a self-contained binary and matching static assets without touching
 # the current release. Bind the candidate ID to all files, not a branch name.
@@ -177,7 +177,7 @@ activate(){
     activity
     log "restarting service, active viewers will disconnect"
     sudo systemctl stop "$unit"
-    if ! compatible_release "$next";then
+    if ! compatible_release "$next" || ! web_certificate;then
         sudo systemctl start "$unit"
         service_ready
         return 1
@@ -242,6 +242,7 @@ register_service(){
     for file in "$KAMIRU_MODELS"/yolox_nano.onnx;do
         if [[ -f "$file" && ! -L "$file" && -O "$file" ]];then setfacl -m u:kamirucho:r "$file";fi
     done
+    web_certificate
     setfacl -m u:kamirucho:rx "$KAMIRU_CONFIG" "$certs"
     setfacl -m u:kamirucho:r "$KAMIRU_CONFIG"/{admin.hash,vault.key,tls.key} "$certs/tls.crt"
     setfacl -m u:kamirucho:rwx "$host/cache/service"
