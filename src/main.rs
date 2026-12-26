@@ -496,6 +496,30 @@ async fn release(State(a): State<Shared>, h: HeaderMap, Json(body): Json<Release
     Ok(Json(json!({})))
 }
 
+// Supply the server's name before sign-in, independent of the URL or Host
+// header. Read it for each page load so a rename takes effect on refresh.
+async fn index_page(index: String) -> Html<String> {
+    let Ok(host) = tokio::fs::read_to_string("/proc/sys/kernel/hostname").await else {
+        return Html(index);
+    };
+    let host = host.trim();
+    // Only hostname characters can enter the quoted HTML attribute.
+    if host.is_empty()
+        || host.len() > 64
+        || host.eq_ignore_ascii_case("unknown")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+    {
+        return Html(index);
+    }
+    Html(index.replacen(
+        "data-hostname=\"\"",
+        &format!("data-hostname=\"{host}\""),
+        1,
+    ))
+}
+
 async fn asset(
     State(a): State<Shared>,
     Path(name): Path<String>,
@@ -655,7 +679,7 @@ async fn run() -> Result<()> {
         web: PathBuf::from(std::env::var("KAMIRU_WEB")?),
     });
     let index = std::fs::read_to_string(app.web.join("index.html"))?;
-    let router=Router::new().route("/",get(move||async{Html(index)})).route("/assets/{name}",get(asset))
+    let router=Router::new().route("/",get(move||index_page(index))).route("/assets/{name}",get(asset))
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
         .route("/api/theme",post(account::theme))

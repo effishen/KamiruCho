@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.45 · Development preview
+
+- The sign-in screen and app header now show the Linux hostname beside **KamiruCho**. The host stays the same when you use a LAN or Tailscale address. Anyone who can open the sign-in screen can see the hostname.
+- Check the browser tab to identify the server and current section. The server terminal also shows the hostname. If you rename the server, refresh the page.
+- On narrow screens, the hostname can move below the app name. Unread alerts no longer hide the name.
+
 ## 0.1.0-dev.44 · Development preview
 
 - As an administrator, open **Settings → Updates**. Check GitHub, read the release notes and select **Prepare update** to keep cameras running during the build. Choose **Restart now** when ready, or use **Update and restart** in one step.

@@ -57,7 +57,7 @@ export function DataFolder({ later }: { later: () => void }) {
   return (
     <main className="signin">
       <form className="card data-folder" onSubmit={e => { e.preventDefault(); if (info && stage === "edit") void submit(); }}>
-        <Logo />
+        <Logo page="Data folder" />
         {stage === "edit" ? <>
           <h1>Where should KamiruCho save your data?</h1>
           <p>Keep cameras, accounts, settings and plugins together so you can reinstall KamiruCho or move to another server.</p>

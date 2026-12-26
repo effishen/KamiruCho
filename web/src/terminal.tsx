@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { serverName } from "./brand";
 import { LogIn, Maximize2, Minimize2, Server, SquareTerminal, Unplug } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
@@ -153,7 +154,7 @@ export function ServerTerminal() {
           <SquareTerminal aria-hidden />
           <div>
             <h2>Server terminal</h2>
-            <span><Server aria-hidden />{location.hostname} · SSH</span>
+            <span title={location.hostname}><Server aria-hidden />{serverName || location.hostname} · SSH</span>
           </div>
         </div>
         {active && (

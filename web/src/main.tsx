@@ -72,7 +72,7 @@ function Login({ done }: { done: () => void }) {
           }
         }}
       >
-        <Logo />
+        <Logo page="Sign in" />
         <h1>Sign in</h1>
         <p>Local account</p>
         <label>
@@ -229,15 +229,14 @@ function Dashboard({ site }: { site: Site }) {
       ]
     : [["account", "My account"]];
   const toLive = () => go("live");
+  const areaTitle = {
+    live: "Live",
+    recordings: "Recordings",
+    intelligence: "Intelligence",
+    settings: "Settings",
+  }[area];
   useEffect(() => {
     open("");
-    document.title =
-      {
-        live: "Live",
-        recordings: "Recordings",
-        intelligence: "Intelligence",
-        settings: "Settings",
-      }[area] + " · KamiruCho";
   }, [area]);
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -285,7 +284,7 @@ function Dashboard({ site }: { site: Site }) {
     return (
       <main className="signin">
         <div className="card" role="status">
-          <Logo />
+          <Logo page="Reconnecting" />
           <h2>Core is stopping</h2>
           <p>
             Closing connections and finalising recordings. Reconnecting when
@@ -298,7 +297,7 @@ function Dashboard({ site }: { site: Site }) {
     <Routes.Provider value={nav}>
       <main className={light ? "app light" : "app"}>
         <header className="shell">
-          <Logo />
+          <Logo page={areaTitle} />
           <nav aria-label="Main">
             <button
               title="Live"

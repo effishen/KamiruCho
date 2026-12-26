@@ -109,6 +109,38 @@ strong svg {
 .signin .brand img {
   width: 52px;
 }
+.brand,
+.brand-caption {
+  min-width: 0;
+}
+.brand-caption {
+  display: flex;
+  align-items: center;
+  column-gap: 1.15em;
+  overflow: hidden;
+}
+.signin .brand-caption {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.brand-host {
+  min-width: 0;
+  position: relative;
+  font-size: 0.85em;
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1.25;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+/* The divider falls outside the caption when the hostname wraps below it. */
+.brand-host::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -0.68em;
+  border-inline-start: 1px solid var(--muted);
+}
 .kamiru-icon {
   width: 22px;
 }
@@ -428,6 +460,14 @@ footer {
 .signin .card {
   max-width: 390px;
   padding: 36px;
+}
+@media (max-width: 365px) {
+  .signin .card {
+    padding: 22px;
+  }
+  .signin .brand img {
+    width: 40px;
+  }
 }
 .signin h1 {
   margin-top: 32px;

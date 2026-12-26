@@ -131,10 +131,6 @@ header button:has(.notification-count) {
   }
 }
 @media (max-width: 600px) {
-  header:has(.notification-count) strong {
-    font-size: 0;
-    gap: 0;
-  }
   header:has(.notification-count) .row {
     gap: 2px;
   }
