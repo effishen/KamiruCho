@@ -1,0 +1,155 @@
+.server-terminal {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: clamp(14px, 2vw, 24px);
+  min-width: 0;
+}
+.terminal-heading,
+.terminal-machine,
+.terminal-machine span,
+.terminal-login,
+.terminal-keys {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.terminal-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.terminal-machine > svg {
+  height: 40px;
+  width: 40px;
+  flex: none;
+  padding: 8px;
+  border-radius: 10px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.terminal-machine span {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.terminal-machine span svg {
+  width: 14px;
+  height: 14px;
+}
+.server-terminal form {
+  padding: 16px 0 8px;
+}
+.terminal-login {
+  align-items: end;
+  flex-wrap: wrap;
+  max-width: 500px;
+}
+.terminal-login label {
+  flex: 1 1 200px;
+}
+.terminal-login input {
+  font-size: 16px;
+  color: var(--text, inherit);
+}
+.server-terminal .primary {
+  height: 40px;
+}
+.terminal-stop {
+  border: 1px solid var(--line);
+}
+.terminal-session:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.terminal-display {
+  background: #0b1016;
+  color: #e5ebf0;
+  height: clamp(260px, 52dvh, 760px);
+  min-height: 0;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 9px;
+  margin-top: 14px;
+  overflow: hidden;
+}
+.terminal-display .xterm {
+  height: 100%;
+}
+.terminal-keys {
+  gap: 5px;
+  padding-top: 8px;
+  flex-wrap: wrap;
+}
+.terminal-keys button {
+  font: 13px ui-monospace, monospace;
+  border: 1px solid var(--line);
+  min-width: 38px;
+}
+.terminal-note:not(:empty) {
+  margin-top: 12px;
+  display: grid;
+  gap: 6px;
+  color: var(--accent);
+}
+.server-terminal .terminal-help {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.server-terminal.terminal-wide {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  height: 100dvh;
+  overflow: auto;
+}
+.terminal-wide .terminal-session,
+.terminal-wide .terminal-display {
+  flex: 1;
+}
+.terminal-wide .terminal-display {
+  min-height: 90px;
+}
+@media (max-width: 600px), (max-height: 550px) {
+  .terminal-machine h2 {
+    font-size: 17px;
+  }
+  .terminal-wide {
+    padding: 6px;
+  }
+  .terminal-wide .terminal-heading {
+    padding-bottom: 5px;
+  }
+  .terminal-wide .terminal-machine > svg,
+  .terminal-wide .terminal-help,
+  .terminal-wide .terminal-note:empty {
+    display: none;
+  }
+  .terminal-display {
+    margin-top: 8px;
+    padding: 5px;
+  }
+  .terminal-keys button {
+    padding: 0 6px;
+    min-width: 30px;
+    flex: 1;
+    height: 34px;
+  }
+  .terminal-login button {
+    flex-grow: 1;
+  }
+}
+@media (max-height: 460px) {
+  .terminal-wide .terminal-machine span,
+  .terminal-wide .terminal-note {
+    display: none;
+  }
+}

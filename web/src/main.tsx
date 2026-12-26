@@ -34,6 +34,7 @@ import { Routes, Workspace, useRoutes, type Tab } from "./navigation";
 import { type HistoryCam } from "./review";
 import { Plugins } from "./plugins";
 import { Health } from "./health";
+import { ServerTerminal } from "./terminal";
 
 import { useWindows, type Layout } from "./windows";
 import { Views, resize } from "./views";
@@ -221,6 +222,7 @@ function Dashboard({ site }: { site: Site }) {
         ["users", "Users"],
         ["api", "Kamiru API"],
         ["health", "System health"],
+        ["terminal", "Terminal"],
         ["account", "My account"],
       ]
     : [["account", "My account"]];
@@ -600,6 +602,7 @@ function Dashboard({ site }: { site: Site }) {
             {site.admin && page === "health" && (
               <Health cams={cams} close={toLive} />
             )}
+            {site.admin && page === "terminal" && <ServerTerminal />}
             {site.admin && page === "api" && (
               <KamiruApi cams={cams} close={toLive} />
             )}
