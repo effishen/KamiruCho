@@ -128,7 +128,7 @@ Switching pages keeps your layout, filters and draft rule in the same browser ta
 
 1. Choose **Add Kamiru**. Enter the camera's private IPv4 address and ONVIF port, or use **Discover cameras**. Check the address, then enter a name and the camera's local account.
 2. Select **Test connection**. Verify the moving preview, then select **Save Kamiru**. A message confirms the save. The remaining results stay open above a blank form. Select the next camera or close **Add Kamiru** to return to live view.
-3. Choose a quick layout or open **Layouts and saved views** for up to 36 tiles, including a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
+3. Open **Layouts and saved views → All cameras** to put each live camera in the smallest grid that fits. Live supports up to 36 tiles. You can also choose a layout with a featured tile. Save arrangements by name for your account. Larger grids require more browser capacity. Drag a tile by its handle to swap it or select another Kamiru from the tile menu. Select **Save view** to restore it on reload.
 4. Double-click a tile to maximise it. Use the audio, snapshot and digital zoom controls per tile. Drag a zoomed image to pan.
 5. On supported heads, open **Pan and tilt** and hold an arrow. Release to stop. A focused tile also accepts arrow keys. Open the centre button for speed, a joystick, local presets and supported home controls. To aim, choose **Move towards a point** and tap the picture. This is a short approximate step. Check the image after each move. Preset movement is time limited. **Override** lets an administrator stop an active controller. **Group movement** sends a small step to each selected camera. An acknowledgement confirms receipt only.
 
@@ -385,7 +385,14 @@ Use an empty directory with durable sync and atomic hard links or no-replace ren
 
 ### Investigations
 
-Use **Recordings → Timeline** to choose cameras, a time and an interval. Drag to scrub. Use arrow keys on the playhead to step frames at the indexed rate. Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse plays silently. At 4× and above, silent views use a series of seeks timed to the shared playhead. The selected audio view can play forward with sound from 0.25× to 8× where supported. The browser and decoder determine how many frames you see.
+Open **Recordings → Timeline** to see the last 15 minutes. The playhead starts one minute back, so the recorder has time to close the clip. Opening the timeline from a clip or a search takes you to that point instead.
+
+- Select **All cameras** to review every camera you have History access to. The timeline starts with up to four. Select individual cameras to change the group. On a phone, tap **Cameras** to open the list and tap a picture’s name for its controls.
+- To go back, drag the recording tracks to the **right**. Release to load the new time. **Earlier** and **Later** move by the selected interval. You can also enter a date and time in your browser’s local time zone or choose **Latest clip**.
+- Click a track or drag the white playhead to scrub all views together. Use the mouse wheel over the tracks or the **−** and **+** buttons to change the time range. This keeps the selected time. Green marks recordings, gold marks protected clips and red marks faults.
+- On a small screen, scroll the pictures to see more cameras. Use the arrows above the camera names to see more tracks. With the playhead selected, use the left and right arrow keys to step frames. **Page Up** goes to the previous interval. **Page Down** goes to the next one.
+
+Select **Reverse play** beside **Play timeline** to go backward at the selected speed. Press the active button to pause or the other button to change direction. Reverse plays silently. At 4× and above, silent views use a series of seeks timed to the shared playhead. The selected audio view can play forward with sound from 0.25× to 8× where supported. The browser and decoder determine how many frames you see.
 
 The timeline prepares adjacent clips as you play. At up to 8× the shared clock can wait for another camera to catch up. A buffering label identifies the last frame held during a slow handoff. Gaps have a **No footage at this time** message. **Retry** reloads a clip that failed. Use **Open clip** for a closer look. Playback leaves original recordings and exports untouched.
 

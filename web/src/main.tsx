@@ -537,6 +537,7 @@ function Dashboard({ site }: { site: Site }) {
           {dialog === "views" && (
             <Views
               view={view}
+              cameras={cams.map((c) => c.id)}
               use={(v) => {
                 setView(v);
                 setFocus(-1);

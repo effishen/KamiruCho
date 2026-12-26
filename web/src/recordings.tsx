@@ -137,7 +137,11 @@ export function LibraryView({
     );
   return (
     <Workspace title="Recordings" tabs={tabs}>
-      <div className="plugins library-page">
+      <div
+        className={
+          "plugins library-page" + (page === "timeline" ? " timeline-page" : "")
+        }
+      >
         <Preserve mode={editing ? "hidden" : "visible"}>
           {error && <p role="alert">{error}</p>}
           {activeIncident && page === "clips" && (
