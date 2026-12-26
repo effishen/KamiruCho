@@ -70,11 +70,19 @@ Run as an ordinary user. Manual mode is the default. When you start or restart m
 
 The first build fetches dependencies. The built application starts locally without downloading web assets or checking for updates.
 
-The first start uses loopback on port 8443. To serve the LAN, set `KAMIRU_ADDR` to a private IPv4 address and port on the VM **before first start**. The launcher saves the address and generates a local certificate. Verify the certificate fingerprint on the host before trusting it. Keep the HTTPS port and WebRTC media private.
+### LAN and Tailscale access
+
+The first start uses `127.0.0.1:8443`. This keeps access on the server. For a new LAN installation, set `KAMIRU_ADDR` to the server's private LAN IPv4 address and port before the first start. For example, use `KAMIRU_ADDR=192.168.1.20:8443 ./kamirucho.sh start` if that is your address.
+
+**Check your firewall before you enable LAN access or update a LAN installation.** In LAN mode KamiruCho listens on all IPv4 interfaces. This includes VPNs, public interfaces and interfaces that come online later. Allow HTTPS and WebRTC only from trusted devices. Keep the camera network private. The launcher does not change your firewall or Tailscale policy.
+
+If you already use a LAN address, keep it. Connect the server and the viewing device to Tailscale. Run `./kamirucho.sh` and select **3 → 3** to update a running installation. Open either URL under **Access**. On the remote device, use the server's Tailscale IPv4 address with the same port. You can check the address with `tailscale ip -4` on the server. You do not need to share the camera subnet. If the page opens but video does not play, check that your firewall and Tailscale policy allow direct WebRTC media over UDP between the viewer and server.
+
+The launcher checks the local HTTPS certificate when you start or restart through the script. It keeps the same key and adds missing local addresses. If Tailscale gets an address after startup, choose **Restart** in the launcher to add it to the certificate. A restart pauses recording and disconnects viewers. A new certificate has a new fingerprint. Verify it on the server before trusting it or replacing a saved copy in a connected app. If you provide your own certificate, include both addresses.
 
 ```sh
 ./kamirucho.sh status
-# New installation, before the first sign-in
+# Default data folder
 openssl x509 -in ~/KamiruChoData/certificates/tls.crt -noout -fingerprint -sha256
 ```
 
@@ -228,7 +236,7 @@ A legacy installation can leave a registration tied to a deleted checkout. Clone
 
 If the service is running, the launcher shows its process ID. After you choose an action, enter **y** to let the launcher stop that instance. Press Enter to cancel. Stopping interrupts recording and disconnects viewers. If you still need files from a deleted installation, cancel before stopping the process.
 
-For **9** then **5**, enter the server’s private IPv4 address and port. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/KamiruChoData` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
+For **9** then **5**, enter the server’s private IPv4 address and port to listen on all IPv4 interfaces. Enter alone accepts the displayed address. The default is `127.0.0.1:8443` for access from the server. Fresh checks for saved data, keys, releases and recordings. It builds and verifies the replacement before it stops the old service. It installs under `~/KamiruChoData` and starts at boot. Sign in to [choose the data folder](#choose-the-data-folder).
 
 For the direct Fresh command, set `KAMIRU_ADDR` first to use a LAN address. Unattended recovery cannot stop a running instance. If the service or registration changes during setup, run the launcher again to review its current state.
 

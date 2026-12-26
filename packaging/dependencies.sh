@@ -1,7 +1,7 @@
 # Host packages only. Builds, browser files, application data and caches stay in the workspace.
 prerequisites(){
     local profile=$1 mode=${2:-check} name
-    local -a missing=() packages=(ca-certificates curl python3 openssl gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-plugins-ugly)
+    local -a missing=() packages=(ca-certificates curl python3 openssl iproute2 gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-plugins-ugly)
     case "$profile" in
         build) packages+=(acl git gcc libc6-dev pkg-config libssl-dev cargo rustc nodejs node-corepack libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev);;
         motion|vision) packages+=(bubblewrap libseccomp2 python3-pil python3-numpy ffmpeg)

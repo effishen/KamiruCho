@@ -596,10 +596,17 @@ async fn run() -> Result<()> {
     use openssl::ssl::{SslAcceptor, SslFiletype, SslMethod, SslVersion};
     let root = PathBuf::from(std::env::var("KAMIRU_STATE")?);
     let conf = PathBuf::from(std::env::var("KAMIRU_CONFIG")?);
-    let addr: SocketAddr = std::env::var("KAMIRU_ADDR")?.parse()?;
-    if !matches!(addr.ip(),std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {
-        return err("nonlocal");
-    }
+    // The saved address is the preferred URL. A LAN installation listens on
+    // every IPv4 interface, including VPN interfaces that appear after boot.
+    // Never widen a local-only installation or accept an invalid saved URL.
+    let preferred: SocketAddr = std::env::var("KAMIRU_ADDR")?.parse()?;
+    let addr = match preferred {
+        SocketAddr::V4(v4) if v4.ip().is_loopback() => preferred,
+        SocketAddr::V4(v4) if v4.ip().is_private() => {
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, v4.port()))
+        }
+        _ => return err("nonlocal"),
+    };
     let lock = std::fs::File::create(root.join("instance.lock"))?;
     lock.try_lock()?;
     gstreamer::init()?;
@@ -704,7 +711,19 @@ async fn run() -> Result<()> {
     host::kamiru_api::start(&app)?;
     host::vision::start(&app);
     host::automation::start(&app);
-    log("startup.bind", env!("CARGO_PKG_VERSION"));
+    let scope = if addr.ip().is_loopback() {
+        "loopback"
+    } else {
+        "all-ipv4"
+    };
+    log(
+        "startup.bind",
+        &format!(
+            "{} interfaces={scope} port={}",
+            env!("CARGO_PKG_VERSION"),
+            addr.port()
+        ),
+    );
     axum_server::bind_openssl(addr, config)
         .handle(handle)
         .serve(router.into_make_service())

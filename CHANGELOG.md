@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.41 · Development preview
+
+- Open the same KamiruCho installation from your LAN or Tailscale. Use either address from the launcher with your usual HTTPS port. Loopback installations stay local.
+- **Before updating a LAN installation**, check the firewall. KamiruCho now listens on all IPv4 interfaces, including any public interface. Limit access to trusted devices. Live video also needs WebRTC traffic between the viewer and the server.
+- The launcher adds local LAN and Tailscale IPv4 addresses to its own HTTPS certificate. If the fingerprint changes, verify it on the server and update saved certificates in connected apps. If Tailscale came online later, use **Restart** in the launcher to refresh the certificate.
+
 ## 0.1.0-dev.40 · Development preview
 
 - Each time you open `./kamirucho.sh`, option **3** starts as **Update**. A successful source or application update shows the result and time for that session. Quit to clear it.

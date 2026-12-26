@@ -322,6 +322,114 @@ def fail_walk(error):
     raise error
 
 
+LAN = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+SHARED = ipaddress.IPv4Network("100.64.0.0/10")
+
+
+def web_ips(primary):
+    """Return usable interface addresses, in the order shown by the launcher."""
+    ip = ipaddress.IPv4Address(primary)
+    if ip.is_loopback:
+        return [primary]
+    require(any(ip in net for net in LAN), "Set a private LAN address or use loopback")
+    found = set()
+    try:
+        rows = subprocess.check_output(["ip", "-j", "-4", "addr", "show", "up", "scope", "global"],
+                                       timeout=2, stderr=subprocess.DEVNULL)
+        for interface in json.loads(rows):
+            for addr in interface.get("addr_info", []):
+                if addr.get("deprecated") or addr.get("tentative"):
+                    continue
+                value = ipaddress.IPv4Address(addr["local"])
+                if value in SHARED or any(value in net for net in LAN):
+                    found.add(value)
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+        log("Cannot list IPv4 addresses. Check iproute2. Keep the saved address.")
+        return [primary]
+    return [str(v) for v in sorted(found, key=lambda v: (v != ip, v not in SHARED, v))] or [primary]
+
+
+def web_urls(address):
+    primary, port = address.split(":")
+    require(port.isdecimal() and 1 <= int(port) <= 65535, "Check the HTTPS port")
+    # The launcher can be newer than the running build. Only advertise extra
+    # URLs when this port actually has an IPv4 wildcard listener.
+    ips = [primary]
+    try:
+        with open("/proc/net/tcp") as sockets:
+            wildcard = f"00000000:{int(port):04X}"
+            if any(row[1] == wildcard and row[3] == "0A" for row in map(str.split, sockets) if len(row) >= 4):
+                ips = web_ips(primary)
+    except OSError:
+        pass
+    print("  ".join(f"https://{ipaddress.IPv4Address(ip)}:{port}" for ip in ips))
+
+
+def web_certificate(root, primary, *, moving=False):
+    """Refresh only launcher-issued certificates. Leave the private key in place."""
+    crt = root / "certificates/tls.crt"
+    config = root / "secrets" if moving else Path(os.environ["KAMIRU_CONFIG"])
+    key = config / "tls.key"
+    if not moving and (config / "tls.crt").resolve() != crt.resolve():
+        log(f"Keep custom certificate at {config / 'tls.crt'}. Check its addresses.")
+        return
+    require(not crt.is_symlink() and not key.is_symlink(), f"Check {crt} and {key}")
+    ips = list(dict.fromkeys([primary, *web_ips(primary)]))
+    if crt.exists():
+        log(f"Check HTTPS addresses in {crt}")
+
+        def inspect(*args):
+            return subprocess.check_output(["openssl", "x509", "-in", crt, "-noout", *args], text=True).strip()
+
+        names = inspect("-ext", "subjectAltName")
+        present = set(re.findall(r"IP Address:([0-9.]+)", names))
+        if set(ips) <= present and subprocess.run(
+                ["openssl", "x509", "-in", crt, "-noout", "-checkend", "86400"],
+                stdout=subprocess.DEVNULL).returncode == 0:
+            return
+        generated = (inspect("-nameopt", "RFC2253", "-subject", "-issuer").splitlines() ==
+                     ["subject=CN=KamiruCho", "issuer=CN=KamiruCho"] and
+                     "CA:FALSE" in inspect("-ext", "basicConstraints") and
+                     present and names.count(",") + 1 == len(present) and
+                     subprocess.run(["openssl", "verify", "-trusted", crt, "-no_check_time",
+                                     "-check_ss_sig", crt], stdout=subprocess.DEVNULL).returncode == 0)
+        if not generated:
+            require(not moving, f"Check the custom certificate at {crt}")
+            log(f"Keep custom certificate at {crt}. Check its addresses and expiry.")
+            return
+        log(f"Check the existing HTTPS key at {key}")
+        public = subprocess.check_output(["openssl", "pkey", "-in", key, "-passin", "pass:",
+                                          "-pubout"], text=True).strip()
+        require(public == inspect("-pubkey"), f"The key at {key} does not match {crt}")
+    elif not key.exists():
+        log(f"Create the local HTTPS key at {key}")
+        with key.open("xb") as dest:
+            subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"],
+                           stdout=dest, check=True)
+
+    log(f"Create {crt} with the key at {key} for {len(ips)} IPv4 address(es)")
+    san = ",".join(f"IP:{ip}" for ip in ips)
+    pem = subprocess.check_output(["openssl", "req", "-new", "-x509", "-key", key, "-passin", "pass:",
+                                   "-days", "365", "-subj", "/CN=KamiruCho", "-addext",
+                                   f"subjectAltName={san}", "-addext", "basicConstraints=critical,CA:FALSE"])
+    with tempfile.NamedTemporaryFile(dir=crt.parent, delete=False) as temp:
+        staged = Path(temp.name)
+        try:
+            temp.write(pem)
+            temp.flush()
+            os.fsync(temp.fileno())
+            # Preserve the read ACL for the service user across an atomic rename.
+            if crt.exists():
+                subprocess.run(["cp", "--attributes-only", "--preserve=mode", "--", crt, staged], check=True)
+            require(staged.read_bytes() == pem, f"Check the staged certificate in {crt.parent}")
+            os.replace(staged, crt)
+        finally:
+            staged.unlink(missing_ok=True)
+    fingerprint = subprocess.check_output(["openssl", "x509", "-in", crt, "-noout", "-fingerprint",
+                                           "-sha256"], text=True).strip()
+    log(f"Verify {crt} on each client. {fingerprint}")
+
+
 def host_address(root):
     """Reconcile a copied install with the receiving host before the first bind."""
     address = root / "config/address"
@@ -367,17 +475,7 @@ def host_address(root):
         ip = candidates.pop() if len(candidates) == 1 else "127.0.0.1"
         log(f"Saved address unavailable. Use {ip}:{port} or set KAMIRU_ADDR on the server.")
     if ip != old_ip:
-        crt = root / "certificates/tls.crt"
-        key = root / "secrets/tls.key"
-        subject = subprocess.check_output(["openssl", "x509", "-in", crt, "-noout", "-subject",
-                                           "-nameopt", "RFC2253"], text=True).strip()
-        require(subject == "subject=CN=KamiruCho", f"Check the custom certificate at {crt}")
-        log(f"Renew the local HTTPS certificate {crt} for {ip} using the existing key at {key}")
-        pem = subprocess.check_output(["openssl", "req", "-new", "-x509", "-key", key, "-days", "365",
-                                       "-subj", "/CN=KamiruCho", "-addext", f"subjectAltName=IP:{ip}",
-                                       "-addext", "basicConstraints=critical,CA:FALSE"], text=True)
-        atomic_text(crt, pem)
-        log("Verify the new HTTPS certificate fingerprint on this host before trusting it.")
+        web_certificate(root, ip, moving=True)
     log(f"Save {ip}:{port} in {address}")
     atomic_text(address, f"{ip}:{port}\n")
     env = root / "config/service.env"
@@ -407,6 +505,10 @@ if __name__ == "__main__":
         cmd, root, *arguments = sys.argv[1:]
         if cmd == "address":
             host_address(Path(root))
+        elif cmd == "urls":
+            web_urls(root)
+        elif cmd == "certificate":
+            web_certificate(Path(root), os.environ["KAMIRU_ADDR"].split(":")[0])
         elif cmd in ("plan", "plan-default"):
             print(plan(Path(root), Path(arguments[0]), local_default=cmd == "plan-default"))
         elif cmd in ("move", "move-default"):
