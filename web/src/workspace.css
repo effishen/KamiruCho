@@ -34,6 +34,15 @@
 .shell nav {
   align-self: stretch;
 }
+.shell .brand-host {
+  max-width: 16em;
+}
+.shell .brand-host bdi {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .shell button {
   width: auto;
   flex: none;
@@ -603,8 +612,8 @@
     padding: 0 7px;
   }
   .shell strong {
-    font-size: 0;
-    gap: 0;
+    font-size: 15px;
+    gap: 5px;
   }
   .shell .brand img {
     width: 30px;
@@ -622,6 +631,20 @@
   }
   .workspace-title button {
     height: 34px;
+  }
+}
+
+/* Keep the server name visible beside the icon when the controls need room. */
+@media (max-width: 389px), (min-width: 725px) and (max-width: 830px),
+  (max-height: 550px) and (min-width: 610px) and (max-width: 724px) {
+  .shell .brand-caption {
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.15;
+  }
+  .shell .brand-host {
+    max-width: 100%;
+    font-size: 12px;
   }
 }
 

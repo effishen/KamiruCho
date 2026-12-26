@@ -87,6 +87,8 @@ The first build fetches dependencies. The built application starts locally witho
 
 ### LAN and Tailscale access
 
+Check the hostname beside **KamiruCho** on the sign-in screen and in the app header. The browser tab also shows the hostname and current section. KamiruCho reads the name from Linux when you load the page, so both LAN and Tailscale show the same name. Anyone who can reach the sign-in screen can see it. Refresh the page after you rename the server.
+
 The first start uses `127.0.0.1:8443`. This keeps access on the server. For a new LAN installation, set `KAMIRU_ADDR` to the server's private LAN IPv4 address and port before the first start. For example, use `KAMIRU_ADDR=192.168.1.20:8443 ./kamirucho.sh start` if that is your address.
 
 **Check your firewall before you enable LAN access or update a LAN installation.** In LAN mode KamiruCho listens on all IPv4 interfaces. This includes VPNs, public interfaces and interfaces that come online later. Allow HTTPS and WebRTC only from trusted devices. Keep the camera network private. The launcher does not change your firewall or Tailscale policy.
