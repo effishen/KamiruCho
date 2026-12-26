@@ -21,6 +21,7 @@ struct Progress {
     phase: &'static str,
     release: Option<Release>,
     prepared: Option<String>,
+    automatic_restart: bool,
 }
 
 #[derive(Clone)]
@@ -54,24 +55,53 @@ fn mode() -> &'static str {
         Err(_) => "manual",
     }
 }
-fn launcher_path() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("KAMIRU_UPDATE_LAUNCHER")?);
-    if mode() == "system"
-        || !path.is_absolute()
-        || path.file_name()? != "kamirucho.sh"
-        || path.canonicalize().ok()? != path
-    {
-        return None;
+// Use the same checks for the explanation and for each update request.
+// Only a reason code goes to the administrator, never a host path or OS error.
+fn launcher_path() -> std::result::Result<PathBuf, &'static str> {
+    if mode() == "system" {
+        return Err("service_account");
     }
     let uid = fs_uid();
-    let safe = |m: &std::fs::Metadata| m.uid() == uid && m.mode() & 0o022 == 0;
-    let file = path.metadata().ok()?;
-    (uid != 0
-        && file.is_file()
-        && file.mode() & 0o100 != 0
-        && safe(&file)
-        && safe(&path.parent()?.metadata().ok()?))
-    .then_some(path)
+    if uid == 0 {
+        return Err("root");
+    }
+    let path = PathBuf::from(std::env::var_os("KAMIRU_UPDATE_LAUNCHER").ok_or("no_launcher")?);
+    if !path.is_absolute() || path.file_name().is_none_or(|name| name != "kamirucho.sh") {
+        return Err("invalid_path");
+    }
+    let unavailable = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => "missing",
+        std::io::ErrorKind::PermissionDenied => "access",
+        _ => "unavailable",
+    };
+    if path.canonicalize().map_err(unavailable)? != path {
+        return Err("invalid_path");
+    }
+    let file = path.metadata().map_err(unavailable)?;
+    if !file.is_file() {
+        return Err("invalid_path");
+    }
+    let folder = path
+        .parent()
+        .ok_or("invalid_path")?
+        .metadata()
+        .map_err(unavailable)?;
+    if folder.uid() != uid {
+        return Err("folder_owner");
+    }
+    if file.uid() != uid {
+        return Err("file_owner");
+    }
+    match (folder.mode() & 0o022 != 0, file.mode() & 0o022 != 0) {
+        (true, true) => return Err("both_writable"),
+        (true, false) => return Err("folder_writable"),
+        (false, true) => return Err("file_writable"),
+        _ => {}
+    }
+    if file.mode() & 0o100 == 0 {
+        return Err("not_executable");
+    }
+    Ok(path)
 }
 
 fn fs_uid() -> u32 {
@@ -88,14 +118,15 @@ fn details(a: &App, user: &Session) -> Json<Value> {
         .filter(|s| s.valid())
         .count();
     let recording = a.recording.activity().recording;
-    let enabled = launcher_path().is_some();
+    let launcher = launcher_path();
     let data = a.updates.0.lock().unwrap();
     let r = data.release.as_ref();
     let ticket = r.filter(|r| {
         r.newer && r.owner == user.id && r.issued.elapsed() < TTL && !r.token.is_empty()
     });
     Json(json!({
-        "version":env!("CARGO_PKG_VERSION"), "mode":mode(), "enabled":enabled,
+        "version":env!("CARGO_PKG_VERSION"), "mode":mode(), "enabled":launcher.is_ok(),
+        "blocked":launcher.err(), "automaticRestart":data.automatic_restart,
         "phase":data.phase, "available":r.map(|r| &r.version), "newer":r.is_some_and(|r|r.newer),
         "checked":r.map(|r|r.checked), "ticket":ticket.map(|r|&r.token),
         "prepared":data.prepared, "sessions":sessions, "recordings":recording
@@ -156,6 +187,7 @@ pub async fn check(State(a): State<Shared>, uri: Uri, h: HeaderMap) -> Reply {
         let mut data = a.updates.0.lock().unwrap();
         data.release = None;
         data.phase = "";
+        data.automatic_restart = false;
     }
     log("update.check", "github");
     let bytes = package::public_get(
@@ -183,7 +215,7 @@ pub async fn apply(
     user.require_admin()?;
     terminal::same_origin(&h, &uri)?;
     let permit = BUSY.try_acquire().map_err(|_| StatusCode::CONFLICT)?;
-    let launcher = launcher_path().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let launcher = launcher_path().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let release = {
         let mut data = a.updates.0.lock().unwrap();
         let r = data
@@ -200,6 +232,7 @@ pub async fn apply(
         r.token.clear();
         let release = r.clone();
         data.phase = "starting";
+        data.automatic_restart = matches!(input.action, Action::Restart);
         release
     };
     log(
@@ -224,6 +257,9 @@ pub async fn apply(
             }
         }
         data.phase = phase;
+        if phase != "restart" {
+            data.automatic_restart = false;
+        }
         log("update.result", phase);
         if phase == "restart" {
             a.web_restart.notify_one();

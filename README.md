@@ -38,14 +38,18 @@ The menu compares **Source version** with **Installed version**. The short ID be
 
 #### From the web
 
+Click or tap **ⓘ** beside an action or version to see what it means. This opens help without starting the action. Select the icon again or press **Escape** to close it.
+
 1. Sign in as an administrator. Open **Settings → Updates**. The page shows the running version and the last check in this server session. Opening it does not contact GitHub.
 2. Select **Check for updates**. Follow the version link for release notes. Only published releases with a source archive and digest are eligible.
-3. Select **Prepare update** to build while the cameras run. You can leave the page. Return to **Updates** for progress. Select **Restart now** when ready. To do both in one step, select **Update and restart**. Confirm the interruption.
-4. Wait for the sign-in screen. A restart briefly interrupts viewing and recording. Sign in again. Check **Running** and confirm that each continuous camera has saved a new clip.
+3. Choose when to restart. Recording continues while KamiruCho prepares the update. You can leave the page.
+   - **Prepare update** waits for you. Return to **Updates** and select **Restart now** when you are ready.
+   - **Update and restart** restarts KamiruCho automatically as soon as the update is ready.
+4. A restart briefly pauses live view and recording and signs everyone out. Sign in again. Check **Running** and confirm that each continuous camera has saved a new clip.
 
 The web controls use the installed launcher. They need an official Git checkout on `main` tracking `origin/main`, with no local changes. Use the HTTPS origin for a service. The checkout and executable launcher must belong to the installer and must not allow group or public writes. Keep the Ubuntu build tools available. The web update cannot install system packages. Run `./kamirucho.sh doctor --fix` from a server terminal if a dependency is missing.
 
-If **Enable web updates** still shows after the switch, run `ls -ld . kamirucho.sh` in the checkout. For a private checkout you own, `chmod go-w . kamirucho.sh` removes group and public write access to the directory and launcher. Refresh the page.
+If you see **Enable web updates**, follow the instructions for the failed check. For example, if other accounts can write to your private copy, the page shows how to remove that access from the affected folder or file. Then select **Check for updates** again.
 
 The launcher checks the selected version, Git history, release digest, archive contents and saved settings before the switch. If the release changes, check again. Checks expire after 30 minutes. A build failure leaves the current app running. A failed startup triggers a check of the previous build before recovery. Keep a separate terminal available for recovery. The browser terminal closes when the app stops. Update plugins separately under **Settings → Plugins → Updates**.
 
