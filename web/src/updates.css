@@ -31,40 +31,6 @@
 .core-updates p, .core-updates dt { color: var(--muted); margin: 5px 0 0; }
 .core-updates .update-control > button { min-height: 40px; height: auto; padding: 9px 14px; }
 .core-updates .update-control > button:not(.primary) { border: 1px solid var(--line); }
-.update-help { display: inline-flex; flex: none; }
-.update-help button {
-  padding: 0;
-  width: 34px;
-  height: 34px;
-  color: var(--muted);
-  border-radius: 50%;
-}
-.update-help button svg { width: 18px; height: 18px; }
-.update-help button:is(:hover, [aria-expanded="true"]) {
-  color: var(--accent);
-  background: var(--hover);
-}
-.update-help button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.update-help [role="note"] {
-  position: fixed;
-  z-index: 12;
-  width: min(300px, calc(100vw - 20px));
-  max-height: calc(100dvh - 20px);
-  overflow: auto;
-  padding: 12px 14px;
-  color: #eef2f6;
-  background: #222b36;
-  border: 1px solid #455362;
-  border-radius: 10px;
-  box-shadow: 0 6px 22px #0003;
-  font-size: 14px;
-  line-height: 1.5;
-}
-.light .update-help [role="note"] {
-  color: #14222c;
-  background: #fff;
-  border-color: var(--line);
-}
 .update-versions {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

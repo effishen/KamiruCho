@@ -3,11 +3,13 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { Info } from "lucide-react";
 import { useConfirmation } from "./confirmation";
 import type { Clip } from "./review";
 import type { RulePlan } from "./rule";
@@ -200,5 +202,64 @@ export function Workspace({
         <div className="workspace-inner">{children}</div>
       </section>
     </section>
+  );
+}
+
+// A separate button keeps opening help independent of the action it describes.
+export function InfoTip({ label, children }: { label: string; children: string }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const note = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const wrapper = anchor.current!, panel = note.current!;
+    function position() {
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= innerHeight) {
+        setOpen(false);
+        return;
+      }
+      // Leave the other info buttons in the group accessible when rows stack.
+      const group = wrapper.closest("[data-help-group]");
+      const bounds = group?.getBoundingClientRect() ?? rect;
+      const height = panel.scrollHeight + 2;
+      const room = (box: DOMRect) => Math.max(box.top, innerHeight - box.bottom) - 16;
+      const box = room(bounds) >= height ? bounds : rect;
+      const above = box.top - 16, below = innerHeight - box.bottom - 16;
+      const up = above >= height ? group?.getAttribute("data-help-group") === "above" || below < height : above > below;
+      panel.style.maxHeight = (up ? above : below) + "px";
+      const left = rect.left + (rect.width - panel.offsetWidth) / 2;
+      panel.style.left = Math.max(10, Math.min(left, innerWidth - panel.offsetWidth - 10)) + "px";
+      panel.style.top = (up ? box.top - panel.offsetHeight - 6 : box.bottom + 6) + "px";
+    }
+    function outside(event: Event) {
+      if (!wrapper.contains(event.target as Node)) setOpen(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    position();
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    document.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+    };
+  }, [open]);
+  return (
+    <span className="info-tip" ref={anchor}>
+      <button type="button" aria-label={"About " + label} aria-expanded={open} aria-controls={id}
+        aria-describedby={open ? id : undefined} onClick={() => setOpen(value => !value)}>
+        <Info aria-hidden />
+      </button>
+      <span id={id} role="note" ref={note} hidden={!open}>{children}</span>
+    </span>
   );
 }

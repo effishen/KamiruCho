@@ -1,7 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, Info, RefreshCw, RotateCw, TriangleAlert } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpCircle, CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw, TriangleAlert } from "lucide-react";
 import { api } from "./live";
-import { useNav } from "./navigation";
+import { InfoTip, useNav } from "./navigation";
 import "./updates.css";
 
 type Status = {
@@ -41,65 +41,6 @@ function moment(seconds: number) {
   return new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-// A separate button keeps opening help independent of the action it describes.
-function InfoTip({ label, children }: { label: string; children: string }) {
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLSpanElement>(null);
-  const note = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    const wrapper = anchor.current!, panel = note.current!;
-    function position() {
-      const rect = wrapper.getBoundingClientRect();
-      if (rect.bottom <= 0 || rect.top >= innerHeight) {
-        setOpen(false);
-        return;
-      }
-      // Leave the other info buttons in the group accessible when rows stack.
-      const group = wrapper.closest(".update-versions, .update-actions");
-      const bounds = group?.getBoundingClientRect() ?? rect;
-      const height = panel.scrollHeight + 2;
-      const room = (box: DOMRect) => Math.max(box.top, innerHeight - box.bottom) - 16;
-      const box = room(bounds) >= height ? bounds : rect;
-      const above = box.top - 16, below = innerHeight - box.bottom - 16;
-      const up = above >= height ? group?.classList.contains("update-actions") || below < height : above > below;
-      panel.style.maxHeight = (up ? above : below) + "px";
-      const left = rect.left + (rect.width - panel.offsetWidth) / 2;
-      panel.style.left = Math.max(10, Math.min(left, innerWidth - panel.offsetWidth - 10)) + "px";
-      panel.style.top = (up ? box.top - panel.offsetHeight - 6 : box.bottom + 6) + "px";
-    }
-    function outside(event: Event) {
-      if (!wrapper.contains(event.target as Node)) setOpen(false);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    position();
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    document.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
-    return () => {
-      document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-      document.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [open]);
-  return (
-    <span className="update-help" ref={anchor}>
-      <button type="button" aria-label={"About " + label} aria-expanded={open} aria-controls={id}
-        aria-describedby={open ? id : undefined} onClick={() => setOpen(value => !value)}>
-        <Info aria-hidden />
-      </button>
-      <span id={id} role="note" ref={note} hidden={!open}>{children}</span>
-    </span>
-  );
-}
-
 const fixes: Record<string, [string, string]> = {
   folder_writable: ["Other accounts can change the KamiruCho folder.", "chmod go-w ."],
   file_writable: ["Other accounts can change the launcher.", "chmod go-w kamirucho.sh"],
@@ -137,7 +78,7 @@ function EnableUpdates({ status }: { status: Status }) {
   );
 }
 
-const interruption = "Restarting briefly pauses live view and recording. Everyone must sign in again.";
+const interruption = "Restarting briefly pauses live view and recording. Only trusted browsers stay signed in.";
 
 export function Updates({ version }: { version: string }) {
   const { ask } = useNav();
@@ -233,7 +174,7 @@ export function Updates({ version }: { version: string }) {
           <InfoTip label="Check for updates">Checks GitHub for a newer version. Nothing is installed and recording continues.</InfoTip>
         </div>
       </div>
-      <dl className="update-versions">
+      <dl className="update-versions" data-help-group="below">
         <div><dt>Running <InfoTip label="Running">The version your server is using now. Preparing an update leaves this version running.</InfoTip></dt><dd>{status?.version ?? version}</dd></div>
         <div><dt>Latest release <InfoTip label="Latest release">The newest version found on GitHub at the last check. Select the version number to read the release notes in a new tab.</InfoTip></dt><dd>{available ?
           <a target="_blank" rel="noopener noreferrer" href={"https://github.com/effishen/KamiruCho/releases/tag/v" + encodeURIComponent(available)}>
@@ -245,7 +186,7 @@ export function Updates({ version }: { version: string }) {
         running ? (
           <div className="update-running" role="status">
             <progress aria-label={heading} />
-            <p>{phase === "restart" ? "Waiting for the server to come back. Sign in again when it’s ready."
+            <p>{phase === "restart" ? "Waiting for KamiruCho to restart. Sign in again if prompted."
               : status?.automaticRestart ? "KamiruCho will restart automatically when the update is ready. " + interruption
               : "Recording continues. You can leave this page and come back to restart KamiruCho later."}</p>
           </div>
@@ -260,7 +201,7 @@ export function Updates({ version }: { version: string }) {
         ) : canApply ? (
           <div className="update-note">
             <h3>{prepared ? "Restart to use " + available : "When should KamiruCho restart?"}</h3>
-            <div className="update-actions">
+            <div className="update-actions" data-help-group="above">
               {!prepared && <div>
                 <div className="update-control">
                   <button className="primary" disabled={busy} onClick={() => install(false)}><Download />Prepare update</button>
@@ -274,7 +215,7 @@ export function Updates({ version }: { version: string }) {
                     <RotateCw />{prepared ? "Restart now" : "Update and restart"}
                   </button>
                   {prepared ?
-                    <InfoTip label="Restart now">Switches to the prepared version. Only KamiruCho restarts. Recording pauses briefly and everyone must sign in again.</InfoTip> :
+                    <InfoTip label="Restart now">Switches to the prepared version. Only KamiruCho restarts. Recording pauses briefly. Only trusted browsers stay signed in.</InfoTip> :
                     <InfoTip label="Update and restart">KamiruCho downloads, checks and builds the update, then restarts automatically. Recording pauses briefly during the restart. You can leave this page.</InfoTip>}
                 </div>
                 <p>{prepared ? "Recording continues until you restart." : "Restarts automatically when ready."}</p>

@@ -1,10 +1,101 @@
-import { useNav } from "./navigation";
+import { InfoTip, useNav } from "./navigation";
 import { useState, useEffect } from "react";
 import { KeyRound, LogOut, X, Monitor } from "lucide-react";
 import { api } from "./live";
 
-type Login = { id: string; remaining: number; current: boolean };
-export function Account({ close, name }: { close: () => void; name: string }) {
+export type SessionPolicy = { hours: number; trustedDays: number };
+export function hoursLabel(hours: number) {
+  return hours === 1 ? "1 hour" : hours + " hours";
+}
+
+function SignInDuration({ trusted, reload }: { trusted: boolean; reload: () => Promise<void> }) {
+  const { ask } = useNav();
+  const [saved, save] = useState<SessionPolicy>();
+  const [value, edit] = useState<SessionPolicy>();
+  const [busy, work] = useState(false);
+  const [error, fail] = useState("");
+  const [notice, show] = useState("");
+  useEffect(() => {
+    api("session-policy").then(result => {
+      save(result);
+      edit(result);
+    }).catch(() => fail("Could not load sign-in durations. Reopen My account to try again."));
+  }, []);
+  if (!value || !saved) return error ? <p role="alert">{error}</p> : null;
+  const changed = saved.hours !== value.hours || saved.trustedDays !== value.trustedDays;
+  const disabling = saved.trustedDays > 0 && !value.trustedDays;
+  const select = (next: SessionPolicy) => {
+    fail("");
+    show("");
+    edit(next);
+  };
+  return (
+    <form onSubmit={async event => {
+      event.preventDefault();
+      if (busy || !changed) return;
+      if (disabling && !await ask(
+        "Sign out all trusted browsers?",
+        "This removes saved sign-ins for every account on this server." +
+          (trusted ? " You’ll also need to sign in again on this browser." : " Your current sign-in will stay active."),
+        "Turn off and sign out",
+      )) return;
+      work(true);
+      fail("");
+      try {
+        await api("session-policy", value);
+        if (disabling && trusted) return location.reload();
+        save(value);
+        if (disabling) await reload();
+        show(disabling ? "Saved. All trusted browsers are signed out." : "Saved. New durations apply at the next sign-in.");
+      } catch {
+        fail("Could not save sign-in durations. Check the connection and try again.");
+      } finally {
+        work(false);
+      }
+    }}>
+      <fieldset className="session-policy">
+        <legend>Sign-in duration</legend>
+        <p>For all accounts on this server. Changes apply at the next sign-in.</p>
+        <div className="duration-fields" data-help-group="below">
+          <div>
+            <div className="row">
+              <label htmlFor="standard-hours">Standard sign-in</label>
+              <InfoTip label="Standard sign-in">The clock starts when you sign in. Watching live video does not extend the time. A KamiruCho restart ends this sign-in.</InfoTip>
+            </div>
+            <select id="standard-hours" value={value.hours} disabled={busy}
+              onChange={e => select({ ...value, hours: Number(e.target.value) })}>
+              {[1, 4, 8, 12, 24, 48, 72].map(hours => <option value={hours} key={hours}>{hoursLabel(hours)}</option>)}
+            </select>
+          </div>
+          <div>
+            <div className="row">
+              <label htmlFor="trusted-days">Trusted browsers</label>
+              <InfoTip label="Trusted browsers">Sets how long “Keep me signed in” lasts, even after a restart. Turning it off signs out all trusted browsers as soon as you save.</InfoTip>
+            </div>
+            <select id="trusted-days" value={value.trustedDays} disabled={busy}
+              onChange={e => select({ ...value, trustedDays: Number(e.target.value) })}>
+              {[0, 7, 30, 90].map(days => <option value={days} key={days}>{days ? days + " days" : "Off"}</option>)}
+            </select>
+          </div>
+        </div>
+        {disabling && <p role="alert">Saving signs out every trusted browser immediately{trusted ? ", including this one" : ""}.</p>}
+        <div className="duration-save">
+          <button className="primary" type="submit" disabled={busy || !changed}>Save durations</button>
+          {notice && <small role="status">{notice}</small>}
+          {error && <small role="alert">{error}</small>}
+        </div>
+      </fieldset>
+    </form>
+  );
+}
+
+function localTime(seconds: number) {
+  return new Date(seconds * 1000).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
+}
+
+type Login = { id: string; remaining: number; current: boolean; trusted: boolean; issued: number; expires: number };
+
+export function Account({ close, name, admin }: { close: () => void; name: string; admin: boolean }) {
   const { ask } = useNav();
   const [sessions, update] = useState<Login[]>([]),
     [error, fail] = useState(""),
@@ -79,12 +170,16 @@ export function Account({ close, name }: { close: () => void; name: string }) {
             <X />
           </button>
         </div>
+        {admin && sessions.length > 0 && <SignInDuration trusted={sessions.some(s => s.current && s.trusted)} reload={check} />}
         <h3>Signed-in sessions</h3>
         {sessions.map((v) => (
-          <div key={v.id} className="plugline">
-            <Monitor />
-            <b>{v.current ? "This session" : "Other session"}</b>
-            <small>Expires in {Math.ceil(v.remaining / 60)} minutes</small>
+          <div key={v.id} className="session-row">
+            <Monitor aria-hidden />
+            <div>
+              <b>{v.current ? "This session" : "Other session"}</b>
+              <span>{v.trusted ? "Trusted browser" : "Standard sign-in"}</span>
+              <small>Signed in {localTime(v.issued)} · Expires {localTime(v.expires)}</small>
+            </div>
             {!v.current && (
               <button disabled={busy} onClick={() => revoke(v.id)}>
                 <LogOut />

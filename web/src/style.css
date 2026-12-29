@@ -2438,3 +2438,70 @@ dialog.confirmation::backdrop {
   color: var(--accent);
 }
 .data-folder [role="alert"] { color: #ffa3a3; }
+
+.info-tip { display: inline-flex; flex: none; }
+.info-tip button {
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  color: var(--muted);
+  border-radius: 50%;
+}
+.info-tip button svg { width: 18px; height: 18px; }
+.info-tip button:is(:hover, [aria-expanded="true"]) {
+  color: var(--accent);
+  background: var(--hover);
+}
+.info-tip button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.info-tip [role="note"] {
+  position: fixed;
+  z-index: 12;
+  width: min(300px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  padding: 12px 14px;
+  color: #eef2f6;
+  background: #222b36;
+  border: 1px solid #455362;
+  border-radius: 10px;
+  box-shadow: 0 6px 22px #0003;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.light .info-tip [role="note"] {
+  color: #14222c;
+  background: #fff;
+  border-color: var(--line);
+}
+
+.signin .login-duration {
+  margin: 6px 0 18px;
+  color: var(--muted);
+}
+.remember-login, .signin .remember-login label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.remember-login { margin-top: 12px; gap: 2px; }
+.signin .remember-login label { margin: 0; color: inherit; cursor: pointer; }
+.remember-login input { margin: 0; width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+.remember-warning { display: block; color: var(--muted); margin: 4px 0 0 26px; font-size: 13px; }
+.session-policy p { margin: 0; font-size: 13px; color: var(--muted); }
+.duration-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 8px 20px; margin: 10px 0 16px; }
+.duration-fields .row { gap: 0; }
+.plugins form .duration-fields label { margin: 0; color: inherit; }
+.session-policy .duration-fields select { width: 100%; background: var(--surface); min-height: 40px; }
+.session-policy p[role=alert] { color: inherit; font-weight: 600; margin-bottom: 12px; }
+.duration-save, .session-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.duration-save small { font-size: 13px; }
+.session-row { margin: 0; padding: 12px 0; border-top: 1px solid var(--line); }
+.session-row > div { flex: 1 1 min(300px, 78%); }
+.session-row span { display: inline-block; color: var(--muted); font-size: 13px; margin-left: 10px; }
+.session-row small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.session-row button { border: 1px solid var(--line); }
+@media (max-width: 580px) {
+  .session-row > svg { display: none; }
+  .session-row span { display: block; margin: 2px 0; }
+  .session-row button { width: 100%; }
+}

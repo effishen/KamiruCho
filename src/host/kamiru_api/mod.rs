@@ -190,6 +190,8 @@ impl Channel {
         )]);
         let actor = Session {
             name: format!("external:{id}"),
+            trusted: false,
+            issued: 0,
             grants,
             viewers: Default::default(),
             until,
