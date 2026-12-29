@@ -75,6 +75,8 @@ export async function api(path: string, body?: unknown) {
   }
   if (r.status === 401 && path !== "login" && path !== "site")
     location.reload();
+  if (r.status === 409 && path === "login")
+    throw new Error("The sign-in duration changed. Check your choice and sign in again.");
   if (!r.ok && path === "discover") {
     if (r.status === 429)
       throw new Error(

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.47 · Development preview
+
+- On a private device, select **Keep me signed in for 30 days** when you sign in. This browser can reopen KamiruCho after a restart or update. Leave it unchecked on shared devices.
+- As an administrator, open **Settings → My account → Sign-in duration**. Choose how long standard sign-ins and trusted browsers stay signed in. The defaults are 8 hours and 30 days. Viewing cameras does not extend the time.
+- In **My account**, check when each sign-in expires or sign out another browser. Changing your password ends all your sign-ins. Turning off trusted browsers signs them out for every account.
+
 ## 0.1.0-dev.46 · Development preview
 
 - In **Settings → Updates**, click or tap **ⓘ** beside an action or version to see what it means. Opening help does not start an update.

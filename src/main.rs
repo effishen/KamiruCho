@@ -116,6 +116,8 @@ impl Camera {
 #[derive(Clone)]
 struct Session {
     name: String,
+    trusted: bool,
+    issued: u64,
     grants: access::Grants,
     viewers: media::Viewers,
     until: Option<Instant>,
@@ -199,6 +201,10 @@ fn cookie_session(a: &App, h: &HeaderMap) -> std::result::Result<Session, Status
                 .find_map(|t| t.trim().strip_prefix("__Host-kamiru="))
         })
         .ok_or(DENIED)?;
+    if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(DENIED);
+    }
+    let token_hash = exports::digest(key.as_bytes());
     let mut sessions = a.sessions.lock().unwrap();
     a.previews
         .lock()
@@ -206,13 +212,15 @@ fn cookie_session(a: &App, h: &HeaderMap) -> std::result::Result<Session, Status
         .retain(|_, (t, _)| t.elapsed() < Duration::from_secs(120));
     sessions.retain(|_, s| s.valid());
     a.wifi.expire();
-    sessions.get(key).cloned().ok_or(DENIED)
+    sessions.get(&token_hash).cloned().ok_or(DENIED)
 }
 #[derive(Deserialize)]
 struct Password {
     #[serde(default)]
     username: String,
     password: String,
+    #[serde(default, rename = "trustedDays")]
+    trusted_days: u32,
 }
 async fn signin(
     State(a): State<Shared>,
@@ -272,41 +280,17 @@ async fn signin(
         grants
     };
     account::accepted(&a, ticket);
-    let key = random();
-    let mut sessions = a.sessions.lock().unwrap();
-    sessions.retain(|_, s| s.valid());
-    if sessions.len() >= 256 {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    sessions.insert(
-        key.clone(),
-        Session {
-            name: name.clone(),
-            grants,
-            viewers: Default::default(),
-            until: Some(Instant::now() + Duration::from_secs(28800)),
-            alive: Arc::new(AtomicBool::new(true)),
-            id: random(),
-        },
-    );
-    log("login.ok", if name == "admin" { "admin" } else { "viewer" });
-    Ok((
-        [(
-            header::SET_COOKIE,
-            format!(
-                "__Host-kamiru={key}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800"
-            ),
-        )],
-        Json(json!({})),
-    )
-        .into_response())
+    account::issue(&a, &db, name, grants, &checked_hash, p.trusted_days)
 }
-async fn logout(State(a): State<Shared>, h: HeaderMap) -> Reply {
+async fn logout(
+    State(a): State<Shared>,
+    h: HeaderMap,
+) -> std::result::Result<Response, StatusCode> {
     let s = session(&a, &h)?;
-    s.alive.store(false, Ordering::Relaxed);
+    account::revoke(&a, &s.name, &s.id)?;
     a.controls.stop(Some(&s.id)).await;
     log("logout", if s.admin() { "admin" } else { "viewer" });
-    Ok(Json(json!({})))
+    Ok(account::clear_cookie())
 }
 fn overview(c: &Camera) -> Value {
     let mut caps = json!(c.capabilities);
@@ -678,10 +662,12 @@ async fn run() -> Result<()> {
         web_restart: Default::default(),
         web: PathBuf::from(std::env::var("KAMIRU_WEB")?),
     });
+    account::restore(&app)?;
     let index = std::fs::read_to_string(app.web.join("index.html"))?;
     let router=Router::new().route("/",get(move||index_page(index))).route("/assets/{name}",get(asset))
         .route("/ready",get(||async{env!("CARGO_PKG_VERSION")}))
         .route("/api/login",post(signin))
+        .route("/api/session-policy",get(account::policy).post(account::save_policy).layer(DefaultBodyLimit::max(512)))
         .route("/api/theme",post(account::theme))
         .route("/api/data-folder",get(portable::info).post(portable::request).layer(DefaultBodyLimit::max(4096)))
         .route("/api/account",get(account::list).post(account::change))

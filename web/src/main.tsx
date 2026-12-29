@@ -27,10 +27,10 @@ import { Tile, api, type Cam } from "./live";
 import { GroupMoves } from "./controls";
 import { Setup } from "./setup";
 import "./style.css";
-import { Account } from "./account";
+import { Account, hoursLabel, type SessionPolicy } from "./account";
 import { LibraryView } from "./recordings";
 import { Workbench } from "./workbench";
-import { Routes, Workspace, useRoutes, type Tab } from "./navigation";
+import { InfoTip, Routes, Workspace, useRoutes, type Tab } from "./navigation";
 import { type HistoryCam } from "./review";
 import { Plugins } from "./plugins";
 import { Health } from "./health";
@@ -54,27 +54,46 @@ type Site = {
 };
 function Login({ done }: { done: () => void }) {
   const [error, setError] = useState("");
+  const [policy, setPolicy] = useState<SessionPolicy>();
+  const [remember, setRemember] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("session-policy").then(setPolicy).catch(() => setPolicy(undefined));
+  }, []);
   return (
     <main className="signin">
       <form
         className="card"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
+          setBusy(true);
           setError("");
           try {
-            await api(
-              "login",
-              Object.fromEntries(new FormData(e.currentTarget)),
-            );
+            await api("login", {
+              ...Object.fromEntries(new FormData(e.currentTarget)),
+              trustedDays: remember ? policy?.trustedDays : 0,
+            });
             done();
           } catch (e) {
             setError((e as Error).message);
+            if (remember) {
+              const next = await api("session-policy").catch(() => null);
+              if (next && next.trustedDays !== policy?.trustedDays) {
+                setRemember(false);
+                setPolicy(next);
+              }
+            }
+          } finally {
+            setBusy(false);
           }
         }}
       >
         <Logo page="Sign in" />
         <h1>Sign in</h1>
-        <p>Local account</p>
+        <p className="login-duration">{policy
+          ? "Standard sign-in lasts " + hoursLabel(policy.hours) + "."
+          : "Local account"}</p>
         <label>
           Username
           <input
@@ -94,8 +113,21 @@ function Login({ done }: { done: () => void }) {
             autoFocus
           />
         </label>
+        {!!policy?.trustedDays && (
+          <>
+            <div className="remember-login">
+              <label>
+                <input type="checkbox" checked={remember} disabled={busy}
+                  onChange={event => setRemember(event.target.checked)} />
+                Keep me signed in for {policy.trustedDays} days
+              </label>
+              <InfoTip label="Keep me signed in">This browser stays signed in when you close it or restart KamiruCho. The time starts now. Sign out to remove access on this browser.</InfoTip>
+            </div>
+            {remember && <small className="remember-warning">Use only on a private device. Anyone who opens this browser can use your account.</small>}
+          </>
+        )}
         {error && <p role="alert">{error}</p>}
-        <button className="primary">
+        <button className="primary" type="submit" disabled={busy}>
           Open live view <ArrowRight />
         </button>
       </form>
@@ -591,7 +623,7 @@ function Dashboard({ site }: { site: Site }) {
         {area === "settings" && (
           <Workspace title="Settings" tabs={settings}>
             {page === "account" && (
-              <Account close={toLive} name={site.username} />
+              <Account close={toLive} name={site.username} admin={site.admin} />
             )}
             {site.admin && (page === "plugins" || page === "drivers") && (
               <Plugins

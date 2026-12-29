@@ -89,6 +89,7 @@ impl Store {
     }
     fn update(&mut self, edit: &Edit, hash: Option<String>) -> Result<()> {
         let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM trusted_sessions WHERE name=?1", [&edit.name])?;
         let grants = serde_json::to_string(&edit.grants)?;
         if edit.remove {
             tx.execute("DELETE FROM views WHERE owner=?1", [&edit.name])?;

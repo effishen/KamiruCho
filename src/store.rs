@@ -28,6 +28,12 @@ impl Store {
     }
     pub fn open(root: &Path, conf: &Path) -> Result<Self> {
         let db = Connection::open(root.join("core.sqlite"))?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS trusted_sessions(
+            id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+            issued INTEGER NOT NULL, expires INTEGER NOT NULL, credential TEXT NOT NULL
+        )",
+        )?;
         db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS viewers(name TEXT PRIMARY KEY, hash TEXT NOT NULL, grants TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, sealed BLOB NOT NULL); CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL); CREATE TABLE IF NOT EXISTS views(owner TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(owner,name)); CREATE TABLE IF NOT EXISTS vault(k TEXT PRIMARY KEY, sealed BLOB NOT NULL);")?;
         let path = conf.join("vault.key");
         if !path.exists()

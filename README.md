@@ -45,7 +45,7 @@ Click or tap **ⓘ** beside an action or version to see what it means. This open
 3. Choose when to restart. Recording continues while KamiruCho prepares the update. You can leave the page.
    - **Prepare update** waits for you. Return to **Updates** and select **Restart now** when you are ready.
    - **Update and restart** restarts KamiruCho automatically as soon as the update is ready.
-4. A restart briefly pauses live view and recording and signs everyone out. Sign in again. Check **Running** and confirm that each continuous camera has saved a new clip.
+4. A restart briefly pauses live view and recording. Sign in again if prompted. An unexpired trusted browser stays signed in. Check **Running** and confirm that each continuous camera has saved a new clip.
 
 The web controls use the installed launcher. They need an official Git checkout on `main` tracking `origin/main`, with no local changes. Use the HTTPS origin for a service. The checkout and executable launcher must belong to the installer and must not allow group or public writes. Keep the Ubuntu build tools available. The web update cannot install system packages. Run `./kamirucho.sh doctor --fix` from a server terminal if a dependency is missing.
 
@@ -226,6 +226,23 @@ Select **Windows** beside the grid buttons. Drag an unzoomed picture or its top 
 
 ## Users and access
 
+### How long to stay signed in
+
+On your own device, select **Keep me signed in** before you open live view. The sign-in page shows the number of days. Use the same browser profile and server address when you return. Anyone with access to that browser can use your account. Leave the box unchecked on a shared device.
+
+As an administrator, open **Settings → My account → Sign-in duration**. Choose the durations and select **Save durations**. These settings apply to all accounts on this server from their next sign-in.
+
+| Choice | Duration | When KamiruCho restarts |
+| --- | --- | --- |
+| Standard sign-in | 1, 4, 8, 12, 24, 48 or 72 hours. The default is 8 hours. | Sign in again. |
+| Trusted browsers | 7, 30 or 90 days. The default is 30 days. | You stay signed in until the expiry time. |
+
+The clock starts at sign-in. Watching live video does not extend it. Select **ⓘ** beside a choice for details. To remove all saved sign-ins, set **Trusted browsers** to **Off**, save and confirm. This signs out every trusted browser immediately, including yours if you selected **Keep me signed in**.
+
+Open **My account → Signed-in sessions** to check the sign-in and expiry times. To remove access from a lost device, select **Sign out session** on its row. To end access on this browser, use **Sign out**. Changing your passphrase signs you out everywhere. The server terminal still disconnects after 15 minutes without keyboard input.
+
+### Viewer access
+
 Sign in as `admin`, open **Settings → Users**, and choose **Add viewer**. Assign View, Listen, Move, Speak, History, Export and Delete separately. Speak requires a compatible driver. Expand the movement row to set an expiry or restrict access to named KamiruCho presets. Deleting a preset or overwriting it with a different direction revokes movement grants for that target, even if the name stays the same. To approve the new direction for a restricted viewer, edit the viewer, expand **Move**, select the preset and choose **Save access**. For a paired app, grant the new direction when pairing again. Free movement permissions stay in effect. Avoid movement grants where a view must stay fixed. Viewers can save their own layouts and take snapshots from permitted feeds. Editing an account ends its sessions. Deleting it removes its layouts. Use **My account** to rotate a password or end another session. A change signs the account out on all devices. The database stores the new hash, which supersedes the bootstrap credential.
 
 ## Server terminal
@@ -331,7 +348,7 @@ Attach that file to the GitHub release tagged `v$version` at the same commit. Up
 
 These commands operate on the source checkout. Service builds are prepared separately and verified against their local checksums before activation. If startup checks fail the launcher attempts to restore the previous build. Use `./kamirucho.sh --rollback` for a compatible previous service build. This switches the binary and web bundle only. Incompatible state, including account changes that a previous build cannot enforce, prevents activation. Back up data before migrations. Core updates from source require a trusted checkout.
 
-Rebuild after changing source. Restart to load the new binary and web bundle. A restart ends active viewing sessions. The manual instance does not automatically start after a reboot.
+Rebuild after changing source. Restart to load the new binary and web bundle. A restart interrupts live view and ends standard sign-ins. The manual instance does not automatically start after a reboot.
 
 ## Plugins and drivers
 
