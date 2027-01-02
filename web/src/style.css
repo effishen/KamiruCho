@@ -2094,7 +2094,12 @@ footer .account-link {
   padding: 7px;
   height: 36px;
 }
-.preset-workspace .preset-form button {
+.preset-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.preset-workspace .preset-form .row button {
   font-size: 13px;
   min-width: 74px;
 }
@@ -2138,9 +2143,10 @@ footer .account-link {
 }
 @media (max-width: 586px), (max-height: 566px) {
   .preset-manager {
-    left: 50%;
-    top: calc(var(--view-top, 0px) + var(--visible-height) / 2);
-    transform: translate(-50%, -50%);
+    /* Keep the fixed help panel relative to the viewport on phones. */
+    inset: var(--view-top, 0px) 0 calc(100% - var(--view-top, 0px) - var(--visible-height));
+    height: fit-content;
+    margin: auto;
   }
 }
 @media (max-width: 560px) {

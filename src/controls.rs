@@ -11,7 +11,23 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
+
+// Camera configuration and registration require exclusive access. Preset
+// edits may share the registry while each holds its own idle camera head.
+#[derive(Default)]
+pub(super) struct CameraOps(RwLock<()>);
+impl CameraOps {
+    pub(super) async fn lock(&self) -> RwLockWriteGuard<'_, ()> {
+        self.0.write().await
+    }
+    pub(super) fn try_lock(&self) -> Result<RwLockWriteGuard<'_, ()>, TryLockError> {
+        self.0.try_write()
+    }
+    fn try_preset(&self) -> Result<RwLockReadGuard<'_, ()>, TryLockError> {
+        self.0.try_read()
+    }
+}
 
 struct Lease {
     owner: String,
@@ -104,7 +120,8 @@ pub async fn owners(State(a): State<Shared>, h: HeaderMap) -> Reply {
                 }
             }
             Err(_) => {
-                out.insert(id.clone(), "Moving");
+                // Reading a preset angle also holds the head without moving it.
+                out.insert(id.clone(), "Busy");
             }
         }
     }
@@ -290,43 +307,62 @@ fn reviewed(c: &Camera, id: &str, name: &str) -> Result<usize, StatusCode> {
         .ok_or(StatusCode::PRECONDITION_FAILED)
 }
 
-fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> Result<String, StatusCode> {
+// Only fixed codes from this module survive the error response filter.
+// Never forward camera replies, names or credentials to the browser.
+#[derive(Clone)]
+pub(super) struct PresetIssue(&'static str);
+impl PresetIssue {
+    pub(super) fn header(self) -> axum::http::HeaderValue {
+        axum::http::HeaderValue::from_static(self.0)
+    }
+}
+fn issue(status: StatusCode, code: &'static str) -> axum::response::ErrorResponse {
+    (axum::Extension(PresetIssue(code)), status).into()
+}
+
+fn valid_name(c: &Camera, name: &str, except: Option<&str>) -> axum::response::Result<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
-        return Err(BAD);
+        return Err(issue(BAD, "invalid-name"));
     }
     if c.positions
         .iter()
         .any(|p| Some(p.id.as_str()) != except && p.name.to_lowercase() == name.to_lowercase())
     {
-        return Err(StatusCode::CONFLICT);
+        return Err(issue(StatusCode::CONFLICT, "duplicate"));
     }
     Ok(name.into())
 }
 
 // Capture physical feedback only. The caller holds the camera edit lock
 // and the idle head for the entire read and the encrypted record update.
-async fn capture_position(c: &Camera) -> Result<(f32, f32), StatusCode> {
+async fn capture_position(c: &Camera) -> axum::response::Result<(f32, f32)> {
     if c.token.is_empty() || !c.capabilities.feedback || !c.capabilities.absolute {
-        return Err(BAD);
+        return Err(issue(BAD, "unsupported"));
     }
     log("ptz.preset.read_position", &c.id);
-    if !onvif::verify_firmware(c)
-        .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?
-    {
-        return Err(StatusCode::CONFLICT);
+    if !onvif::verify_firmware(c).await.map_err(|failure| {
+        issue(
+            StatusCode::BAD_GATEWAY,
+            match failure {
+                onvif::Verification::Credentials => "credentials",
+                onvif::Verification::Identity => "identity-changed",
+                onvif::Verification::Unavailable => "unavailable",
+            },
+        )
+    })? {
+        return Err(issue(StatusCode::CONFLICT, "firmware-changed"));
     }
     let (first_x, first_y) = onvif::feedback(c)
         .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|_| issue(StatusCode::BAD_GATEWAY, "feedback-unavailable"))?;
     tokio::time::sleep(Duration::from_millis(240)).await;
     let (x, y) = onvif::feedback(c)
         .await
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|_| issue(StatusCode::BAD_GATEWAY, "feedback-unavailable"))?;
     if (x - first_x).hypot(y - first_y) > POSITION_TOLERANCE {
         log("ptz.preset.unstable", &c.id);
-        return Err(StatusCode::CONFLICT);
+        return Err(issue(StatusCode::CONFLICT, "unstable"));
     }
     Ok((x, y))
 }
@@ -336,21 +372,29 @@ pub async fn edit_position(
     h: HeaderMap,
     Path(id): Path<String>,
     Json(edit): Json<EditPosition>,
-) -> Reply {
+) -> axum::response::Result<Json<serde_json::Value>> {
     let s = session(&a, &h)?;
     s.require_admin()?;
-    let _devices = a.camera_ops.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let mut c = lookup(&a, &id)?;
-    let head = a.controls.head(&id);
-    let lease = head.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if lease.is_some() {
-        return Err(StatusCode::CONFLICT);
-    }
+    let _devices = a
+        .camera_ops
+        .try_preset()
+        .map_err(|_| issue(StatusCode::CONFLICT, "camera-busy"))?;
+    // Reserve the head before releasing the database snapshot. A second
+    // edit must never save an older list after the first edit completes.
+    let (mut c, _idle) = {
+        let db = a.db.lock().unwrap();
+        let c = crate::lookup_camera(&db, &id)?;
+        let idle = a
+            .controls
+            .reserve_idle(&id)
+            .map_err(|status| issue(status, "control-busy"))?;
+        (c, idle)
+    };
     let mut feedback = None;
     let (op, selected) = match edit {
         EditPosition::Check {} => {
             if c.token.is_empty() {
-                return Err(BAD);
+                return Err(BAD.into());
             }
             log("credential.use", &format!("{id} purpose=position_check"));
             log("ptz.preset.check", &format!("{id} actor={}", s.actor()));
@@ -358,10 +402,10 @@ pub async fn edit_position(
                 tokio::time::timeout(Duration::from_secs(10), onvif::check_positions(&c)).await
             else {
                 log("ptz.preset.unverified", &id);
-                return Err(StatusCode::BAD_GATEWAY);
+                return Err(StatusCode::BAD_GATEWAY.into());
             };
             if !s.valid() {
-                return Err(StatusCode::UNAUTHORIZED);
+                return Err(StatusCode::UNAUTHORIZED.into());
             }
             let current = lookup(&a, &id)?;
             if c.identity != current.identity
@@ -371,7 +415,7 @@ pub async fn edit_position(
                 || (c.capabilities.absolute
                     && !onvif::PositionSpace::equivalent(Some(space), c.position_space))
             {
-                return Err(StatusCode::CONFLICT);
+                return Err(StatusCode::CONFLICT.into());
             }
             a.db.lock()
                 .unwrap()
@@ -383,7 +427,7 @@ pub async fn edit_position(
         }
         EditPosition::Save { name } => {
             if c.positions.len() >= 128 {
-                return Err(StatusCode::CONFLICT);
+                return Err(issue(StatusCode::CONFLICT, "full"));
             }
             let name = valid_name(&c, &name, None)?;
             let (x, y) = capture_position(&c).await?;
@@ -444,19 +488,19 @@ pub async fn edit_position(
             // Compare with the list that was on screen under the edit lock.
             // Always move the stored object, including its access ID and space.
             if !c.positions.iter().map(|p| &p.id).eq(&order) {
-                return Err(StatusCode::PRECONDITION_FAILED);
+                return Err(StatusCode::PRECONDITION_FAILED.into());
             }
             if index >= c.positions.len() || index == from {
-                return Err(BAD);
+                return Err(BAD.into());
             }
             let position = c.positions.remove(from);
             c.positions.insert(index, position);
             ("reorder", id)
         }
-        _ => return Err(BAD),
+        _ => return Err(BAD.into()),
     };
     if !s.valid() {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
     a.db.lock().unwrap().save(&c).map_err(|_| ERROR)?;
     a.notify();

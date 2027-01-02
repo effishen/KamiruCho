@@ -107,21 +107,37 @@ export async function api(path: string, body?: unknown) {
           ? "The preset list changed. Refresh presets before reordering."
           : "This preset changed. Refresh or reopen Presets and choose it again.",
       );
-    if (r.status === 409 && (action === "reorder" || action === "remove"))
-      throw new Error(
-        "Camera controls are busy. Wait for the camera to stop and try again.",
-      );
-    if (r.status === 409 && action === "rename")
-      throw new Error(
-        "Check the name and wait for the camera to stop, then try again.",
-      );
-    if (r.status === 409 && action === "overwrite")
-      throw new Error(
-        "Wait for the camera to stop, then try again. If this continues, refresh its capabilities.",
-      );
+    switch (r.headers.get("X-Kamiru-Preset")) {
+      case "duplicate":
+        throw new Error(
+          "That name is already in use on this camera. Choose another name or cancel and reopen Presets.",
+        );
+      case "invalid-name":
+        throw new Error("Enter a preset name with 1 to 48 characters.");
+      case "full":
+        throw new Error("This camera has 128 presets. Delete one before adding another.");
+      case "camera-busy":
+        throw new Error("Camera settings are busy. Try again in a moment.");
+      case "control-busy":
+        throw new Error("This camera’s controls are busy. Try again in a moment.");
+      case "unstable":
+        throw new Error("The camera position changed. Wait for it to stop and try again.");
+      case "firmware-changed":
+        throw new Error("The camera firmware changed. Open Manage camera and select Refresh capabilities.");
+      case "identity-changed":
+        throw new Error("A different camera answered. Check the address in Manage camera.");
+      case "credentials":
+        throw new Error("The camera rejected its sign-in. Open Manage camera and select Change address or credentials.");
+      case "unavailable":
+        throw new Error("KamiruCho could not reach this camera. Check its connection and try again.");
+      case "unsupported":
+        throw new Error("Open Presets and select Check preset support for this camera.");
+      case "feedback-unavailable":
+        throw new Error("Could not read the camera position. Open Manage camera and select Check local connection.");
+    }
     throw new Error(
       r.status === 409
-        ? "Check for a duplicate name or full list. Wait for the camera to stop and try again."
+        ? "Could not complete this action. Refresh presets and try again."
         : r.status === 404
           ? "This preset is no longer available."
           : "Position unavailable. Check the camera and try again.",
@@ -617,6 +633,10 @@ export function Tile({
           }
         }}
         onContextMenu={menu.context}
+        onTouchEnd={(e) => {
+          // Lifting after a long press can click the menu item under the finger.
+          if (menu.at && e.cancelable) e.preventDefault();
+        }}
         onDoubleClick={floating ? undefined : expand}
         onWheel={(e) => scale(zoom + (e.deltaY < 0 ? 0.25 : -0.25))}
         onPointerDown={(e) => {

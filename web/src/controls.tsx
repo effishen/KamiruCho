@@ -1,11 +1,12 @@
 import { KamiruIcon } from "./brand";
-import { useNav } from "./navigation";
+import { InfoTip, useNav } from "./navigation";
 import {
   useState,
   useRef,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
 } from "react";
 import {
   ChevronUp,
@@ -710,6 +711,7 @@ export function PresetForm({
   cancel: () => void;
   disabled?: boolean;
 }) {
+  const inputId = useId();
   const [name, change] = useState(rename?.name ?? "");
   const clean = name.trim();
   const match =
@@ -739,9 +741,17 @@ export function PresetForm({
   }
   return (
     <form className="preset-form" onSubmit={apply}>
-      <label>
-        Preset name
+      <div data-help-group="above">
+        <div className="preset-name">
+          <label htmlFor={inputId}>Preset name</label>
+          {!rename && (
+            <InfoTip label="saving a preset">
+              You can use the same name on different cameras. KamiruCho asks before replacing a preset on this camera. Presets save the camera angle. They exclude digital zoom.
+            </InfoTip>
+          )}
+        </div>
         <input
+          id={inputId}
           autoFocus
           readOnly={busy}
           maxLength={48}
@@ -753,19 +763,15 @@ export function PresetForm({
             actions.clear();
           }}
         />
-      </label>
-      {!rename && !error && (
+      </div>
+      {match && !error && (
         <small>
-          {match
-            ? "“" +
-              match.name +
-              "” already exists. Overwrite its direction or enter a new name."
-            : "Saves the current camera angle in KamiruCho. Digital zoom is excluded."}
+          “{match.name}” already exists on this camera. Overwrite its direction or enter a new name.
         </small>
       )}
       {duplicate && (
         <small role="alert">
-          That name is already in use. Choose another name.
+          That name is already in use on this camera. Choose another name.
         </small>
       )}
       {error && <PresetError message={error} />}
