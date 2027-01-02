@@ -185,8 +185,10 @@ impl Verification {
         }
     }
 }
+/// Match the registered manufacturer, serial number and model only.
 pub async fn verify(c: &Camera) -> std::result::Result<(), Verification> {
-    verify_firmware(c).await.map(drop)
+    let info = device_info(c, Duration::from_secs(4)).await?;
+    check_identity(c, &info).map(drop)
 }
 /// Verify the physical identity and report whether its firmware still
 /// matches the last capability check. Standard streaming accepts a change.
@@ -201,20 +203,19 @@ pub(crate) struct VersionInfo {
 }
 
 pub(crate) async fn verified_version(c: &Camera) -> std::result::Result<VersionInfo, Verification> {
-    device_version(c, Duration::from_secs(4)).await
+    let info = device_info(c, Duration::from_secs(4)).await?;
+    check_version(c, &info)
 }
 
 // A delayed reply on a busy link must not cancel the shared stream while
 // it is starting. Interactive controls keep their short deadlines.
 pub(crate) async fn verify_stream(c: &Camera) -> std::result::Result<(), Verification> {
-    device_version(c, Duration::from_secs(16)).await.map(drop)
+    let info = device_info(c, Duration::from_secs(16)).await?;
+    check_identity(c, &info).map(drop)
 }
 
-async fn device_version(
-    c: &Camera,
-    timeout: Duration,
-) -> std::result::Result<VersionInfo, Verification> {
-    let info = call_with_timeout(&c.login, "device", "GetDeviceInformation", "", timeout)
+async fn device_info(c: &Camera, timeout: Duration) -> std::result::Result<String, Verification> {
+    call_with_timeout(&c.login, "device", "GetDeviceInformation", "", timeout)
         .await
         .map_err(|e| {
             if e.downcast_ref::<reqwest::Error>()
@@ -225,20 +226,25 @@ async fn device_version(
             } else {
                 Verification::Unavailable
             }
-        })?;
-    check_version(c, &info)
+        })
+}
+
+fn check_identity<'a>(
+    c: &Camera,
+    info: &'a str,
+) -> std::result::Result<Document<'a>, Verification> {
+    let d = Document::parse(info).map_err(|_| Verification::Unavailable)?;
+    if identity(info).ok().as_ref() != Some(&c.identity) || field(d.root(), "Model") != c.model {
+        return Err(Verification::Identity);
+    }
+    Ok(d)
 }
 
 pub(crate) fn check_version(
     c: &Camera,
     info: &str,
 ) -> std::result::Result<VersionInfo, Verification> {
-    if identity(info).ok().as_ref() != Some(&c.identity)
-        || Document::parse(info).is_ok_and(|d| field(d.root(), "Model") != c.model)
-    {
-        return Err(Verification::Identity);
-    }
-    let d = Document::parse(info).map_err(|_| Verification::Unavailable)?;
+    let d = check_identity(c, info)?;
     let mut hardware = d.descendants().filter(|n| n.has_tag_name("HardwareId"));
     let revision = hardware.next().and_then(|n| n.text()).unwrap_or_default();
     Ok(VersionInfo {
@@ -445,15 +451,19 @@ impl PositionSpace {
     }
 }
 
-/// Refresh only the position mapping. Do not open a stream, move the head,
-/// or query, import or write the camera's preset list.
+/// Read the current limits for this profile and its PTZ node after verifying
+/// the device. Neither request moves the head or reads vendor presets.
+pub async fn position_space(c: &Camera) -> Result<PositionSpace> {
+    let (profiles, nodes) = tokio::try_join!(
+        call(&c.login, "media", "GetProfiles", ""),
+        call(&c.login, "ptz", "GetNodes", ""),
+    )?;
+    PositionSpace::detect(&profiles, &nodes, &c.token).ok_or_else(|| "position space".into())
+}
+
 pub async fn check_positions(c: &Camera) -> Result<PositionSpace> {
-    if !verify_firmware(c).await.map_err(|_| "device check")? {
-        return err("firmware changed");
-    }
-    let profiles = call(&c.login, "media", "GetProfiles", "").await?;
-    let nodes = call(&c.login, "ptz", "GetNodes", "").await?;
-    let space = PositionSpace::detect(&profiles, &nodes, &c.token).ok_or("position space")?;
+    verify(c).await.map_err(|_| "device check")?;
+    let space = position_space(c).await?;
     position(&c.login, &profile(c), space).await?;
     Ok(space)
 }
