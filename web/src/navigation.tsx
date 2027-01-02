@@ -256,6 +256,13 @@ export function InfoTip({ label, children }: { label: string; children: string }
   return (
     <span className="info-tip" ref={anchor}>
       <button type="button" aria-label={"About " + label} aria-expanded={open} aria-controls={id}
+        onKeyDown={(event) => {
+          if (open && event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+          }
+        }}
         aria-describedby={open ? id : undefined} onClick={() => setOpen(value => !value)}>
         <Info aria-hidden />
       </button>

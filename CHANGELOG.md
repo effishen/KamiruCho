@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.48 · Development preview
+
+- Save the same preset name on different cameras, even when one camera is still saving. Each camera keeps its own angle. Replacing a preset on the same camera still needs confirmation.
+- If a save fails, KamiruCho tells you what to check. Only a matching name on that camera triggers a duplicate warning. Click or tap **ⓘ** beside **Preset name** for details.
+- On touchscreens, hold the picture to open the camera menu. Lift your finger, then tap **Presets** to choose it.
+
 ## 0.1.0-dev.47 · Development preview
 
 - On a private device, select **Keep me signed in for 30 days** when you sign in. This browser can reopen KamiruCho after a restart or update. Leave it unchecked on shared devices.

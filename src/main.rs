@@ -139,7 +139,7 @@ struct App {
     started: Instant,
     state: PathBuf,
     revision: tokio::sync::watch::Sender<u64>,
-    camera_ops: tokio::sync::Mutex<()>,
+    camera_ops: controls::CameraOps,
     wifi: wifi::Pending,
     previews: Mutex<HashMap<String, (Instant, Camera)>>,
     db: Mutex<store::Store>,
@@ -428,9 +428,10 @@ async fn register(State(a): State<Shared>, h: HeaderMap, Json(input): Json<Regis
     Ok(Json(response))
 }
 fn lookup(a: &App, id: &str) -> std::result::Result<Camera, StatusCode> {
-    a.db.lock()
-        .unwrap()
-        .cameras()
+    lookup_camera(&a.db.lock().unwrap(), id)
+}
+fn lookup_camera(db: &store::Store, id: &str) -> std::result::Result<Camera, StatusCode> {
+    db.cameras()
         .map_err(|_| ERROR)?
         .into_iter()
         .find(|c| c.id == id)
@@ -712,7 +713,11 @@ async fn run() -> Result<()> {
         .layer(axum::middleware::from_fn(|req:axum::extract::Request,next:axum::middleware::Next|async move{
             let mut r=next.run(req).await;
             if r.status().is_client_error() || r.status().is_server_error() {
+                let issue = r.extensions_mut().remove::<controls::PresetIssue>();
                 r=r.status().into_response();
+                if let Some(issue) = issue {
+                    r.headers_mut().insert("x-kamiru-preset", issue.header());
+                }
             }
             for (k,v) in [("cache-control","no-store"),("x-frame-options","DENY"),("x-content-type-options","nosniff"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'self'; media-src 'self' blob:; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")]{
                 r.headers_mut().insert(k,axum::http::HeaderValue::from_static(v));
