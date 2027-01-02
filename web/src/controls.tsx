@@ -47,6 +47,14 @@ const arrows = [
 ] as const;
 async function command(id: string, op: Operation) {
   const res = await api("control", { ids: [id], ...op });
+  if (res[id] === "Preset limits changed")
+    throw new Error(
+      "Movement limits changed. Refresh capabilities in Manage camera, then save the angle again.",
+    );
+  if (res[id] === "Preset limits unavailable")
+    throw new Error(
+      "Could not verify the camera’s movement limits. Check the connection and try again.",
+    );
   if (res[id] !== "Acknowledged") throw new Error(res[id] || "Unconfirmed");
 }
 // A browser can round a pointer coordinate to a whole CSS pixel while the

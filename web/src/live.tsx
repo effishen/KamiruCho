@@ -122,8 +122,6 @@ export async function api(path: string, body?: unknown) {
         throw new Error("This camera’s controls are busy. Try again in a moment.");
       case "unstable":
         throw new Error("The camera position changed. Wait for it to stop and try again.");
-      case "firmware-changed":
-        throw new Error("The camera firmware changed. Open Manage camera and select Refresh capabilities.");
       case "identity-changed":
         throw new Error("A different camera answered. Check the address in Manage camera.");
       case "credentials":

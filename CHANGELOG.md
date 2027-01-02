@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-dev.49 · Development preview
+
+- Save, overwrite and recall camera presets even if the camera reports a different firmware version. **Check preset support** also works without a matching version.
+- Saving a preset leaves the camera still. Before moving to a preset, KamiruCho checks the camera identity and its current pan and tilt limits. If the limits changed or KamiruCho cannot verify them, it skips the move.
+- Each recall sends one target. Check the picture afterwards. If the angle is off, adjust it and choose **Overwrite** to save the new view.
+
 ## 0.1.0-dev.48 · Development preview
 
 - Save the same preset name on different cameras, even when one camera is still saving. Each camera keeps its own angle. Replacing a preset on the same camera still needs confirmation.

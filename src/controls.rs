@@ -341,7 +341,7 @@ async fn capture_position(c: &Camera) -> axum::response::Result<(f32, f32)> {
         return Err(issue(BAD, "unsupported"));
     }
     log("ptz.preset.read_position", &c.id);
-    if !onvif::verify_firmware(c).await.map_err(|failure| {
+    onvif::verify(c).await.map_err(|failure| {
         issue(
             StatusCode::BAD_GATEWAY,
             match failure {
@@ -350,9 +350,7 @@ async fn capture_position(c: &Camera) -> axum::response::Result<(f32, f32)> {
                 onvif::Verification::Unavailable => "unavailable",
             },
         )
-    })? {
-        return Err(issue(StatusCode::CONFLICT, "firmware-changed"));
-    }
+    })?;
     let (first_x, first_y) = onvif::feedback(c)
         .await
         .map_err(|_| issue(StatusCode::BAD_GATEWAY, "feedback-unavailable"))?;
@@ -411,7 +409,6 @@ pub async fn edit_position(
             if c.identity != current.identity
                 || c.login != current.login
                 || c.token != current.token
-                || c.firmware != current.firmware
                 || (c.capabilities.absolute
                     && !onvif::PositionSpace::equivalent(Some(space), c.position_space))
             {
@@ -554,6 +551,8 @@ pub async fn group(State(a): State<Shared>, h: HeaderMap, Json(req): Json<Group>
             match res {
                 Ok(()) => "Acknowledged",
                 Err(StatusCode::CONFLICT) => "Busy",
+                Err(StatusCode::PRECONDITION_FAILED) => "Preset limits changed",
+                Err(StatusCode::FAILED_DEPENDENCY) => "Preset limits unavailable",
                 Err(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => "Denied",
                 Err(StatusCode::NOT_FOUND) => "Removed",
                 Err(StatusCode::BAD_GATEWAY) => "Unconfirmed",
@@ -721,7 +720,7 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
                     .find(|p| p.id == cmd.preset)
                     .ok_or(BAD)?;
                 if !onvif::PositionSpace::equivalent(saved.space, c.position_space) {
-                    return Err(StatusCode::CONFLICT);
+                    return Err(StatusCode::PRECONDITION_FAILED);
                 }
                 onvif::Move::Absolute(saved.x, saved.y)
             }
@@ -732,17 +731,28 @@ async fn perform(a: &Shared, s: &crate::Session, id: &str, cmd: Command) -> Resu
             || lease.is_none()
             || lease.as_ref().is_some_and(|l| l.direction == "override")
         {
-            let unchanged =
-                tokio::time::timeout(Duration::from_millis(450), onvif::verify_firmware(&c))
+            // Keep all reads inside the original movement deadline. Do not
+            // send an old target if the head now uses different coordinates.
+            let check = async {
+                onvif::verify(&c)
                     .await
-                    .map_err(|_| {
-                        log("ptz.deferred", &id);
-                        StatusCode::REQUEST_TIMEOUT
-                    })?
                     .map_err(|_| StatusCode::BAD_GATEWAY)?;
-            if action == "preset" && !unchanged {
-                return Err(StatusCode::CONFLICT);
-            }
+                if action == "preset" {
+                    let live = onvif::position_space(&c)
+                        .await
+                        .map_err(|_| StatusCode::FAILED_DEPENDENCY)?;
+                    if !onvif::PositionSpace::equivalent(Some(live), c.position_space) {
+                        return Err(StatusCode::PRECONDITION_FAILED);
+                    }
+                }
+                Ok::<_, StatusCode>(())
+            };
+            tokio::time::timeout(Duration::from_millis(450), check)
+                .await
+                .map_err(|_| {
+                    log("ptz.deferred", &id);
+                    StatusCode::REQUEST_TIMEOUT
+                })??;
         }
         let current = lookup(&a, &id)?;
         if !active()
